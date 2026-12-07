@@ -5,6 +5,7 @@
 
 export interface GrundkartaLayerState {
   readonly tableName: string;
+  readonly sourceDxfLayer?: string;
   readonly label: string;
   readonly featureCount: number;
   visible: boolean;
@@ -212,10 +213,22 @@ const GROUP_LABELS: ReadonlyArray<{
   },
   {
     id: 'ovrigt',
-    title: 'Övrigt underlag',
+    title: 'Övrigt',
     match: () => true,
   },
 ];
+
+function grundkartaLayerAttr(layer: GrundkartaLayerState): string {
+  return layer.sourceDxfLayer !== undefined
+    ? `${layer.tableName}:${layer.sourceDxfLayer}`
+    : layer.tableName;
+}
+
+function grundkartaDomId(layer: GrundkartaLayerState, index: number): string {
+  if (layer.sourceDxfLayer === undefined) return layer.tableName;
+  const slug = layer.sourceDxfLayer.replace(/[^a-zA-Z0-9_-]+/g, '_') || 'namnlos';
+  return `${layer.tableName}-${index}-${slug}`;
+}
 
 export function renderGrundkartaLayerPanel(
   container: HTMLElement,
@@ -271,12 +284,13 @@ export function renderGrundkartaLayerPanel(
     return;
   }
 
-  const assigned = new Set<string>();
+  const assigned = new Set<GrundkartaLayerState>();
+  let layerDomIdx = 0;
   for (const grp of GROUP_LABELS) {
     const items = layers.filter((l) => {
-      if (assigned.has(l.tableName)) return false;
+      if (assigned.has(l)) return false;
       if (grp.match(l.tableName)) {
-        assigned.add(l.tableName);
+        assigned.add(l);
         return true;
       }
       return false;
@@ -304,16 +318,19 @@ export function renderGrundkartaLayerPanel(
       const list = document.createElement('ul');
       list.className = 'pv-layer-list';
       for (const layer of items) {
+        const domKey = grundkartaDomId(layer, layerDomIdx);
+        layerDomIdx += 1;
+
         const li = document.createElement('li');
         li.className = 'pv-layer-row';
-        li.setAttribute('data-gk-layer', layer.tableName);
+        li.setAttribute('data-gk-layer', grundkartaLayerAttr(layer));
 
         const topRow = document.createElement('div');
         topRow.className = 'pv-layer-top';
 
         const cb = document.createElement('input');
         cb.type = 'checkbox';
-        cb.id = `gk-${layer.tableName}`;
+        cb.id = `gk-${domKey}`;
         cb.checked = layer.visible;
         cb.addEventListener('change', () => {
           layer.visible = cb.checked;
@@ -331,14 +348,14 @@ export function renderGrundkartaLayerPanel(
         opRow.className = 'pv-layer-opacity';
 
         const opLbl = document.createElement('label');
-        opLbl.htmlFor = `gk-op-${layer.tableName}`;
+        opLbl.htmlFor = `gk-op-${domKey}`;
         opLbl.className = 'pv-muted';
         opLbl.style.fontSize = '11px';
         opLbl.textContent = 'Täckning';
 
         const slider = document.createElement('input');
         slider.type = 'range';
-        slider.id = `gk-op-${layer.tableName}`;
+        slider.id = `gk-op-${domKey}`;
         slider.min = '0';
         slider.max = '100';
         slider.value = String(Math.round(layer.opacity * 100));

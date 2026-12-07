@@ -2,6 +2,7 @@ import RBush from 'rbush';
 import {
   NEUTRAL_PROFILE_ID,
   adjustHexLuminance,
+  chooseBestScale,
   generateIllustrationsplan,
   getIllustrationStyle,
   getProfile,
@@ -44,6 +45,7 @@ export interface MapViewport {
 
 export interface GrundkartaLayerRenderItem {
   readonly tableName: string;
+  readonly sourceDxfLayer?: string;
   readonly visible: boolean;
   readonly opacity: number;
   readonly features: readonly EngineFeature[];
@@ -109,6 +111,8 @@ export interface MapRenderInput {
   readonly showGridLabels?: boolean;
   readonly showPlanLabels?: boolean;
   readonly showGrundkartaLabels?: boolean;
+  readonly skipBackground?: boolean;
+  readonly skipGrundkarta?: boolean;
   readonly cadOverlay?: CadOverlayInput;
 }
 
@@ -237,6 +241,175 @@ export function computePlanBounds(planLayers: PlanLayersMap): WorldBBox | null {
     }
   }
   return any ? [minX, minY, maxX, maxY] : null;
+}
+
+const EMPTY_GK_FEATURES: readonly EngineFeature[] = [];
+const gkSublayerCache = new WeakMap<
+  readonly EngineFeature[],
+  Map<string, readonly EngineFeature[]>
+>();
+
+/**
+ * Filters a grundkarta layer's features by `properties.dxf_layer` with WeakMap
+ * caching so sublayer array identities stay stable for RBush and bitmap caches.
+ */
+export function getFilteredGkSublayerFeatures(
+  allFeatures: readonly EngineFeature[],
+  sourceDxfLayer?: string,
+): readonly EngineFeature[] {
+  if (sourceDxfLayer === undefined) return allFeatures;
+  let byLayer = gkSublayerCache.get(allFeatures);
+  if (!byLayer) {
+    byLayer = new Map<string, readonly EngineFeature[]>();
+    const buckets = new Map<string, EngineFeature[]>();
+    for (let i = 0; i < allFeatures.length; i += 1) {
+      const f = allFeatures[i];
+      const key = propStr(f.properties.dxf_layer).trim();
+      let arr = buckets.get(key);
+      if (!arr) {
+        arr = [];
+        buckets.set(key, arr);
+      }
+      arr.push(f);
+    }
+    for (const [k, arr] of buckets) {
+      byLayer.set(k, arr);
+    }
+    gkSublayerCache.set(allFeatures, byLayer);
+  }
+  return byLayer.get(sourceDxfLayer) ?? EMPTY_GK_FEATURES;
+}
+
+/**
+ * Computes grundkarta world bounds using 1–99 percentile inlier filtering when
+ * there are at least 20 features so distant stray CAD objects do not distort fit.
+ */
+export function computeRobustGrundkartaBounds(
+  layers: readonly GrundkartaLayerRenderItem[],
+): { bounds: WorldBBox; outlierCount: number } | null {
+  const boxes: WorldBBox[] = [];
+  const centersX: number[] = [];
+  const centersY: number[] = [];
+
+  for (const layer of layers) {
+    for (const feat of layer.features) {
+      const wb = computeGeometryWorldBBox(feat.geometry);
+      if (
+        !wb ||
+        !Number.isFinite(wb[0]) ||
+        !Number.isFinite(wb[1]) ||
+        !Number.isFinite(wb[2]) ||
+        !Number.isFinite(wb[3])
+      ) {
+        continue;
+      }
+      boxes.push(wb);
+      centersX.push(0.5 * (wb[0] + wb[2]));
+      centersY.push(0.5 * (wb[1] + wb[3]));
+    }
+  }
+
+  const n = boxes.length;
+  if (n === 0) return null;
+
+  const unionOf = (indices: readonly number[]): WorldBBox => {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const i of indices) {
+      const b = boxes[i];
+      if (b[0] < minX) minX = b[0];
+      if (b[1] < minY) minY = b[1];
+      if (b[2] > maxX) maxX = b[2];
+      if (b[3] > maxY) maxY = b[3];
+    }
+    return [minX, minY, maxX, maxY];
+  };
+
+  if (n < 20) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const b of boxes) {
+      if (b[0] < minX) minX = b[0];
+      if (b[1] < minY) minY = b[1];
+      if (b[2] > maxX) maxX = b[2];
+      if (b[3] > maxY) maxY = b[3];
+    }
+    return { bounds: [minX, minY, maxX, maxY], outlierCount: 0 };
+  }
+
+  const sortedX = [...centersX].sort((a, b) => a - b);
+  const sortedY = [...centersY].sort((a, b) => a - b);
+  const loIdx = Math.max(1, Math.floor(n * 0.01));
+  const hiIdx = Math.min(n - 2, n - 1 - loIdx);
+
+  const p01X = sortedX[loIdx];
+  const p99X = sortedX[hiIdx];
+  const p01Y = sortedY[loIdx];
+  const p99Y = sortedY[hiIdx];
+
+  const spanX = Math.max(10, p99X - p01X);
+  const spanY = Math.max(10, p99Y - p01Y);
+  const minFenceX = p01X - spanX * 0.5;
+  const maxFenceX = p99X + spanX * 0.5;
+  const minFenceY = p01Y - spanY * 0.5;
+  const maxFenceY = p99Y + spanY * 0.5;
+
+  const inliers: number[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const cx = centersX[i];
+    const cy = centersY[i];
+    if (cx >= minFenceX && cx <= maxFenceX && cy >= minFenceY && cy <= maxFenceY) {
+      inliers.push(i);
+    }
+  }
+
+  if (inliers.length === 0) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const b of boxes) {
+      if (b[0] < minX) minX = b[0];
+      if (b[1] < minY) minY = b[1];
+      if (b[2] > maxX) maxX = b[2];
+      if (b[3] > maxY) maxY = b[3];
+    }
+    return { bounds: [minX, minY, maxX, maxY], outlierCount: 0 };
+  }
+
+  return {
+    bounds: unionOf(inliers),
+    outlierCount: n - inliers.length,
+  };
+}
+
+export const MAP_SCALE_CHOICES: readonly number[] = [
+  20, 50, 100, 200, 400, 500, 1000, 2000, 5000, 10000, 20000,
+];
+
+/**
+ * Selects a map fit scale (supporting up to 1:20000 for large grundkartas)
+ * while delegating <= 1:5000 plan extents to chooseBestScale.
+ */
+export function chooseMapFitScale(
+  extentWM: number,
+  extentHM: number,
+  viewWMm: number,
+  viewHMm: number,
+): number {
+  const w = Math.max(10, extentWM);
+  const h = Math.max(10, extentHM);
+  if (viewWMm <= 0 || viewHMm <= 0) return 1000;
+  const fillAt5000 = Math.max((w * 1000.0) / 5000 / viewWMm, (h * 1000.0) / 5000 / viewHMm);
+  if (fillAt5000 <= 0.8) {
+    return chooseBestScale(w, h, viewWMm, viewHMm);
+  }
+  const fillAt10000 = Math.max((w * 1000.0) / 10000 / viewWMm, (h * 1000.0) / 10000 / viewHMm);
+  return fillAt10000 <= 0.8 ? 10000 : 20000;
 }
 
 function bboxesOverlap(a: WorldBBox, b: WorldBBox): boolean {
@@ -504,7 +677,23 @@ function queryVisibleGkFeatures(
   return hits.map((h) => h.feature);
 }
 
-function renderGrundkarta(
+const gkHasCadTextCache = new WeakMap<readonly EngineFeature[], boolean>();
+
+function gkFeaturesHaveCadText(features: readonly EngineFeature[]): boolean {
+  const cached = gkHasCadTextCache.get(features);
+  if (cached !== undefined) return cached;
+  let found = false;
+  for (let i = 0; i < features.length; i += 1) {
+    if (propStr(features[i].properties.text).trim().length > 0) {
+      found = true;
+      break;
+    }
+  }
+  gkHasCadTextCache.set(features, found);
+  return found;
+}
+
+export function renderGrundkarta(
   painter: MapPainter,
   layers: readonly GrundkartaLayerRenderItem[],
   visExtent: WorldBBox,
@@ -512,6 +701,7 @@ function renderGrundkarta(
   showLabels: boolean,
 ): void {
   const mmPerM = 1000.0 / Math.max(1, vp.scale);
+  const PT_TO_MM_GK = 25.4 / 72.0;
   const orderWeight = (name: string): number => {
     if (name === 'gk_fastighetsgranser') return 0;
     if (name === 'gk_vagmittlinjer') return 1;
@@ -532,7 +722,10 @@ function renderGrundkarta(
     angleRad: number;
     text: string;
     opacity: number;
+    fontPt: number;
+    colorHex: string;
   }> = [];
+  let hasContourCadText = false;
 
   for (const gk of sorted) {
     const name = gk.tableName;
@@ -541,6 +734,10 @@ function renderGrundkarta(
     const isBuilding = name === 'gk_befintliga_byggnader';
     const isContour = name === 'gk_hojdkurvor';
     const isRoad = name === 'gk_vagmittlinjer';
+    const contourHasCadText = isContour && gkFeaturesHaveCadText(gk.features);
+    if (contourHasCadText) {
+      hasContourCadText = true;
+    }
 
     painter.save();
     if (isContour) {
@@ -636,7 +833,7 @@ function renderGrundkarta(
             painter.stroke();
           }
 
-          if (showLabels && (isRoad || isContour)) {
+          if (showLabels && (isRoad || (isContour && !contourHasCadText))) {
             const txt = propStr(
               isRoad ? feat.properties.gatunamn : feat.properties.hojd,
             ).trim();
@@ -658,16 +855,27 @@ function renderGrundkarta(
       const pts = toPaperPoints(feat.geometry, vp);
       const dxfText = propStr(feat.properties.text).trim();
       if (dxfText && pts.length > 0) {
+        if (isContour) {
+          hasContourCadText = true;
+        }
         if (showLabels) {
-          const rotDeg = Number(feat.properties.rotation_deg ?? 0);
-          const angleRad = Number.isFinite(rotDeg) ? (-rotDeg * Math.PI) / 180 : 0;
-          dxfTextLabels.push({
-            x: pts[0][0],
-            y: pts[0][1],
-            angleRad,
-            text: dxfText,
-            opacity: op,
-          });
+          const rawHeight = Number(feat.properties.text_height_m);
+          const heightM = Number.isFinite(rawHeight) && rawHeight > 0 ? rawHeight : 1.5;
+          const heightMm = heightM * mmPerM;
+          if (heightMm >= 1.0) {
+            const fontPt = Math.min(72, heightMm / PT_TO_MM_GK);
+            const rotDeg = Number(feat.properties.rotation_deg ?? 0);
+            const angleRad = Number.isFinite(rotDeg) ? (-rotDeg * Math.PI) / 180 : 0;
+            dxfTextLabels.push({
+              x: pts[0][0],
+              y: pts[0][1],
+              angleRad,
+              text: dxfText,
+              opacity: op,
+              fontPt,
+              colorHex: isContour ? '#00B85C' : '#8C8C8C',
+            });
+          }
         }
         continue;
       }
@@ -733,32 +941,34 @@ function renderGrundkarta(
     painter.restore();
   }
 
-  // Contour elevations
-  painter.setFont(5.5, { bold: false, family: 'Arimo' });
-  for (const lbl of contourLabels) {
-    painter.save();
-    painter.translate(lbl.x, lbl.y);
-    painter.rotate(lbl.angleRad);
-    painter.drawText(lbl.text, 0, 0, {
-      align: 'center',
-      baseline: 'middle',
-      colorHex: '#00B85C',
-      haloColorHex: '#FFFFFF',
-      haloWidthMm: 0.5,
-    });
-    painter.restore();
+  // Contour elevations (skipped when gk_hojdkurvor already contains CAD text labels)
+  if (!hasContourCadText && contourLabels.length > 0) {
+    painter.setFont(5.5, { bold: false, family: 'Arimo' });
+    for (const lbl of contourLabels) {
+      painter.save();
+      painter.translate(lbl.x, lbl.y);
+      painter.rotate(lbl.angleRad);
+      painter.drawText(lbl.text, 0, 0, {
+        align: 'center',
+        baseline: 'middle',
+        colorHex: '#00B85C',
+        haloColorHex: '#FFFFFF',
+        haloWidthMm: 0.5,
+      });
+      painter.restore();
+    }
   }
 
-  // DXF TEXT / MTEXT labels
-  painter.setFont(6.5, { bold: false, family: 'Arimo' });
+  // DXF TEXT / MTEXT labels (scaled by world text_height_m)
   for (const lbl of dxfTextLabels) {
     painter.save();
+    painter.setFont(lbl.fontPt, { bold: false, family: 'Arimo' });
     painter.translate(lbl.x, lbl.y);
     if (lbl.angleRad !== 0) painter.rotate(lbl.angleRad);
     painter.drawText(lbl.text, 0, 0, {
       align: 'left',
       baseline: 'middle',
-      colorHex: '#8C8C8C',
+      colorHex: lbl.colorHex,
       opacity: lbl.opacity,
       haloColorHex: '#FFFFFF',
       haloWidthMm: 0.4,
@@ -790,19 +1000,23 @@ export function renderMapToPainter(
   painter.clip('nonzero');
 
   // White paper background
-  painter.setFill('#FFFFFF', 1.0);
-  painter.beginPath();
-  painter.rect(mx, my, mw, mh);
-  painter.fill('nonzero');
+  if (!data.skipBackground) {
+    painter.setFill('#FFFFFF', 1.0);
+    painter.beginPath();
+    painter.rect(mx, my, mw, mh);
+    painter.fill('nonzero');
+  }
 
   // 1. Grundkarta (underneath fills)
-  renderGrundkarta(
-    painter,
-    data.grundkartaLayers,
-    visExtent,
-    vp,
-    data.showGrundkartaLabels !== false,
-  );
+  if (!data.skipGrundkarta) {
+    renderGrundkarta(
+      painter,
+      data.grundkartaLayers,
+      visExtent,
+      vp,
+      data.showGrundkartaLabels !== false,
+    );
+  }
 
   // 2. anvandningsomrade fills with multiply blend
   const anvLabelQueue: Array<{

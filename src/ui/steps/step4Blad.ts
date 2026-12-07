@@ -27,8 +27,14 @@ import {
 } from '../../engine';
 import type { SolstudieOverridesRecord } from '../../io/draftStore';
 import { saveBinaryFile } from '../../io/files';
-import type { GpkgDocument } from '../../io/gpkg';
-import type { GrundkartaLayerRenderItem } from '../../render/mapView';
+import {
+  getCachedEngineFeaturesForGpkgLayer,
+  type GpkgDocument,
+} from '../../io/gpkg';
+import {
+  getFilteredGkSublayerFeatures,
+  type GrundkartaLayerRenderItem,
+} from '../../render/mapView';
 import {
   exportIllustrationsplanPdfBytes,
   renderIllustrationsplanPngDataUrl,
@@ -50,6 +56,7 @@ import {
 import { I18N_SV } from '../i18n-sv';
 import type { GrundkartaLayerState } from '../panels/layerPanel';
 import { renderTitleblockPanel } from '../panels/titleblockPanel';
+import { classifyWheelNav } from '../tools/wheelNav';
 
 export type Step4TabId = 'plankarta' | 'illustrationsplan' | 'volymstudie' | 'solstudie';
 
@@ -141,14 +148,83 @@ export function buildGrundkartaItemsForSheet(
   for (const ls of grundkartaLayers) {
     const raw = grundkartaDoc.layers[ls.tableName];
     if (!raw) continue;
+    const allFeatures = getCachedEngineFeaturesForGpkgLayer(raw);
     items.push({
       tableName: ls.tableName,
+      sourceDxfLayer: ls.sourceDxfLayer,
       visible: ls.visible,
       opacity: ls.opacity,
-      features: gpkgLayersToEngineLayers({ planomrade: raw }).planomrade,
+      features: getFilteredGkSublayerFeatures(allFeatures, ls.sourceDxfLayer),
     });
   }
   return items;
+}
+
+function attachSheetPreviewZoom(
+  viewport: HTMLElement,
+  canvas: HTMLCanvasElement,
+): { setBaseSize: (cssW: number, cssH: number) => void; reset: () => void } {
+  let zoom = 1.0;
+  let baseCssW = 0;
+  let baseCssH = 0;
+
+  const applyZoom = (): void => {
+    if (baseCssW <= 0 || baseCssH <= 0) return;
+    const w = Math.max(100, Math.round(baseCssW * zoom));
+    const h = Math.max(80, Math.round(baseCssH * zoom));
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+    if (zoom > 1.001) {
+      canvas.style.maxWidth = 'none';
+      canvas.style.maxHeight = 'none';
+      canvas.style.margin = 'auto';
+      canvas.style.flexShrink = '0';
+      viewport.style.justifyContent = 'flex-start';
+      viewport.style.alignItems = 'flex-start';
+    } else {
+      canvas.style.maxWidth = '';
+      canvas.style.maxHeight = '';
+      canvas.style.margin = '';
+      canvas.style.flexShrink = '';
+      viewport.style.justifyContent = '';
+      viewport.style.alignItems = '';
+    }
+    viewport.dataset.previewZoom = zoom.toFixed(3);
+  };
+
+  viewport.addEventListener(
+    'wheel',
+    (ev) => {
+      if (!ev.ctrlKey) return;
+      ev.preventDefault();
+      const action = classifyWheelNav(ev);
+      if (action.kind !== 'zoom') return;
+      const nextZoom = Math.max(0.4, Math.min(4.0, zoom / action.scaleFactor));
+      if (Math.abs(nextZoom - zoom) < 1e-4) return;
+      const prevZoom = zoom;
+      zoom = nextZoom;
+      applyZoom();
+      const ratio = zoom / prevZoom;
+      const rect = viewport.getBoundingClientRect();
+      const relX = ev.clientX - rect.left;
+      const relY = ev.clientY - rect.top;
+      viewport.scrollLeft = Math.max(0, (viewport.scrollLeft + relX) * ratio - relX);
+      viewport.scrollTop = Math.max(0, (viewport.scrollTop + relY) * ratio - relY);
+    },
+    { passive: false },
+  );
+
+  return {
+    setBaseSize: (cssW: number, cssH: number) => {
+      baseCssW = cssW;
+      baseCssH = cssH;
+      applyZoom();
+    },
+    reset: () => {
+      zoom = 1.0;
+      applyZoom();
+    },
+  };
 }
 
 function buildTabStrip(
@@ -457,6 +533,11 @@ export function renderStep4Blad(
       metaEl.className = 'pv-sheet-meta';
       metaEl.setAttribute('data-testid', 'sheet-summary-meta');
 
+      const viewport = document.createElement('div');
+      viewport.className = 'pv-sheet-viewport';
+      viewport.appendChild(previewCanvas);
+      const previewZoomCtl = attachSheetPreviewZoom(viewport, previewCanvas);
+
       const redrawPreview = (): void => {
         const latest = buildPlanProjectForSheet(state.planDoc);
         const model = createSbkSheetModel(latest.project, currentConfig, currentDisplay);
@@ -473,8 +554,7 @@ export function renderStep4Blad(
         const cssH = Math.max(150, Math.round(pageH * cssPxPerMm));
         previewCanvas.width = Math.round(cssW * dpr);
         previewCanvas.height = Math.round(cssH * dpr);
-        previewCanvas.style.width = `${cssW}px`;
-        previewCanvas.style.height = `${cssH}px`;
+        previewZoomCtl.setBaseSize(cssW, cssH);
 
         renderSheetToCanvas(previewCanvas, model, latest.project, gkItems, cssPxPerMm * dpr);
       };
@@ -536,7 +616,10 @@ export function renderStep4Blad(
       railRedrawBtn.title = I18N_SV.step1.fitToPlan;
       railRedrawBtn.setAttribute('aria-label', I18N_SV.step1.fitToPlan);
       railRedrawBtn.appendChild(makeIcon(Maximize2));
-      railRedrawBtn.addEventListener('click', () => redrawPreview());
+      railRedrawBtn.addEventListener('click', () => {
+        previewZoomCtl.reset();
+        redrawPreview();
+      });
 
       railEl.replaceChildren(railExportBtn, railRedrawBtn);
 
@@ -554,10 +637,6 @@ export function renderStep4Blad(
       rightGrp.className = 'pv-map-toolbar-group';
       rightGrp.appendChild(exportBtn);
       toolbar.append(leftGrp, rightGrp);
-
-      const viewport = document.createElement('div');
-      viewport.className = 'pv-sheet-viewport';
-      viewport.appendChild(previewCanvas);
 
       const attrib = document.createElement('p');
       attrib.className = 'pv-attrib';
@@ -615,6 +694,11 @@ export function renderStep4Blad(
         styleSel.appendChild(opt);
       }
 
+      const viewport = document.createElement('div');
+      viewport.className = 'pv-sheet-viewport';
+      viewport.appendChild(illCanvas);
+      const illZoomCtl = attachSheetPreviewZoom(viewport, illCanvas);
+
       const redrawIllustration = (): void => {
         const latest = buildPlanProjectForSheet(state.planDoc);
         const pageFormat = currentConfig.pageFormat;
@@ -629,8 +713,10 @@ export function renderStep4Blad(
           cssPxPerMm * dpr,
           currentDisplay,
         );
-        illCanvas.style.width = `${Math.round(illCanvas.width / dpr)}px`;
-        illCanvas.style.height = `${Math.round(illCanvas.height / dpr)}px`;
+        illZoomCtl.setBaseSize(
+          Math.round(illCanvas.width / dpr),
+          Math.round(illCanvas.height / dpr),
+        );
         renderIllustrationLegendPanel(panelEl, currentIllStyle);
       };
 
@@ -724,9 +810,6 @@ export function renderStep4Blad(
       rightGrp.append(exportPngBtn, exportPdfBtn);
 
       toolbar.append(leftGrp, rightGrp);
-      const viewport = document.createElement('div');
-      viewport.className = 'pv-sheet-viewport';
-      viewport.appendChild(illCanvas);
       const attrib = document.createElement('p');
       attrib.className = 'pv-attrib';
       attrib.textContent = `${NON_BINDING_BANNER} · ${I18N_SV.step4.catalogAttribution}`;
@@ -936,6 +1019,11 @@ export function renderStep4Blad(
       demolishedBuildingIds: currentSolOverrides.demolishedBuildingIds,
     });
 
+    const viewport = document.createElement('div');
+    viewport.className = 'pv-sheet-viewport';
+    viewport.appendChild(solCanvas);
+    const solZoomCtl = attachSheetPreviewZoom(viewport, solCanvas);
+
     const redrawSolstudie = (): void => {
       const latest = buildPlanProjectForSheet(state.planDoc);
       const cssPxPerMm =
@@ -953,8 +1041,10 @@ export function renderStep4Blad(
           overrides: toShadowOverrides(),
         },
       );
-      solCanvas.style.width = `${Math.round(solCanvas.width / dpr)}px`;
-      solCanvas.style.height = `${Math.round(solCanvas.height / dpr)}px`;
+      solZoomCtl.setBaseSize(
+        Math.round(solCanvas.width / dpr),
+        Math.round(solCanvas.height / dpr),
+      );
     };
 
     const exportSolPdfBtn = document.createElement('button');
@@ -1015,10 +1105,6 @@ export function renderStep4Blad(
     rightGrp.className = 'pv-map-toolbar-group';
     rightGrp.appendChild(exportSolPdfBtn);
     toolbar.append(leftGrp, rightGrp);
-
-    const viewport = document.createElement('div');
-    viewport.className = 'pv-sheet-viewport';
-    viewport.appendChild(solCanvas);
 
     const attrib = document.createElement('p');
     attrib.className = 'pv-attrib';
