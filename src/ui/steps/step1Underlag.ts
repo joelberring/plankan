@@ -3,12 +3,10 @@ import {
   NEUTRAL_PROFILE_ID,
   BoverketCatalog,
   CATALOG_ATTRIBUTION,
-  chooseBestScale,
   extractPlanMetadata,
   formatProvisions,
   getProfile,
   gpkgLayersToEngineLayers,
-  STANDARD_SCALES,
   SWEREF99_ZONER,
   validateDetaljplan,
   type PlanLayersMap,
@@ -33,8 +31,13 @@ import {
   parseDxfToGpkgInWorker,
 } from '../../io/workerRunner';
 import { CanvasBackend } from '../../render/canvasBackend';
+import { GrundkartaBitmapCache } from '../../render/grundkartaCache';
 import {
+  chooseMapFitScale,
   computePlanBounds,
+  computeRobustGrundkartaBounds,
+  getFilteredGkSublayerFeatures,
+  MAP_SCALE_CHOICES,
   paperMmToWorld,
   renderMapToPainter,
   type GrundkartaLayerRenderItem,
@@ -46,6 +49,7 @@ import {
   renderGrundkartaLayerPanel,
   type GrundkartaLayerState,
 } from '../panels/layerPanel';
+import { classifyWheelNav } from '../tools/wheelNav';
 
 export interface Step1State {
   planDoc: GpkgDocument | null;
@@ -59,10 +63,12 @@ export interface Step1State {
   scaleDenominator: number;
   crs: string;
   profileId?: string;
+  autoFitGrundkarta?: boolean;
   feedback: { kind: 'ok' | 'err'; message: string } | null;
 }
 
 export interface Step1Callbacks {
+  onAutoFitApplied?: () => void;
   onCreateNewPlan: () => void;
   onPlanLoaded: (doc: GpkgDocument, fileName: string, rawBytes: Uint8Array) => void;
   onPlanSaved: (fileName: string, savedBytes: Uint8Array) => void;
@@ -293,9 +299,10 @@ export function renderStep1Underlag(
       if (!converted) continue;
       items.push({
         tableName: lState.tableName,
+        sourceDxfLayer: lState.sourceDxfLayer,
         visible: lState.visible,
         opacity: lState.opacity,
-        features: converted,
+        features: getFilteredGkSublayerFeatures(converted, lState.sourceDxfLayer),
       });
     }
     return items;
@@ -362,7 +369,7 @@ export function renderStep1Underlag(
   scaleSelect.className = 'pv-select';
   scaleSelect.setAttribute('data-testid', 'scale-select');
   const scaleChoices = Array.from(
-    new Set([20, ...STANDARD_SCALES, Math.round(state.scaleDenominator)]),
+    new Set([...MAP_SCALE_CHOICES, Math.round(state.scaleDenominator)]),
   ).sort((a, b) => a - b);
   for (const s of scaleChoices) {
     const opt = document.createElement('option');
@@ -440,6 +447,10 @@ export function renderStep1Underlag(
   let localScale = state.scaleDenominator;
   let rafId = 0;
   let destroyed = false;
+  let pendingAutoFit = Boolean(state.autoFitGrundkarta);
+  let isZooming = false;
+  let zoomDebounceTimer: number | null = null;
+  const gkCache = new GrundkartaBitmapCache();
 
   const currentViewport = (): MapViewport => {
     const rect = viewportEl.getBoundingClientRect();
@@ -474,13 +485,52 @@ export function renderStep1Underlag(
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    if (pendingAutoFit) {
+      pendingAutoFit = false;
+      callbacks.onAutoFitApplied?.();
+      if (!state.planDoc && cachedGkRenderItems.length > 0) {
+        const robust = computeRobustGrundkartaBounds(cachedGkRenderItems);
+        if (robust) {
+          const [minX, minY, maxX, maxY] = robust.bounds;
+          localCenterE = 0.5 * (minX + maxX);
+          localCenterN = 0.5 * (minY + maxY);
+          localScale = chooseMapFitScale(
+            maxX - minX,
+            maxY - minY,
+            cssW / CSS_PX_PER_MM,
+            cssH / CSS_PX_PER_MM,
+          );
+          scaleSelect.value = String(localScale);
+          callbacks.onViewChanged(localCenterE, localCenterN, localScale);
+        }
+      }
+    }
+
     const vp = currentViewport();
     canvas.dataset.scale = String(Math.round(localScale));
     canvas.dataset.centerE = String(localCenterE);
     canvas.dataset.centerN = String(localCenterN);
     canvas.dataset.pxPerMm = String(CSS_PX_PER_MM * dpr);
 
-    const painter = new CanvasBackend(ctx, CSS_PX_PER_MM * dpr);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.restore();
+
+    const pxPerMm = CSS_PX_PER_MM * dpr;
+    gkCache.drawToContext(ctx, {
+      layers: cachedGkRenderItems,
+      vp,
+      viewPxW: targetW,
+      viewPxH: targetH,
+      dpr,
+      pxPerMm,
+      showLabels: true,
+      isZooming,
+    });
+
+    const painter = new CanvasBackend(ctx, pxPerMm);
     renderMapToPainter(
       painter,
       {
@@ -491,6 +541,8 @@ export function renderStep1Underlag(
         showGridLabels: true,
         showPlanLabels: true,
         showGrundkartaLabels: true,
+        skipBackground: true,
+        skipGrundkarta: true,
       },
       vp,
     );
@@ -505,18 +557,24 @@ export function renderStep1Underlag(
   };
 
   scaleSelect.addEventListener('change', () => {
+    isZooming = false;
+    gkCache.invalidate();
     localScale = Number(scaleSelect.value) || 500;
     callbacks.onViewChanged(localCenterE, localCenterN, localScale);
     scheduleDraw();
   });
 
   zoomInBtn.addEventListener('click', () => {
+    isZooming = false;
+    gkCache.invalidate();
     localScale = Math.max(20, localScale / 1.25);
     callbacks.onViewChanged(localCenterE, localCenterN, localScale);
     scheduleDraw();
   });
 
   zoomOutBtn.addEventListener('click', () => {
+    isZooming = false;
+    gkCache.invalidate();
     localScale = Math.min(20000, localScale * 1.25);
     callbacks.onViewChanged(localCenterE, localCenterN, localScale);
     scheduleDraw();
@@ -525,17 +583,15 @@ export function renderStep1Underlag(
   fitBtn.addEventListener('click', () => {
     let bounds = computePlanBounds(planLayers);
     if (!bounds && cachedGkRenderItems.length > 0) {
-      const allGkFeatures = cachedGkRenderItems.flatMap((g) => g.features);
-      bounds = computePlanBounds({
-        ...emptyPlanLayers(),
-        planomrade: allGkFeatures,
-      });
+      bounds = computeRobustGrundkartaBounds(cachedGkRenderItems)?.bounds ?? null;
     }
     if (bounds) {
+      isZooming = false;
+      gkCache.invalidate();
       localCenterE = 0.5 * (bounds[0] + bounds[2]);
       localCenterN = 0.5 * (bounds[1] + bounds[3]);
       const vp = currentViewport();
-      localScale = chooseBestScale(
+      localScale = chooseMapFitScale(
         bounds[2] - bounds[0],
         bounds[3] - bounds[1],
         vp.boxMm[2],
@@ -594,20 +650,40 @@ export function renderStep1Underlag(
     'wheel',
     (ev) => {
       ev.preventDefault();
+      const action = classifyWheelNav(ev);
+      if (action.kind === 'pan') {
+        const mPerMm = localScale / 1000.0;
+        localCenterE += (action.deltaXPx / CSS_PX_PER_MM) * mPerMm;
+        localCenterN -= (action.deltaYPx / CSS_PX_PER_MM) * mPerMm;
+        callbacks.onViewChanged(localCenterE, localCenterN, localScale);
+        scheduleDraw();
+        return;
+      }
+
       const rect = canvas.getBoundingClientRect();
       const xMm = (ev.clientX - rect.left) / CSS_PX_PER_MM;
       const yMm = (ev.clientY - rect.top) / CSS_PX_PER_MM;
       const vpBefore = currentViewport();
       const [cursorE, cursorN] = paperMmToWorld(xMm, yMm, vpBefore);
 
-      const factor = ev.deltaY < 0 ? 1 / 1.15 : 1.15;
-      const nextScale = Math.max(20, Math.min(20000, localScale * factor));
+      const nextScale = Math.max(20, Math.min(20000, localScale * action.scaleFactor));
       localScale = nextScale;
 
       const [, , wMm, hMm] = vpBefore.boxMm;
       const mmPerM = 1000.0 / localScale;
       localCenterE = cursorE - (xMm - wMm * 0.5) / mmPerM;
       localCenterN = cursorN + (yMm - hMm * 0.5) / mmPerM;
+
+      isZooming = true;
+      if (zoomDebounceTimer !== null) {
+        window.clearTimeout(zoomDebounceTimer);
+      }
+      zoomDebounceTimer = window.setTimeout(() => {
+        zoomDebounceTimer = null;
+        isZooming = false;
+        gkCache.invalidate();
+        scheduleDraw();
+      }, 140);
 
       callbacks.onViewChanged(localCenterE, localCenterN, localScale);
       scheduleDraw();
@@ -1058,6 +1134,8 @@ export function renderStep1Underlag(
         // Refresh cached layer list and redraw canvas smoothly
         const fresh = buildGkRenderItems();
         cachedGkRenderItems.splice(0, cachedGkRenderItems.length, ...fresh);
+        isZooming = false;
+        gkCache.invalidate();
         scheduleDraw();
         callbacks.onGrundkartaLayersChanged();
       },
@@ -1107,6 +1185,11 @@ export function renderStep1Underlag(
   return () => {
     destroyed = true;
     if (rafId !== 0) window.cancelAnimationFrame(rafId);
+    if (zoomDebounceTimer !== null) {
+      window.clearTimeout(zoomDebounceTimer);
+      zoomDebounceTimer = null;
+    }
+    gkCache.dispose();
     resizeObserver.disconnect();
   };
 }

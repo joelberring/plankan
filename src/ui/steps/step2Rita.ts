@@ -18,13 +18,11 @@ import {
 } from 'lucide';
 import {
   NEUTRAL_PROFILE_ID,
-  chooseBestScale,
   formatera,
   GRID_STEP_OPTIONS_M,
   OSNAP_TOGGLE_MODES,
   POLAR_STEP_OPTIONS,
   SNAP_MODE_LABELS_SV,
-  STANDARD_SCALES,
   SWEREF99_ZONER,
   type BoundaryRole,
   type Coord2D,
@@ -35,8 +33,12 @@ import {
   type SnapMode,
 } from '../../engine';
 import { CanvasBackend } from '../../render/canvasBackend';
+import { GrundkartaBitmapCache } from '../../render/grundkartaCache';
 import {
+  chooseMapFitScale,
   computePlanBounds,
+  computeRobustGrundkartaBounds,
+  MAP_SCALE_CHOICES,
   paperMmToWorld,
   renderMapToPainter,
   worldToPaperMm,
@@ -67,8 +69,12 @@ import { createNumericInputBar } from '../tools/numericInput';
 import { attachCadShortcuts } from '../tools/shortcuts';
 import { renderToolRail } from '../tools/toolRail';
 import { openToolWheel } from '../tools/toolWheel';
+import { classifyWheelNav } from '../tools/wheelNav';
 
 const CSS_PX_PER_MM = 96.0 / 25.4;
+const isMacPlatform =
+  typeof navigator !== 'undefined' &&
+  /Mac|iPod|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '');
 
 function makeIcon(iconNode: Parameters<typeof createElement>[0], size = 15): SVGElement {
   const el = createElement(iconNode);
@@ -823,7 +829,7 @@ export function renderStep2Rita(
   undoBtn.type = 'button';
   undoBtn.className = 'pv-btn pv-btn-sm';
   undoBtn.setAttribute('data-testid', 'cad-undo-btn');
-  undoBtn.title = 'Ångra (Ctrl+Z)';
+  undoBtn.title = isMacPlatform ? 'Ångra (⌘Z)' : 'Ångra (Ctrl+Z)';
   undoBtn.append(makeIcon(Undo2), document.createTextNode('Ångra'));
   undoBtn.addEventListener('click', () => {
     controller.undo();
@@ -833,7 +839,7 @@ export function renderStep2Rita(
   redoBtn.type = 'button';
   redoBtn.className = 'pv-btn pv-btn-sm';
   redoBtn.setAttribute('data-testid', 'cad-redo-btn');
-  redoBtn.title = 'Gör om (Ctrl+Y)';
+  redoBtn.title = isMacPlatform ? 'Gör om (⌘⇧Z / ⌘Y)' : 'Gör om (Ctrl+Y)';
   redoBtn.append(makeIcon(Redo2), document.createTextNode('Gör om'));
   redoBtn.addEventListener('click', () => {
     controller.redo();
@@ -1063,7 +1069,7 @@ export function renderStep2Rita(
   scaleSelect.className = 'pv-select';
   scaleSelect.setAttribute('data-testid', 'scale-select');
   const scaleChoices = Array.from(
-    new Set([20, 50, 100, ...STANDARD_SCALES, Math.round(state.scaleDenominator)]),
+    new Set([...MAP_SCALE_CHOICES, Math.round(state.scaleDenominator)]),
   ).sort((a, b) => a - b);
   for (const s of scaleChoices) {
     const opt = document.createElement('option');
@@ -1407,6 +1413,9 @@ export function renderStep2Rita(
   let localScale = state.scaleDenominator;
   let rafId = 0;
   let destroyed = false;
+  let isZooming = false;
+  let zoomDebounceTimer: number | null = null;
+  const gkCache = new GrundkartaBitmapCache();
   let spacePanning = false;
   let panState: {
     pointerId: number;
@@ -1446,6 +1455,21 @@ export function renderStep2Rita(
     return paperMmToWorld(xMm, yMm, currentViewport());
   };
 
+  const getEffectiveGkLayers = (): GrundkartaLayerRenderItem[] => {
+    const stateByKey = new Map(
+      (state.grundkartaLayerStates ?? []).map((ls) => [
+        `${ls.tableName}\0${ls.sourceDxfLayer ?? ''}`,
+        ls,
+      ]),
+    );
+    return state.grundkartaLayers.map((item) => {
+      const live = stateByKey.get(`${item.tableName}\0${item.sourceDxfLayer ?? ''}`);
+      return live
+        ? { ...item, visible: live.visible, opacity: live.opacity }
+        : item;
+    });
+  };
+
   const drawNow = (): void => {
     if (destroyed) return;
     const rect = viewportEl.getBoundingClientRect();
@@ -1467,16 +1491,26 @@ export function renderStep2Rita(
     canvas.dataset.centerE = String(localCenterE);
     canvas.dataset.centerN = String(localCenterN);
 
-    const painter = new CanvasBackend(ctx, CSS_PX_PER_MM * dpr);
-    const stateByTable = new Map(
-      (state.grundkartaLayerStates ?? []).map((ls) => [ls.tableName, ls]),
-    );
-    const effectiveGkLayers = state.grundkartaLayers.map((item) => {
-      const live = stateByTable.get(item.tableName);
-      return live
-        ? { ...item, visible: live.visible, opacity: live.opacity }
-        : item;
+    const effectiveGkLayers = getEffectiveGkLayers();
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.restore();
+
+    const pxPerMm = CSS_PX_PER_MM * dpr;
+    gkCache.drawToContext(ctx, {
+      layers: effectiveGkLayers,
+      vp,
+      viewPxW: targetW,
+      viewPxH: targetH,
+      dpr,
+      pxPerMm,
+      showLabels: true,
+      isZooming,
     });
+
+    const painter = new CanvasBackend(ctx, pxPerMm);
     const effectivePlanLayers: PlanLayersMap = {
       ...planLayers,
       planomrade: planLayerVis.planomrade ? planLayers.planomrade : [],
@@ -1495,6 +1529,8 @@ export function renderStep2Rita(
         showGridLabels: true,
         showPlanLabels: planLayerVis.plan_labels,
         showGrundkartaLabels: true,
+        skipBackground: true,
+        skipGrundkarta: true,
         cadOverlay: buildOverlayFromController(
           controller,
           state.highlightPoint,
@@ -1605,6 +1641,8 @@ export function renderStep2Rita(
             state.collapsedGkGroups ?? new Set<string>(),
             () => {
               rerenderGk();
+              isZooming = false;
+              gkCache.invalidate();
               scheduleDraw();
               callbacks.onGrundkartaLayersChanged?.();
             },
@@ -1637,6 +1675,8 @@ export function renderStep2Rita(
           state.collapsedGkGroups ?? new Set<string>(),
           () => {
             rerenderGk();
+            isZooming = false;
+            gkCache.invalidate();
             scheduleDraw();
             callbacks.onGrundkartaLayersChanged?.();
           },
@@ -1735,18 +1775,24 @@ export function renderStep2Rita(
 
   // Scale & zoom controls
   scaleSelect.addEventListener('change', () => {
+    isZooming = false;
+    gkCache.invalidate();
     localScale = Number(scaleSelect.value) || 500;
     callbacks.onViewChanged(localCenterE, localCenterN, localScale);
     scheduleDraw();
   });
 
   zoomInBtn.addEventListener('click', () => {
+    isZooming = false;
+    gkCache.invalidate();
     localScale = Math.max(20, localScale / 1.25);
     callbacks.onViewChanged(localCenterE, localCenterN, localScale);
     scheduleDraw();
   });
 
   zoomOutBtn.addEventListener('click', () => {
+    isZooming = false;
+    gkCache.invalidate();
     localScale = Math.min(20000, localScale * 1.25);
     callbacks.onViewChanged(localCenterE, localCenterN, localScale);
     scheduleDraw();
@@ -1754,17 +1800,26 @@ export function renderStep2Rita(
 
   fitBtn.addEventListener('click', () => {
     const latest = callbacks.getLatestLayers();
-    const bounds = computePlanBounds(latest);
+    let bounds = computePlanBounds(latest);
+    if (!bounds) {
+      const gkLayers = getEffectiveGkLayers();
+      if (gkLayers.length > 0) {
+        bounds = computeRobustGrundkartaBounds(gkLayers)?.bounds ?? null;
+      }
+    }
     if (bounds) {
+      isZooming = false;
+      gkCache.invalidate();
       localCenterE = 0.5 * (bounds[0] + bounds[2]);
       localCenterN = 0.5 * (bounds[1] + bounds[3]);
       const vp = currentViewport();
-      localScale = chooseBestScale(
+      localScale = chooseMapFitScale(
         Math.max(10, bounds[2] - bounds[0]),
         Math.max(10, bounds[3] - bounds[1]),
         vp.boxMm[2],
         vp.boxMm[3],
       );
+      scaleSelect.value = String(localScale);
       callbacks.onViewChanged(localCenterE, localCenterN, localScale);
       scheduleDraw();
     }
@@ -1780,7 +1835,12 @@ export function renderStep2Rita(
     const pt = clientToWorld(ev.clientX, ev.clientY);
     const pType =
       ev.pointerType === 'touch' || ev.pointerType === 'pen' ? ev.pointerType : 'mouse';
-    const mods = { ctrl: ev.ctrlKey, shift: ev.shiftKey, alt: ev.altKey, pointerType: pType } as const;
+    const mods = {
+      ctrl: ev.ctrlKey || ev.metaKey,
+      shift: ev.shiftKey,
+      alt: ev.altKey,
+      pointerType: pType,
+    } as const;
 
     // Middle mouse OR Space+left click pans
     if (ev.button === 1 || (ev.button === 0 && spacePanning)) {
@@ -1877,7 +1937,7 @@ export function renderStep2Rita(
     const pType =
       ev.pointerType === 'touch' || ev.pointerType === 'pen' ? ev.pointerType : 'mouse';
     controller.pointerMove(pt, meterPerPx(), {
-      ctrl: ev.ctrlKey,
+      ctrl: ev.ctrlKey || ev.metaKey,
       shift: ev.shiftKey,
       alt: ev.altKey,
       pointerType: pType,
@@ -1951,7 +2011,7 @@ export function renderStep2Rita(
       const pType =
         ev.pointerType === 'touch' || ev.pointerType === 'pen' ? ev.pointerType : 'mouse';
       controller.pointerUp(pt, meterPerPx(), {
-        ctrl: ev.ctrlKey,
+        ctrl: ev.ctrlKey || ev.metaKey,
         shift: ev.shiftKey,
         alt: ev.altKey,
         pointerType: pType,
@@ -2004,19 +2064,39 @@ export function renderStep2Rita(
     'wheel',
     (ev) => {
       ev.preventDefault();
+      const action = classifyWheelNav(ev);
+      if (action.kind === 'pan') {
+        const mPerMm = localScale / 1000.0;
+        localCenterE += (action.deltaXPx / CSS_PX_PER_MM) * mPerMm;
+        localCenterN -= (action.deltaYPx / CSS_PX_PER_MM) * mPerMm;
+        callbacks.onViewChanged(localCenterE, localCenterN, localScale);
+        scheduleDraw();
+        return;
+      }
+
       const rect = canvas.getBoundingClientRect();
       const xMm = (ev.clientX - rect.left) / CSS_PX_PER_MM;
       const yMm = (ev.clientY - rect.top) / CSS_PX_PER_MM;
       const vpBefore = currentViewport();
       const [cursorE, cursorN] = paperMmToWorld(xMm, yMm, vpBefore);
 
-      const factor = ev.deltaY < 0 ? 1 / 1.15 : 1.15;
-      localScale = Math.max(20, Math.min(20000, localScale * factor));
+      localScale = Math.max(20, Math.min(20000, localScale * action.scaleFactor));
 
       const [, , wMm, hMm] = vpBefore.boxMm;
       const mmPerM = 1000.0 / localScale;
       localCenterE = cursorE - (xMm - wMm * 0.5) / mmPerM;
       localCenterN = cursorN + (yMm - hMm * 0.5) / mmPerM;
+
+      isZooming = true;
+      if (zoomDebounceTimer !== null) {
+        window.clearTimeout(zoomDebounceTimer);
+      }
+      zoomDebounceTimer = window.setTimeout(() => {
+        zoomDebounceTimer = null;
+        isZooming = false;
+        gkCache.invalidate();
+        scheduleDraw();
+      }, 140);
 
       callbacks.onViewChanged(localCenterE, localCenterN, localScale);
       scheduleDraw();
@@ -2068,6 +2148,11 @@ export function renderStep2Rita(
     destroyed = true;
     clearOtrackHoverTimer();
     if (rafId !== 0) window.cancelAnimationFrame(rafId);
+    if (zoomDebounceTimer !== null) {
+      window.clearTimeout(zoomDebounceTimer);
+      zoomDebounceTimer = null;
+    }
+    gkCache.dispose();
     if (closeToolWheel) closeToolWheel();
     unsubController();
     detachShortcuts();

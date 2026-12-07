@@ -51,9 +51,10 @@ import {
 } from '../io/draftStore';
 import { CanvasBackend } from '../render/canvasBackend';
 import {
+  chooseMapFitScale,
   computePlanBounds,
+  computeRobustGrundkartaBounds,
   renderMapToPainter,
-  type GrundkartaLayerRenderItem,
 } from '../render/mapView';
 import {
   exportIllustrationsplanPdfBytes,
@@ -240,6 +241,7 @@ export class PlanverktygetApp {
   private coordEEl: HTMLElement | null = null;
   private scaleEl: HTMLElement | null = null;
   private savedEl: HTMLElement | null = null;
+  private pendingAutoFitGrundkarta = false;
   private draftSaveTimer: number | null = null;
   private draftSavePending = false;
   private draftSavingInFlight = false;
@@ -386,14 +388,10 @@ export class PlanverktygetApp {
             const gkDoc = await loadGpkg(gkCache.grundkartaGpkgBytes);
             this.state.grundkartaDoc = gkDoc;
             this.state.grundkartaFileName = gkCache.fileName ?? 'grundkarta.gpkg';
-            const summary = getLayerSummary(gkDoc);
-            this.state.grundkartaLayers = summary.map((item) => ({
-              tableName: item.tableName,
-              label: getSwedishLayerLabel(item.tableName),
-              featureCount: item.count,
-              visible: gkCache.layerVisibility[item.tableName] ?? true,
-              opacity: 1.0,
-            }));
+            this.state.grundkartaLayers = this.buildGrundkartaLayerStates(
+              gkDoc,
+              gkCache.layerVisibility,
+            );
             this.gkSnapDirty = true;
           } catch {
             // Ignorera trasig grundkartecache utan att avbryta planåterställning
@@ -687,6 +685,65 @@ export class PlanverktygetApp {
     });
   }
 
+  private buildGrundkartaLayerStates(
+    doc: GpkgDocument,
+    savedVisibility?: Readonly<Record<string, boolean>>,
+  ): GrundkartaLayerState[] {
+    const summary = getLayerSummary(doc);
+    const out: GrundkartaLayerState[] = [];
+    for (const item of summary) {
+      if (item.tableName !== 'gk_ovrigt') {
+        out.push({
+          tableName: item.tableName,
+          label: getSwedishLayerLabel(item.tableName),
+          featureCount: item.count,
+          visible: savedVisibility?.[item.tableName] ?? true,
+          opacity: 1.0,
+        });
+        continue;
+      }
+
+      const raw = doc.layers[item.tableName];
+      const feats = raw ? getCachedEngineFeaturesForGpkgLayer(raw) : [];
+      const counts = new Map<string, number>();
+      let hasNamedLayer = false;
+      for (let i = 0; i < feats.length; i += 1) {
+        const dxfLayer = String(feats[i].properties.dxf_layer ?? '').trim();
+        if (dxfLayer) hasNamedLayer = true;
+        counts.set(dxfLayer, (counts.get(dxfLayer) ?? 0) + 1);
+      }
+
+      if (!hasNamedLayer || counts.size === 0) {
+        out.push({
+          tableName: item.tableName,
+          label: getSwedishLayerLabel(item.tableName),
+          featureCount: item.count,
+          visible: savedVisibility?.[item.tableName] ?? true,
+          opacity: 1.0,
+        });
+        continue;
+      }
+
+      const sortedLayers = Array.from(counts.entries()).sort(([a], [b]) => {
+        if (!a && b) return 1;
+        if (a && !b) return -1;
+        return a.localeCompare(b, 'sv');
+      });
+      for (const [dxfLayer, count] of sortedLayers) {
+        const visKey = `${item.tableName}:${dxfLayer}`;
+        out.push({
+          tableName: item.tableName,
+          sourceDxfLayer: dxfLayer,
+          label: dxfLayer || getSwedishLayerLabel(item.tableName),
+          featureCount: count,
+          visible: savedVisibility?.[visKey] ?? savedVisibility?.[item.tableName] ?? true,
+          opacity: 1.0,
+        });
+      }
+    }
+    return out;
+  }
+
   private collectGrundkartaFeatures(): EngineFeature[] {
     if (!this.state.grundkartaDoc) return [];
     const out: EngineFeature[] = [];
@@ -884,19 +941,10 @@ export class PlanverktygetApp {
     const centerE = baseE + (cropCenterXMm - 203.0) * 0.5;
     const centerN = baseN - (cropCenterYMm - 217.0) * 0.5;
 
-    const gkItems: GrundkartaLayerRenderItem[] = [];
-    if (this.state.grundkartaDoc) {
-      for (const lState of this.state.grundkartaLayers) {
-        const raw = this.state.grundkartaDoc.layers[lState.tableName];
-        if (!raw) continue;
-        gkItems.push({
-          tableName: lState.tableName,
-          visible: lState.visible,
-          opacity: lState.opacity,
-          features: gpkgLayersToEngineLayers({ planomrade: raw }).planomrade,
-        });
-      }
-    }
+    const gkItems = buildGrundkartaItemsForSheet(
+      this.state.grundkartaDoc,
+      this.state.grundkartaLayers,
+    );
 
     const painter = new CanvasBackend(ctx, pxPerMm);
     renderMapToPainter(
@@ -1351,9 +1399,13 @@ export class PlanverktygetApp {
           scaleDenominator: this.state.scaleDenominator,
           crs: this.state.crs,
           profileId: this.state.sheetConfig.profileId,
+          autoFitGrundkarta: this.pendingAutoFitGrundkarta,
           feedback: this.state.feedback,
         },
         {
+          onAutoFitApplied: () => {
+            this.pendingAutoFitGrundkarta = false;
+          },
           onCreateNewPlan: () => {
             this.state.kommunDialog = { mode: 'new' };
             this.render();
@@ -1416,33 +1468,21 @@ export class PlanverktygetApp {
           onGrundkartaLoaded: (doc, fileName, rawBytes) => {
             this.state.grundkartaDoc = doc;
             this.state.grundkartaFileName = fileName;
-            const summary = getLayerSummary(doc);
-            this.state.grundkartaLayers = summary.map((item) => ({
-              tableName: item.tableName,
-              label: getSwedishLayerLabel(item.tableName),
-              featureCount: item.count,
-              visible: true,
-              opacity: 1.0,
-            }));
+            this.state.grundkartaLayers = this.buildGrundkartaLayerStates(doc);
             this.gkSnapDirty = true;
 
             if (!this.state.planDoc) {
-              let minX = Infinity;
-              let minY = Infinity;
-              let maxX = -Infinity;
-              let maxY = -Infinity;
-              for (const raw of Object.values(doc.layers)) {
-                if (raw.minX !== null && raw.minX < minX) minX = raw.minX;
-                if (raw.minY !== null && raw.minY < minY) minY = raw.minY;
-                if (raw.maxX !== null && raw.maxX > maxX) maxX = raw.maxX;
-                if (raw.maxY !== null && raw.maxY > maxY) maxY = raw.maxY;
-              }
-              if (Number.isFinite(minX) && Number.isFinite(minY)) {
+              const gkItems = buildGrundkartaItemsForSheet(doc, this.state.grundkartaLayers);
+              const robust = computeRobustGrundkartaBounds(gkItems);
+              if (robust) {
+                const [minX, minY, maxX, maxY] = robust.bounds;
                 const cx = 0.5 * (minX + maxX);
                 const cy = 0.5 * (minY + maxY);
                 this.state.viewCenter = { e: cx, n: cy };
                 this.state.viewOrigin = { e: cx, n: cy };
                 this.state.cursorCoord = { n: cy, e: cx };
+                this.state.scaleDenominator = chooseMapFitScale(maxX - minX, maxY - minY, 230, 140);
+                this.pendingAutoFitGrundkarta = true;
               }
             }
 
@@ -1454,7 +1494,12 @@ export class PlanverktygetApp {
               grundkartaGpkgBytes: rawBytes,
               fileName,
               layerVisibility: Object.fromEntries(
-                this.state.grundkartaLayers.map((l) => [l.tableName, l.visible]),
+                this.state.grundkartaLayers.map((l) => [
+                  l.sourceDxfLayer !== undefined
+                    ? `${l.tableName}:${l.sourceDxfLayer}`
+                    : l.tableName,
+                  l.visible,
+                ]),
               ),
               savedAt: new Date().toISOString(),
             });
