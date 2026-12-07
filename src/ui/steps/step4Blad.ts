@@ -149,6 +149,7 @@ export function buildGrundkartaItemsForSheet(
   if (!grundkartaDoc) return [];
   const items: GrundkartaLayerRenderItem[] = [];
   for (const ls of grundkartaLayers) {
+    if (ls.isCadUnderlay) continue;
     const raw = grundkartaDoc.layers[ls.tableName];
     if (!raw) continue;
     const allFeatures = getCachedEngineFeaturesForGpkgLayer(raw);

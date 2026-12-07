@@ -13,11 +13,11 @@ const STEP_HELP: Record<HelpStepId, StepHelpEntry> = {
   1: {
     title: 'Steg 1 — Underlag och projekt',
     summary:
-      'Börja med att öppna ett befintligt planprojekt (.gpkg) eller importera en grundkarta från CAD (.dwg / .dxf) eller GeoPackage (.gpkg).',
+      'Öppna ett befintligt planprojekt (.gpkg), skapa en ny plan, eller läs in grundkarta och extra CAD-underlag (t.ex. från A/L) i .dwg / .dxf / .gpkg.',
     bullets: [
       'Planprojekt och grundkarta hålls alltid strikt åtskilda — grundkartans lager sparas aldrig i planens .gpkg.',
+      'Med «Lägg till CAD-underlag (A/L)» kan du lägga in arkitekt- eller parkritningar utöver grundkartan och hämta enskilda linjer/ytor i Steg 3 utan att de hamnar i NGP eller på plankartan.',
       'Vid DWG- eller DXF-import väljs koordinatsystem (t.ex. SWEREF 99 18 00 eller RT 90) och tolkning sker 100 % offline i bakgrunden.',
-      'Du kan spara omvandlad grundkarta som en separat grundkarta.gpkg för snabbare öppning nästa gång.',
     ],
   },
   2: {
@@ -33,11 +33,11 @@ const STEP_HELP: Record<HelpStepId, StepHelpEntry> = {
   3: {
     title: 'Steg 3 — Rita plan',
     summary:
-      'Rita plangräns och klicka på en symbol i teckenförklaringen till höger för att rita ytor, linjer eller punkter med exakt CAD-precision.',
+      'Rita eller hämta gränser från CAD, välj sedan en bestämmelse i teckenförklaringen till höger och klicka på de ytor där den ska gälla.',
     bullets: [
-      'Under fliken «Teckenförklaring» klickar du på t.ex. B, GATA eller Prickmark och ritar direkt — överlapp klipps bort automatiskt för användningsytor.',
-      'Dra beteckningar (B, GATA, h₁) direkt på kartan eller med verktyget «Flytta text» för manuell placering; dubbelklicka för att återställa.',
-      'Använd OSNAP (F3), OTRACK (F11 / T), Orto (F8) och Polär spårning (F10) för AutoCAD-/Illustrator-precision.',
+      'Välj först bestämmelse (t.ex. B, GATA, Prickmark, Korsmark eller h₁) och klicka på ytorna — flera egenskapsbestämmelser kan läggas på samma yta; klicka igen för att ta bort eller stansa ur.',
+      'Växla enkelt i toppbandet mellan «Klicka på ytor», «Rita ny yta» och «Rektangel» — eller använd «Hämta från CAD» för att föra över linjer/ytor direkt från synliga CAD-lager.',
+      'Dra beteckningar (B, GATA, h₁) direkt på kartan eller med verktyget «Flytta text»; använd OSNAP (F3), OTRACK (F11 / T), Orto (F8) och Polär spårning (F10) för CAD-precision.',
     ],
   },
   4: {

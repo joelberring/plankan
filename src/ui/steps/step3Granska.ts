@@ -196,7 +196,7 @@ export function renderStep3Granska(
   const toBladBtn = document.createElement('button');
   toBladBtn.type = 'button';
   toBladBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
-  toBladBtn.textContent = 'Gå till 4. Blad & PDF →';
+  toBladBtn.textContent = 'Gå till 5. Blad & PDF →';
   toBladBtn.addEventListener('click', () => callbacks.onGoToBlad());
 
   actions.append(recheckBtn, toBladBtn);

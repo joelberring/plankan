@@ -14,6 +14,7 @@ import {
 import {
   BoverketCatalog,
   CATALOG_ATTRIBUTION,
+  inferEgenskapSymbol,
   KVARTERSMARK_CATEGORY_ORDER,
   parseDecimal,
   type PlanLayersMap,
@@ -24,6 +25,7 @@ import {
   classifyEntryTargetLayer,
   countLegendItemUsage,
   createLegendItemFromEntry,
+  legendItemDisplayTitle,
   nextSubscriptIndex,
   type PlanLegendItem,
 } from '../legend/planLegend';
@@ -387,10 +389,34 @@ export function renderStep2Teckenforklaring(
       }
     };
 
+    const submitParamForm = (): void => {
+      const res = collectParams();
+      if (res.error || !res.previewItem) {
+        errBox.hidden = false;
+        errBox.textContent = res.error ?? 'Kunde inte lösa bestämmelsen.';
+        return;
+      }
+      errBox.hidden = true;
+      expandedEntryCode = null;
+      callbacks.onAddLegendItem(res.previewItem);
+    };
+
     for (const inp of paramInputs.values()) {
       inp.addEventListener('input', updatePreviewText);
+      inp.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          submitParamForm();
+        }
+      });
     }
     idxInp?.addEventListener('input', updatePreviewText);
+    idxInp?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        submitParamForm();
+      }
+    });
     updatePreviewText();
 
     const btnRow = document.createElement('div');
@@ -401,17 +427,7 @@ export function renderStep2Teckenforklaring(
     confirmBtn.className = 'pv-btn pv-btn-primary pv-btn-sm';
     confirmBtn.setAttribute('data-testid', 'legend-confirm-add');
     confirmBtn.textContent = 'Lägg till i teckenförklaring';
-    confirmBtn.addEventListener('click', () => {
-      const res = collectParams();
-      if (res.error || !res.previewItem) {
-        errBox.hidden = false;
-        errBox.textContent = res.error ?? 'Kunde inte lösa bestämmelsen.';
-        return;
-      }
-      errBox.hidden = true;
-      expandedEntryCode = null;
-      callbacks.onAddLegendItem(res.previewItem);
-    });
+    confirmBtn.addEventListener('click', submitParamForm);
 
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
@@ -530,12 +546,19 @@ export function renderStep2Teckenforklaring(
           mainRow.className = 'pv-legend-row-main';
 
           const cleanBet = entry.beteckning.replace(/#/g, '');
+          const inferredSym = inferEgenskapSymbol({
+            symbol_typ: entry.symbol,
+            bestammelsekod: entry.bestammelsekod,
+            formulering: entry.bestammelseformulering,
+            kategori: entry.kategori,
+            beteckning: cleanBet,
+          });
           const swatch = renderLegendSwatchSvg(
             {
               targetLayer: classifyEntryTargetLayer(entry),
               beteckning: cleanBet,
               fargNamn: entry.farg,
-              symbolTyp: entry.symbol,
+              symbolTyp: inferredSym || entry.symbol,
             },
             state.profileId,
           );
@@ -711,10 +734,11 @@ export function renderStep2Teckenforklaring(
       const textCol = document.createElement('div');
       textCol.className = 'pv-legend-preview-text';
       const titleLine = document.createElement('div');
-      if (item.beteckning) {
+      const displayTitle = legendItemDisplayTitle(item);
+      if (displayTitle) {
         const b = document.createElement('strong');
         b.className = 'pv-legend-code';
-        b.textContent = item.beteckning;
+        b.textContent = displayTitle;
         titleLine.appendChild(b);
       }
       const f = document.createElement('span');

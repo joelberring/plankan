@@ -228,7 +228,14 @@ function drawProvisionSwatch(
   if (row.kind === 'pattern') {
     const sym = row.symbolKind ?? '';
     const pad = 0.15 * fs;
-    if (sym === 'prickmark' || sym === 'korsmark' || sym === 'undermark' || sym === 'under_mark' || sym === 'byggnadsverk_under_mark') {
+    if (
+      sym === 'prickmark' ||
+      sym === 'korsmark' ||
+      sym === 'ringmark' ||
+      sym === 'undermark' ||
+      sym === 'under_mark' ||
+      sym === 'byggnadsverk_under_mark'
+    ) {
       painter.setFill('#FFFFFF', 1.0);
       painter.setStroke('#000000', 0.22 * fs, 1.0);
       painter.setDash([]);
@@ -267,6 +274,17 @@ function drawProvisionSwatch(
           painter.lineTo(px + halfArm, cy);
           painter.moveTo(px, cy - halfArm);
           painter.lineTo(px, cy + halfArm);
+        }
+        painter.stroke();
+      } else if (sym === 'ringmark') {
+        const r = 0.55 * fs;
+        painter.setStroke('#000000', 0.22 * fs, 1.0);
+        painter.beginPath();
+        for (let i = 0; i < 10; i++) {
+          const px = x + (1.8 + i * 2.8) * fs;
+          if (px >= x + swW - 1.2 * fs) break;
+          painter.moveTo(px + r, cy);
+          painter.arc(px, cy, r, 0, Math.PI * 2);
         }
         painter.stroke();
       } else {

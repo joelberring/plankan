@@ -37,7 +37,13 @@ import {
   syncEngineLayersToGpkgDoc,
   type GpkgDocument,
 } from '../io/gpkg';
-import { saveBinaryFile } from '../io/files';
+import { openBinaryFile, saveBinaryFile } from '../io/files';
+import { DEFAULT_ARC_MAX_SAGITTA_M } from '../io/dxf';
+import {
+  isDwgBytesHeader,
+  parseDwgToGpkgInWorker,
+  parseDxfToGpkgInWorker,
+} from '../io/workerRunner';
 import {
   clearPlanDraft,
   loadGrundkartaCache,
@@ -54,7 +60,9 @@ import {
   chooseMapFitScale,
   computePlanBounds,
   computeRobustGrundkartaBounds,
+  getFilteredGkSublayerFeatures,
   renderMapToPainter,
+  type GrundkartaLayerRenderItem,
 } from '../render/mapView';
 import {
   exportIllustrationsplanPdfBytes,
@@ -83,7 +91,7 @@ import {
 } from './legend/planLegend';
 import { renderHelpModal } from './panels/helpModal';
 import type { GrundkartaLayerState } from './panels/layerPanel';
-import { renderStep1Underlag } from './steps/step1Underlag';
+import { renderStep1Underlag, type CadUnderlayRef } from './steps/step1Underlag';
 import { renderStep2Teckenforklaring } from './steps/step2Teckenforklaring';
 import { renderStep2Rita } from './steps/step2Rita';
 import { renderStep3Granska } from './steps/step3Granska';
@@ -155,6 +163,7 @@ export interface AppState {
   planMetadata: PlanMetadata;
   grundkartaDoc: GpkgDocument | null;
   grundkartaFileName: string | null;
+  cadUnderlays: CadUnderlayRef[];
   grundkartaLayers: GrundkartaLayerState[];
   collapsedGkGroups: Set<string>;
   viewCenter: { e: number; n: number };
@@ -282,6 +291,7 @@ export class PlanverktygetApp {
       planMetadata: createDefaultPlanMetadata('EPSG:3011'),
       grundkartaDoc: null,
       grundkartaFileName: null,
+      cadUnderlays: [],
       grundkartaLayers: [],
       collapsedGkGroups: new Set<string>(),
       viewCenter: { e: 142400.0, n: 6582400.0 },
@@ -790,15 +800,189 @@ export class PlanverktygetApp {
     return out;
   }
 
+  private buildCadUnderlayLayerStates(
+    doc: GpkgDocument,
+    fileName: string,
+    colorOverride: string,
+  ): GrundkartaLayerState[] {
+    const out: GrundkartaLayerState[] = [];
+    for (const [tableName, raw] of Object.entries(doc.layers)) {
+      const feats = getCachedEngineFeaturesForGpkgLayer(raw);
+      if (feats.length === 0) continue;
+      const counts = new Map<string, number>();
+      let hasNamed = false;
+      for (const f of feats) {
+        const dxfLayer = String(f.properties.dxf_layer ?? '').trim();
+        if (dxfLayer) hasNamed = true;
+        counts.set(dxfLayer, (counts.get(dxfLayer) ?? 0) + 1);
+      }
+      if (!hasNamed) {
+        out.push({
+          tableName,
+          sourceFileName: fileName,
+          isCadUnderlay: true,
+          colorOverride,
+          label: getSwedishLayerLabel(tableName),
+          featureCount: feats.length,
+          visible: true,
+          opacity: 0.9,
+        });
+        continue;
+      }
+      const sorted = Array.from(counts.entries()).sort(([a], [b]) => a.localeCompare(b, 'sv'));
+      for (const [dxfLayer, count] of sorted) {
+        out.push({
+          tableName,
+          sourceDxfLayer: dxfLayer,
+          sourceFileName: fileName,
+          isCadUnderlay: true,
+          colorOverride,
+          label: dxfLayer || getSwedishLayerLabel(tableName),
+          featureCount: count,
+          visible: true,
+          opacity: 0.9,
+        });
+      }
+    }
+    return out;
+  }
+
+  private buildCombinedCadRenderItems(includeUnderlays = true): GrundkartaLayerRenderItem[] {
+    const items: GrundkartaLayerRenderItem[] = [];
+    const underlayByFile = new Map(this.state.cadUnderlays.map((u) => [u.fileName, u]));
+    for (const ls of this.state.grundkartaLayers) {
+      if (ls.isCadUnderlay) {
+        if (!includeUnderlays || !ls.sourceFileName) continue;
+        const ul = underlayByFile.get(ls.sourceFileName);
+        const raw = ul?.doc.layers[ls.tableName];
+        if (!raw) continue;
+        const allFeats = getCachedEngineFeaturesForGpkgLayer(raw);
+        items.push({
+          tableName: ls.tableName,
+          sourceDxfLayer: ls.sourceDxfLayer,
+          visible: ls.visible,
+          opacity: ls.opacity,
+          colorOverride: ls.colorOverride ?? ul?.colorOverride,
+          features: getFilteredGkSublayerFeatures(allFeats, ls.sourceDxfLayer),
+        });
+      } else {
+        if (!this.state.grundkartaDoc) continue;
+        const raw = this.state.grundkartaDoc.layers[ls.tableName];
+        if (!raw) continue;
+        const allFeats = getCachedEngineFeaturesForGpkgLayer(raw);
+        items.push({
+          tableName: ls.tableName,
+          sourceDxfLayer: ls.sourceDxfLayer,
+          visible: ls.visible,
+          opacity: ls.opacity,
+          features: getFilteredGkSublayerFeatures(allFeats, ls.sourceDxfLayer),
+        });
+      }
+    }
+    return items;
+  }
+
   private collectGrundkartaFeatures(): EngineFeature[] {
-    if (!this.state.grundkartaDoc) return [];
+    const items = this.buildCombinedCadRenderItems(true);
     const out: EngineFeature[] = [];
-    for (const raw of Object.values(this.state.grundkartaDoc.layers)) {
-      for (const f of getCachedEngineFeaturesForGpkgLayer(raw)) {
+    for (const item of items) {
+      if (!item.visible || item.opacity <= 0) continue;
+      for (const f of item.features) {
         out.push(f);
       }
     }
     return out;
+  }
+
+  private addCadUnderlayDoc(doc: GpkgDocument, fileName: string): void {
+    const palette = ['#1D63A8', '#9A4A2C', '#0F766E', '#6D28D9'];
+    const color = palette[this.state.cadUnderlays.length % palette.length];
+    const cleanName = fileName.trim() || `cad_underlag_${this.state.cadUnderlays.length + 1}`;
+    // Replace existing underlay with same filename if re-imported
+    this.state.cadUnderlays = [
+      ...this.state.cadUnderlays.filter((u) => u.fileName !== cleanName),
+      { fileName: cleanName, doc, colorOverride: color },
+    ];
+    const keptLayers = this.state.grundkartaLayers.filter(
+      (l) => !(l.isCadUnderlay && l.sourceFileName === cleanName),
+    );
+    const newLayers = this.buildCadUnderlayLayerStates(doc, cleanName, color);
+    if (newLayers.length > 12) {
+      this.state.collapsedGkGroups.add(`underlay:${cleanName}`);
+    }
+    this.state.grundkartaLayers = [...newLayers, ...keptLayers];
+    this.gkSnapDirty = true;
+    this.cadController.setGrundkartaFeatures(this.collectGrundkartaFeatures());
+
+    const hasPlanGeom =
+      this.state.planDoc !== null &&
+      computePlanBounds(gpkgLayersToEngineLayers(this.state.planDoc.layers)) !== null;
+    if (!hasPlanGeom && !this.state.grundkartaDoc) {
+      const robust = computeRobustGrundkartaBounds(this.buildCombinedCadRenderItems(true));
+      if (robust) {
+        const [minX, minY, maxX, maxY] = robust.bounds;
+        const cx = 0.5 * (minX + maxX);
+        const cy = 0.5 * (minY + maxY);
+        this.state.viewCenter = { e: cx, n: cy };
+        this.state.viewOrigin = { e: cx, n: cy };
+        this.state.cursorCoord = { n: cy, e: cx };
+        this.state.scaleDenominator = chooseMapFitScale(maxX - minX, maxY - minY, 230, 140);
+        this.pendingAutoFitGrundkarta = true;
+      }
+    }
+    this.state.feedback = {
+      kind: 'ok',
+      message: `CAD-underlag tillagt: ${cleanName} (${newLayers.length} lager). Använd «Hämta från CAD» i Rita plan för att föra över linjer/ytor.`,
+      step: this.state.activeStep,
+    };
+    this.render();
+  }
+
+  private removeCadUnderlay(fileName: string): void {
+    this.state.cadUnderlays = this.state.cadUnderlays.filter((u) => u.fileName !== fileName);
+    this.state.grundkartaLayers = this.state.grundkartaLayers.filter(
+      (l) => !(l.isCadUnderlay && l.sourceFileName === fileName),
+    );
+    this.gkSnapDirty = true;
+    this.cadController.setGrundkartaFeatures(this.collectGrundkartaFeatures());
+    this.render();
+  }
+
+  private async promptAddCadUnderlay(): Promise<void> {
+    try {
+      const opened = await openBinaryFile(
+        ['.dwg', '.dxf', '.gpkg'],
+        'CAD-underlag från A/L (.dwg, .dxf, .gpkg)',
+      );
+      if (!opened) return;
+      const lower = opened.name.toLowerCase();
+      if (lower.endsWith('.dwg') || isDwgBytesHeader(opened.bytes)) {
+        const { doc } = await parseDwgToGpkgInWorker(opened.bytes, {
+          sourceCrs: this.state.crs,
+          targetCrs: this.state.crs,
+          arcMaxSagittaM: DEFAULT_ARC_MAX_SAGITTA_M,
+        });
+        this.addCadUnderlayDoc(doc, opened.name);
+      } else if (lower.endsWith('.dxf')) {
+        const { doc } = await parseDxfToGpkgInWorker(opened.bytes, {
+          sourceCrs: this.state.crs,
+          targetCrs: this.state.crs,
+          arcMaxSagittaM: DEFAULT_ARC_MAX_SAGITTA_M,
+        });
+        this.addCadUnderlayDoc(doc, opened.name);
+      } else {
+        const doc = await loadGpkg(opened.bytes);
+        this.addCadUnderlayDoc(doc, opened.name);
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.state.feedback = {
+        kind: 'err',
+        message: `${I18N_SV.step1.loadErrorPrefix}${msg}`,
+        step: this.state.activeStep,
+      };
+      this.render();
+    }
   }
 
   private rebuildControllerFromPlanDoc(doc: GpkgDocument | null): void {
@@ -1494,6 +1678,7 @@ export class PlanverktygetApp {
           planFileName: this.state.planFileName,
           grundkartaDoc: this.state.grundkartaDoc,
           grundkartaFileName: this.state.grundkartaFileName,
+          cadUnderlays: this.state.cadUnderlays,
           grundkartaLayers: this.state.grundkartaLayers,
           collapsedGkGroups: this.state.collapsedGkGroups,
           viewCenter: this.state.viewCenter,
@@ -1586,11 +1771,17 @@ export class PlanverktygetApp {
           onGrundkartaLoaded: (doc, fileName, rawBytes) => {
             this.state.grundkartaDoc = doc;
             this.state.grundkartaFileName = fileName;
-            this.state.grundkartaLayers = this.buildGrundkartaLayerStates(doc);
+            const existingUnderlayStates = this.state.grundkartaLayers.filter((l) => l.isCadUnderlay);
+            this.state.grundkartaLayers = [
+              ...existingUnderlayStates,
+              ...this.buildGrundkartaLayerStates(doc),
+            ];
             this.gkSnapDirty = true;
+            this.cadController.setGrundkartaFeatures(this.collectGrundkartaFeatures());
 
             if (
-              this.state.grundkartaLayers.filter((l) => l.tableName === 'gk_ovrigt').length > 8
+              this.state.grundkartaLayers.filter((l) => !l.isCadUnderlay && l.tableName === 'gk_ovrigt')
+                .length > 8
             ) {
               this.state.collapsedGkGroups.add('ovrigt');
             }
@@ -1623,16 +1814,24 @@ export class PlanverktygetApp {
               grundkartaGpkgBytes: rawBytes,
               fileName,
               layerVisibility: Object.fromEntries(
-                this.state.grundkartaLayers.map((l) => [
-                  l.sourceDxfLayer !== undefined
-                    ? `${l.tableName}:${l.sourceDxfLayer}`
-                    : l.tableName,
-                  l.visible,
-                ]),
+                this.state.grundkartaLayers
+                  .filter((l) => !l.isCadUnderlay)
+                  .map((l) => [
+                    l.sourceDxfLayer !== undefined
+                      ? `${l.tableName}:${l.sourceDxfLayer}`
+                      : l.tableName,
+                    l.visible,
+                  ]),
               ),
               savedAt: new Date().toISOString(),
             });
             this.render();
+          },
+          onCadUnderlayAdded: (doc, fileName) => {
+            this.addCadUnderlayDoc(doc, fileName);
+          },
+          onRemoveCadUnderlay: (fileName) => {
+            this.removeCadUnderlay(fileName);
           },
           onFeedback: (feedback) => {
             this.state.feedback = feedback ? { ...feedback, step: 1 } : null;
@@ -1653,7 +1852,8 @@ export class PlanverktygetApp {
             this.updateStatusCoords(n, e);
           },
           onGrundkartaLayersChanged: () => {
-            // Layer state mutated in place and canvas redrawn; nothing else required
+            this.gkSnapDirty = true;
+            this.cadController.setGrundkartaFeatures(this.collectGrundkartaFeatures());
           },
         },
       );
@@ -1732,10 +1932,7 @@ export class PlanverktygetApp {
         this.gkSnapDirty = false;
         this.cadController.setGrundkartaFeatures(this.collectGrundkartaFeatures());
       }
-      const gkItems = buildGrundkartaItemsForSheet(
-        this.state.grundkartaDoc,
-        this.state.grundkartaLayers,
-      );
+      const gkItems = this.buildCombinedCadRenderItems(true);
       this.cleanupActiveStep = renderStep2Rita(
         railEl,
         stageEl,
@@ -1816,6 +2013,14 @@ export class PlanverktygetApp {
             this.state.planDoc
               ? gpkgLayersToEngineLayers(this.state.planDoc.layers)
               : emptyPlanLayersMap(),
+          onGrundkartaLayersChanged: () => {
+            this.gkSnapDirty = false;
+            this.cadController.setGrundkartaFeatures(this.collectGrundkartaFeatures());
+          },
+          onRemoveCadUnderlay: (fileName) => {
+            this.removeCadUnderlay(fileName);
+          },
+          onAddCadUnderlay: () => this.promptAddCadUnderlay(),
           onSelectLegendItem: (id) => {
             this.state.activeLegendItemId = id;
           },

@@ -92,6 +92,8 @@ export interface IndexedVertex {
   readonly edgeId?: string;
   readonly vertexIndex?: number;
   readonly isEndpoint: boolean;
+  readonly sourcePolyline?: readonly Coord2D[];
+  readonly sourceClosed?: boolean;
 }
 
 export interface IndexedSegment {
@@ -108,6 +110,8 @@ export interface IndexedSegment {
   readonly segmentIndex: number;
   readonly isStartOpenEnd: boolean;
   readonly isEndOpenEnd: boolean;
+  readonly sourcePolyline?: readonly Coord2D[];
+  readonly sourceClosed?: boolean;
 }
 
 export interface IndexedCenter {
@@ -160,6 +164,8 @@ export interface SnapTargetRef {
   readonly t?: number;
   readonly from?: Coord2D;
   readonly to?: Coord2D;
+  readonly sourcePolyline?: readonly Coord2D[];
+  readonly sourceClosed?: boolean;
 }
 
 export interface SnapHit {
@@ -565,6 +571,8 @@ export function buildSnapIndex(
         source: 'grundkarta',
         vertexIndex: i,
         isEndpoint: !isClosed && (i === 0 || i === line.length - 1),
+        sourcePolyline: line,
+        sourceClosed: isClosed,
       });
       if (i < line.length - 1) {
         const a = line[i];
@@ -582,6 +590,8 @@ export function buildSnapIndex(
           segmentIndex: i,
           isStartOpenEnd: !isClosed && i === 0,
           isEndOpenEnd: !isClosed && i === line.length - 2,
+          sourcePolyline: line,
+          sourceClosed: isClosed,
         });
       }
     }
@@ -765,6 +775,8 @@ export function findBestSnap(index: SnapIndex, opts: SnapQueryOptions): SnapHit 
             source: v.source,
             nodeId: v.nodeId,
             edgeId: v.edgeId,
+            sourcePolyline: v.sourcePolyline,
+            sourceClosed: v.sourceClosed,
           },
         };
       }
@@ -780,6 +792,8 @@ export function findBestSnap(index: SnapIndex, opts: SnapQueryOptions): SnapHit 
             source: v.source,
             nodeId: v.nodeId,
             edgeId: v.edgeId,
+            sourcePolyline: v.sourcePolyline,
+            sourceClosed: v.sourceClosed,
           },
         };
       }
@@ -873,6 +887,8 @@ export function findBestSnap(index: SnapIndex, opts: SnapQueryOptions): SnapHit 
             t: 0.5,
             from: [s.ax, s.ay],
             to: [s.bx, s.by],
+            sourcePolyline: s.sourcePolyline,
+            sourceClosed: s.sourceClosed,
           },
         };
       }
@@ -1078,6 +1094,8 @@ export function findBestSnap(index: SnapIndex, opts: SnapQueryOptions): SnapHit 
             t: proj.t,
             from: [s.ax, s.ay],
             to: [s.bx, s.by],
+            sourcePolyline: s.sourcePolyline,
+            sourceClosed: s.sourceClosed,
           },
         };
       }

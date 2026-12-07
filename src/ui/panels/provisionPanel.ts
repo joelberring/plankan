@@ -1,9 +1,12 @@
 import {
   BoverketCatalog,
   CATALOG_ATTRIBUTION,
+  getOverlappingFacesAtPoint,
   inferEgenskapSymbol,
   parseDecimal,
+  pointInFace2D,
   toSubscript,
+  type Coord2D,
   type FeatureProperties,
   type PlanMetadata,
   type ProvisionEntry,
@@ -160,6 +163,68 @@ export function renderProvisionPanel(
         addKv('Symbol', propText(face.properties, 'symbol_typ'));
       }
       selBody.appendChild(badge);
+
+      // Show ALL overlapping provisions at this location so stacked egenskapsbestämmelser are easy to manage
+      const samplePt = ((): Coord2D | null => {
+        const ring = face.outer;
+        if (ring.length < 3) return null;
+        let sx = 0;
+        let sy = 0;
+        const n = ring.length > 3 ? ring.length - 1 : ring.length;
+        for (let i = 0; i < n; i++) {
+          sx += ring[i][0];
+          sy += ring[i][1];
+        }
+        const c: Coord2D = [sx / n, sy / n];
+        if (pointInFace2D(c[0], c[1], face.outer, face.holes)) return c;
+        return ring[0];
+      })();
+      if (samplePt) {
+        const stacked = getOverlappingFacesAtPoint(controller.graph, samplePt).filter(
+          (f) => f.layer === 'anvandningsomrade' || f.layer === 'egenskapsomrade',
+        );
+        if (stacked.length > 1) {
+          const stackBox = document.createElement('div');
+          stackBox.className = 'pv-stacked-provisions pv-mt-sm';
+          stackBox.setAttribute('data-testid', 'stacked-provisions-list');
+          const sh = document.createElement('h4');
+          sh.className = 'pv-panel-subheading';
+          sh.textContent = `Bestämmelser på denna plats (${stacked.length})`;
+          stackBox.appendChild(sh);
+          const ul = document.createElement('ul');
+          ul.className = 'pv-stacked-list';
+          for (const sf of stacked) {
+            const li = document.createElement('li');
+            li.className =
+              sf.id === face.id ? 'pv-stacked-item is-current' : 'pv-stacked-item';
+            const selBtn = document.createElement('button');
+            selBtn.type = 'button';
+            selBtn.className = 'pv-stacked-select-btn';
+            const tag = sf.beteckning || sf.symbolTyp || (sf.layer === 'anvandningsomrade' ? 'Användning' : 'Egenskap');
+            selBtn.textContent = sf.formulering ? `${tag} — ${sf.formulering}` : tag;
+            selBtn.addEventListener('click', () => {
+              controller.setSelection({ kind: 'face', id: sf.id });
+            });
+            const rmBtn = document.createElement('button');
+            rmBtn.type = 'button';
+            rmBtn.className = 'pv-btn pv-btn-sm';
+            rmBtn.textContent = '×';
+            rmBtn.title = 'Ta bort denna bestämmelse från ytan';
+            rmBtn.addEventListener('click', () => {
+              controller.recordMutation(`Ta bort ${tag}`, () => controller.graph.deleteFace(sf.id));
+              if (sf.id === face.id) {
+                const next = stacked.find((o) => o.id !== sf.id);
+                controller.setSelection(next ? { kind: 'face', id: next.id } : null);
+              }
+              callbacks.onGraphMutated();
+            });
+            li.append(selBtn, rmBtn);
+            ul.appendChild(li);
+          }
+          stackBox.appendChild(ul);
+          selBody.appendChild(stackBox);
+        }
+      }
 
       // Quick presets for anvandningsomrade & egenskapsomrade
       if (face.layer === 'anvandningsomrade') {

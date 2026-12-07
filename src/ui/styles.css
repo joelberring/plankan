@@ -2946,10 +2946,15 @@ textarea {
   padding: 0 8px;
 }
 
+.pv-active-legend-banner[hidden] {
+  display: none;
+}
+
 .pv-active-legend-banner {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   padding: 6px 12px;
   background: var(--pk-ockraljus);
   color: var(--pk-umbra);
@@ -2958,8 +2963,112 @@ textarea {
 }
 
 .pv-active-legend-text {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.pv-legend-mode-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.pv-legend-icon-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 22px;
+  flex: 0 0 38px;
+  background: var(--pk-glod);
+  color: var(--pk-umbra);
+}
+
+.pv-rita-legend-item.is-active .pv-legend-icon-swatch {
+  background: var(--pk-ockra);
+  color: var(--pk-umbra);
+}
+
+.pv-stacked-provisions {
+  background: var(--pk-glod);
+  padding: 10px;
+}
+
+.pv-stacked-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pv-stacked-item {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  background: var(--pk-ljus);
+}
+
+.pv-stacked-item.is-current {
+  background: var(--pk-ockraljus);
+}
+
+.pv-stacked-select-btn {
   flex: 1 1 auto;
   min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--pk-umbra);
+  font-size: 12.5px;
+  text-align: left;
+  padding: 5px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pv-stacked-select-btn:hover {
+  background: var(--pk-ockraljus-2);
+}
+
+.pv-layer-filter-input {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.pv-layer-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pv-layer-group-head .pv-layer-group-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pv-layer-group-underlay .pv-layer-group-head {
+  background: var(--pk-ockraljus);
+  padding-left: 6px;
+}
+
+.pv-layer-group-rm {
+  flex-shrink: 0;
+  padding: 0 7px;
+}
+
+.pv-layer-import-btn {
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11.5px;
+}
+
+.pv-rita-legend-item.is-active .pv-legend-swatch {
+  background: var(--pk-ljus);
 }
 
 /* ---------- Smala fönster (< 1200 px och < 1100 px) ---------- */

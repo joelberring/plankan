@@ -9,6 +9,7 @@
  */
 
 import {
+  applyProvisionToCell,
   buildCircleFromCenterEdge,
   buildSnapIndex,
   buildThreeClickRectangle,
@@ -22,12 +23,15 @@ import {
   DEFAULT_MAGIC_FILL_GAP_TOL_M,
   dist2D,
   ensureClosedRing,
+  extractPolylinesFromCadLayer,
   filletEdges,
   fillOverArea,
   findBestSnap,
+  findNearestCadFeature,
   followEdgePath,
   formatera,
   GEOM_TOL_M,
+  inspectCellProvisions,
   measurePath,
   mergeAdjacentFaces,
   OSNAP_TOGGLE_MODES,
@@ -45,6 +49,8 @@ import {
   trimOrExtendEdge,
   type ArcBuildSuccess,
   type BoundaryRole,
+  type CadPickHit,
+  type CellInspectionResult,
   type Coord2D,
   type EngineFeature,
   type FaceLayerName,
@@ -75,6 +81,7 @@ export type CadTool =
   | 'egenskapslinje'
   | 'egenskapspunkt'
   | 'arc_3pt'
+  | 'pick_cad'
   | 'magic_fill'
   | 'split_area'
   | 'fill_over'
@@ -95,6 +102,16 @@ export type CadTool =
 
 export type TransformSubMode = 'move' | 'copy' | 'rotate' | 'mirror';
 export type ArcSubMode = 'arc' | 'circle';
+export type LegendAreaMode = 'stamp' | 'polygon' | 'rect';
+export type LegendLineMode = 'edge' | 'draw';
+
+export interface ActiveLegendMeta {
+  readonly id: string;
+  readonly title: string;
+  readonly formulering: string;
+  readonly targetLayer: 'anvandningsomrade' | 'egenskapsomrade' | 'egenskapslinje' | 'egenskapspunkt';
+  readonly anvandningsform: string | null;
+}
 
 export const CAD_TOOL_LABELS_SV: Readonly<Record<CadTool, string>> = {
   select: 'Markera',
@@ -105,6 +122,7 @@ export const CAD_TOOL_LABELS_SV: Readonly<Record<CadTool, string>> = {
   egenskapslinje: 'Egenskapslinje',
   egenskapspunkt: 'Egenskapspunkt',
   arc_3pt: '3-punktsbåge / Cirkel',
+  pick_cad: 'Hämta från CAD',
   magic_fill: 'Fyll yta',
   split_area: 'Dela yta',
   fill_over: 'Fyll över',
@@ -127,12 +145,13 @@ export const CAD_TOOL_LABELS_SV: Readonly<Record<CadTool, string>> = {
 export const CAD_TOOL_HINTS_SV: Readonly<Record<CadTool, string>> = {
   select: 'Markera yta, linje eller punkt (dra för panorering, Alt+dra kopierar, Ctrl+klick redigerar hörn).',
   planomradesgrans: 'Plangräns: Klicka hörn runt planområdet — klicka på startpunkten eller tryck Enter för att sluta och skapa planområdet.',
-  anvandningsgrans: 'Användningsgräns: Klicka hörn, slutför med Enter eller klicka startpunkten. Fyll sedan ytor med «Fyll yta».',
-  egenskapsgrans: 'Egenskapsgräns: Klicka hörn för prickmark/höjd/egenskap — slutför med Enter eller klicka startpunkten.',
+  anvandningsgrans: 'Användningsgräns: Klicka hörn, slutför med Enter eller klicka startpunkten. Välj sedan en användning i teckenförklaringen och klicka i ytorna.',
+  egenskapsgrans: 'Egenskapsgräns: Klicka hörn för att avgränsa prickmark/höjd/egenskap — slutför med Enter eller klicka startpunkten.',
   sekundar_egenskapsgrans: 'Sekundär egenskapsgräns (+): Klicka hörn och slutför med Enter eller dubbelklick.',
   egenskapslinje: 'Egenskapslinje: Klicka brytpunkter och avsluta med Enter eller dubbelklick.',
   egenskapspunkt: 'Egenskapspunkt: Klicka på kartan för att placera en punktbestämmelse (t.ex. markhöjd).',
   arc_3pt: '3-punktsbåge / Cirkel: Klicka startpunkt, mittpunkt på bågen och slutpunkt (eller centrum + radie för cirkel).',
+  pick_cad: 'Hämta från CAD: Peka på en linje eller yta i grundkartan / CAD-underlaget och klicka för att hämta den till plankartan.',
   magic_fill: 'Fyll yta: Klicka inuti en sluten yta mellan gränslinjer — välj sedan bestämmelse till höger.',
   split_area: 'Dela yta: Rita en delningslinje tvärs över en yta och tryck Enter för att dela den i två.',
   fill_over: 'Fyll över: Rita en sluten yta (klicka startpunkten eller Enter) — överlapp klipps bort automatiskt.',
@@ -229,6 +248,12 @@ export interface DrawDraftState {
   readonly transformMirrorLine: readonly [Coord2D, Coord2D] | null;
   readonly liveHud: LiveCursorHudInfo | null;
   readonly magicFillPreview: MagicFillPreviewResult | null;
+  readonly stampInspection: CellInspectionResult | null;
+  readonly cadPickPreview: CadPickHit | null;
+  readonly hoveredEdgeForLineAttach: readonly Coord2D[] | null;
+  readonly activeLegendMeta: ActiveLegendMeta | null;
+  readonly legendAreaMode: LegendAreaMode;
+  readonly legendLineMode: LegendLineMode;
   readonly rectPreview: readonly Coord2D[] | null;
   readonly offsetPreview: readonly Coord2D[] | null;
   readonly activeVertexDrag: {
@@ -273,6 +298,14 @@ export class DrawController {
   private defaultLineProps: FeatureProperties = {};
   private defaultPointProps: FeatureProperties = {};
   private fillOverClipsSameLayer = true;
+  private activeLegendMeta: ActiveLegendMeta | null = null;
+  private legendAreaMode: LegendAreaMode = 'stamp';
+  private legendLineMode: LegendLineMode = 'edge';
+  private pickCadTargetRole: BoundaryRole = 'planomradesgrans';
+  private lastPickedCadLayer: string | null = null;
+  private lastStampInspection: CellInspectionResult | null = null;
+  private lastCadPickPreview: CadPickHit | null = null;
+  private hoveredEdgeForLineAttach: Coord2D[] | null = null;
 
   private draftPoints: Coord2D[] = [];
   private cursorPoint: Coord2D | null = null;
@@ -378,13 +411,36 @@ export class DrawController {
     return this.tool;
   }
 
-  public setTool(tool: CadTool): void {
-    if (this.tool === tool) return;
+  public setTool(tool: CadTool, opts?: { readonly keepLegend?: boolean }): void {
+    const keepLegend = Boolean(opts?.keepLegend);
+    if (!keepLegend && this.activeLegendMeta) {
+      this.activeLegendMeta = null;
+      this.defaultFillProps = {};
+      this.defaultLineProps = {};
+      this.defaultPointProps = {};
+      this.lastStampInspection = null;
+      this.hoveredEdgeForLineAttach = null;
+    }
+    if (this.tool === tool) {
+      if (tool === 'fill_over' && !keepLegend) {
+        this.fillOverClipsSameLayer = true;
+      }
+      this.emit();
+      return;
+    }
     const prevSel = this.selection;
     this.cancel();
     this.tool = tool;
-    if (tool === 'fill_over') {
+    if (tool === 'fill_over' && !keepLegend) {
       this.fillOverClipsSameLayer = true;
+    }
+    if (tool === 'pick_cad') {
+      const hasPlan = Array.from(this.graph.faces.values()).some((f) => f.layer === 'planomrade');
+      if (!hasPlan) {
+        this.pickCadTargetRole = 'planomradesgrans';
+      } else if (this.pickCadTargetRole === 'planomradesgrans') {
+        this.pickCadTargetRole = 'egenskapsgrans';
+      }
     }
     this.statusMessage = null;
     if (
@@ -396,6 +452,154 @@ export class DrawController {
       this.selection = prevSel;
     }
     this.emit();
+  }
+
+  public getActiveLegendMeta(): ActiveLegendMeta | null {
+    return this.activeLegendMeta;
+  }
+
+  public getLegendAreaMode(): LegendAreaMode {
+    return this.legendAreaMode;
+  }
+
+  public getLegendLineMode(): LegendLineMode {
+    return this.legendLineMode;
+  }
+
+  public hasEnclosedCellsForLayer(layer: FaceLayerName): boolean {
+    if (layer === 'planomrade') {
+      return this.graph.edges.size >= 3;
+    }
+    for (const face of this.graph.faces.values()) {
+      if (face.layer === 'planomrade' || face.layer === 'anvandningsomrade' || face.layer === 'egenskapsomrade') {
+        return true;
+      }
+    }
+    return this.graph.edges.size >= 3;
+  }
+
+  public activateLegendPlacement(
+    meta: ActiveLegendMeta,
+    props: FeatureProperties,
+    preferredAreaMode?: LegendAreaMode,
+  ): void {
+    this.activeLegendMeta = meta;
+    this.cancel();
+    this.statusMessage = null;
+
+    if (meta.targetLayer === 'anvandningsomrade' || meta.targetLayer === 'egenskapsomrade') {
+      this.targetFillLayer = meta.targetLayer;
+      this.rectTargetLayer = meta.targetLayer;
+      this.defaultFillProps = { ...props };
+      this.fillOverClipsSameLayer = meta.targetLayer === 'anvandningsomrade';
+      const hasCells = this.hasEnclosedCellsForLayer(meta.targetLayer);
+      const mode: LegendAreaMode = preferredAreaMode ?? (hasCells ? 'stamp' : 'polygon');
+      this.legendAreaMode = mode;
+      this.tool = mode === 'stamp' ? 'magic_fill' : mode === 'rect' ? 'rect_3click' : 'fill_over';
+    } else if (meta.targetLayer === 'egenskapslinje') {
+      this.defaultLineProps = { ...props };
+      this.legendLineMode = this.graph.edges.size > 0 ? 'edge' : 'draw';
+      this.tool = 'egenskapslinje';
+    } else {
+      this.targetPointLayer = 'egenskapspunkt';
+      this.defaultPointProps = { ...props };
+      this.tool = 'egenskapspunkt';
+    }
+    this.emit();
+  }
+
+  public setLegendAreaMode(mode: LegendAreaMode): void {
+    if (!this.activeLegendMeta) return;
+    if (
+      this.activeLegendMeta.targetLayer !== 'anvandningsomrade' &&
+      this.activeLegendMeta.targetLayer !== 'egenskapsomrade'
+    ) {
+      return;
+    }
+    this.cancel();
+    this.legendAreaMode = mode;
+    this.fillOverClipsSameLayer = this.activeLegendMeta.targetLayer === 'anvandningsomrade';
+    this.tool = mode === 'stamp' ? 'magic_fill' : mode === 'rect' ? 'rect_3click' : 'fill_over';
+    this.statusMessage = null;
+    this.emit();
+  }
+
+  public setLegendLineMode(mode: LegendLineMode): void {
+    if (!this.activeLegendMeta || this.activeLegendMeta.targetLayer !== 'egenskapslinje') return;
+    this.cancel();
+    this.legendLineMode = mode;
+    this.tool = 'egenskapslinje';
+    this.statusMessage = null;
+    this.emit();
+  }
+
+  public clearActiveLegend(): void {
+    this.activeLegendMeta = null;
+    this.defaultFillProps = {};
+    this.defaultLineProps = {};
+    this.defaultPointProps = {};
+    this.lastStampInspection = null;
+    this.hoveredEdgeForLineAttach = null;
+    this.setTool('select');
+  }
+
+  public getPickCadTargetRole(): BoundaryRole {
+    return this.pickCadTargetRole;
+  }
+
+  public setPickCadTargetRole(role: BoundaryRole): void {
+    this.pickCadTargetRole = role;
+    this.emit();
+  }
+
+  public getLastPickedCadLayer(): string | null {
+    return this.lastPickedCadLayer;
+  }
+
+  public hasVisibleCadFeatures(): boolean {
+    return this.grundkartaFeatures.length > 0;
+  }
+
+  public importCadLayer(
+    dxfLayer: string,
+    targetRole: BoundaryRole = this.pickCadTargetRole,
+  ): { readonly ok: boolean; readonly count: number; readonly message: string } {
+    const pieces = extractPolylinesFromCadLayer(this.grundkartaFeatures, dxfLayer, 400);
+    if (pieces.length === 0) {
+      return { ok: false, count: 0, message: `Hittade inga linjer eller ytor i CAD-lagret «${dxfLayer}».` };
+    }
+    let imported = 0;
+    this.recordMutation(`Hämta CAD-lager «${dxfLayer}»`, () => {
+      for (const p of pieces) {
+        if (targetRole === 'planomradesgrans' && p.isPolygon && pieces.length === 1) {
+          const closed = ensureClosedRing(p.coords);
+          if (Math.abs(signedRingArea(closed)) > 0.01) {
+            const existing = Array.from(this.graph.faces.values()).filter((f) => f.layer === 'planomrade');
+            const preserved: FeatureProperties = existing.length > 0 ? { ...existing[0].properties } : {};
+            for (const old of existing) this.graph.deleteFace(old.id);
+            const fid = this.graph.addFace('planomrade', closed, [], preserved, 'planomradesgrans');
+            this.selection = { kind: 'face', id: fid };
+            imported += 1;
+            continue;
+          }
+        }
+        const ids = this.graph.addEdge(p.coords, [targetRole], {}, {
+          snapTolM: GEOM_TOL_M,
+          autoNodeIntersections: true,
+        });
+        if (ids.length > 0) imported += 1;
+      }
+      this.statusMessage = {
+        kind: 'info',
+        text: `Hämtade ${imported} objekt från CAD-lagret «${dxfLayer}» som ${CAD_TOOL_LABELS_SV[targetRole === 'illustration' ? 'egenskapsgrans' : targetRole]}.`,
+      };
+      return imported > 0;
+    });
+    return {
+      ok: imported > 0,
+      count: imported,
+      message: this.statusMessage?.text ?? '',
+    };
   }
 
   public isSnapEnabled(): boolean {
@@ -736,6 +940,12 @@ export class DrawController {
       transformMirrorLine: this.transformMirrorLine,
       liveHud: this.lastLiveHud,
       magicFillPreview: this.lastMagicPreview,
+      stampInspection: this.lastStampInspection,
+      cadPickPreview: this.lastCadPickPreview,
+      hoveredEdgeForLineAttach: this.hoveredEdgeForLineAttach,
+      activeLegendMeta: this.activeLegendMeta,
+      legendAreaMode: this.legendAreaMode,
+      legendLineMode: this.legendLineMode,
       rectPreview: this.lastRectPreview,
       offsetPreview: this.lastOffsetPreview,
       activeVertexDrag: this.activeDrag
@@ -1034,6 +1244,52 @@ export class DrawController {
           : `Tot: ${formatera(mr.totalLengthM, 2)} m`;
     } else if (this.tool === 'arc_3pt' && this.lastArcPreview) {
       extraLabel = `R=${formatera(this.lastArcPreview.radiusM, 2)} m`;
+    } else if (this.tool === 'pick_cad') {
+      if (this.lastCadPickPreview) {
+        const hit = this.lastCadPickPreview;
+        const sizeTxt =
+          hit.areaM2 !== null
+            ? `yta ${formatera(hit.areaM2, 1)} m²`
+            : `linje ${formatera(hit.lengthM, 1)} m`;
+        extraLabel = `CAD: ${hit.dxfLayer} (${sizeTxt}) — klicka för att hämta`;
+      } else if (this.grundkartaFeatures.length === 0) {
+        extraLabel = 'Ingen synlig grundkarta / CAD-ritning';
+      }
+    } else if (this.tool === 'magic_fill' && this.activeLegendMeta) {
+      const title = this.activeLegendMeta.title;
+      if (this.lastMagicPreview?.ok && this.lastStampInspection) {
+        const insp = this.lastStampInspection;
+        const areaTxt = `${formatera(insp.cellAreaM2, 1)} m²`;
+        const verb =
+          insp.predictedAction === 'remove'
+            ? `Ta bort ${title}`
+            : insp.predictedAction === 'punch_out'
+              ? `Ta bort ${title} här`
+              : insp.predictedAction === 'replace'
+                ? `Byt till ${title}`
+                : `Lägg till ${title}`;
+        const existingCodes = insp.existingEgenskaper
+          .map((e) => e.beteckning || e.symbolTyp)
+          .filter(Boolean);
+        const alreadyTxt =
+          this.activeLegendMeta.targetLayer === 'egenskapsomrade' && existingCodes.length > 0
+            ? ` · har: ${Array.from(new Set(existingCodes)).join(', ')}`
+            : insp.underlyingUse?.beteckning
+              ? ` · på ${insp.underlyingUse.beteckning}`
+              : '';
+        extraLabel = insp.formMismatchWarning
+          ? `${verb} (${areaTxt}) · ${insp.formMismatchWarning}`
+          : `${verb} (${areaTxt})${alreadyTxt}`;
+      } else {
+        extraLabel = 'Ingen avgränsad yta här — rita gräns eller byt till «Rita ny yta»';
+      }
+    } else if (
+      this.tool === 'egenskapslinje' &&
+      this.activeLegendMeta &&
+      this.legendLineMode === 'edge' &&
+      this.hoveredEdgeForLineAttach
+    ) {
+      extraLabel = `Klicka på gränslinjen för ${this.activeLegendMeta.title}`;
     }
 
     if (lengthM === null && !snapLabel && !extraLabel) return null;
@@ -1248,13 +1504,40 @@ export class DrawController {
       return;
     }
 
-    if (this.tool === 'magic_fill') {
+    this.lastCadPickPreview = null;
+    this.hoveredEdgeForLineAttach = null;
+    if (this.tool === 'pick_cad') {
+      const pickTolM = this.pickToleranceM(meterPerPx, modifiers) * 1.4;
+      this.lastCadPickPreview = findNearestCadFeature(this.grundkartaFeatures, rawPt, pickTolM);
+      if (this.lastCadPickPreview) {
+        this.lastPickedCadLayer = this.lastCadPickPreview.dxfLayer;
+      }
+    } else if (this.tool === 'magic_fill') {
       this.lastMagicPreview = previewMagicFill(
         this.graph,
         res.pt,
         this.targetFillLayer,
         this.magicFillGapTolM,
       );
+      if (this.activeLegendMeta && this.lastMagicPreview.ok) {
+        this.lastStampInspection = inspectCellProvisions(
+          this.graph,
+          this.lastMagicPreview.outer,
+          this.lastMagicPreview.holes,
+          this.targetFillLayer,
+          this.defaultFillProps,
+        );
+      } else {
+        this.lastStampInspection = null;
+      }
+    } else if (
+      this.tool === 'egenskapslinje' &&
+      this.activeLegendMeta &&
+      this.legendLineMode === 'edge'
+    ) {
+      const pickTolM = this.pickToleranceM(meterPerPx, modifiers) * 1.3;
+      const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+      this.hoveredEdgeForLineAttach = edgeHit ? this.graph.getEdgePolyline(edgeHit.edgeId) : null;
     } else if (this.tool === 'rect_3click' && this.draftPoints.length === 2) {
       this.lastRectPreview = buildThreeClickRectangle(
         this.draftPoints[0],
@@ -1425,7 +1708,114 @@ export class DrawController {
       return;
     }
 
-    // 2. Boundary / line drawing tools
+    // 1b. Pick geometry directly from visible Grundkarta / CAD underlay
+    if (this.tool === 'pick_cad') {
+      const hit = findNearestCadFeature(this.grundkartaFeatures, rawPt, pickTolM * 1.4);
+      if (!hit) {
+        this.statusMessage = {
+          kind: 'err',
+          text:
+            this.grundkartaFeatures.length === 0
+              ? 'Ingen synlig grundkarta eller CAD-ritning att hämta från. Öppna en DWG/DXF under Steg 1 Underlag eller tänd lager under fliken Lager.'
+              : 'Ingen CAD-linje eller yta nära klickpunkten — peka på en kant eller inuti en sluten CAD-yta.',
+        };
+        this.emit();
+        return;
+      }
+      this.lastPickedCadLayer = hit.dxfLayer;
+      const role = this.pickCadTargetRole;
+      const roleLabel =
+        role === 'planomradesgrans'
+          ? 'Plangräns / planområde'
+          : role === 'anvandningsgrans'
+            ? 'Användningsgräns'
+            : role === 'egenskapsgrans'
+              ? 'Egenskapsgräns'
+              : 'Egenskapslinje';
+
+      this.recordMutation(`Hämta från CAD (${hit.dxfLayer})`, () => {
+        if (role === 'planomradesgrans' && hit.kind === 'polygon' && hit.areaM2 !== null && hit.areaM2 > 0.01) {
+          const existingPlans = Array.from(this.graph.faces.values()).filter((f) => f.layer === 'planomrade');
+          const preserved: FeatureProperties = existingPlans.length > 0 ? { ...existingPlans[0].properties } : {};
+          for (const old of existingPlans) this.graph.deleteFace(old.id);
+          const fid = this.graph.addFace('planomrade', hit.coords, [], preserved, 'planomradesgrans');
+          this.selection = { kind: 'face', id: fid };
+          this.statusMessage = {
+            kind: 'info',
+            text: `Hämtade planområde (${formatera(hit.areaM2, 1)} m²) från CAD-lagret «${hit.dxfLayer}».`,
+          };
+          return true;
+        }
+        const ids = this.graph.addEdge(hit.coords, [role], {}, {
+          snapTolM: GEOM_TOL_M,
+          autoNodeIntersections: true,
+        });
+        if (ids.length > 0) {
+          this.selection = { kind: 'edge', id: ids[0] };
+          this.statusMessage = {
+            kind: 'info',
+            text: `Hämtade ${roleLabel.toLowerCase()} från CAD-lagret «${hit.dxfLayer}».`,
+          };
+          return true;
+        }
+        return false;
+      });
+      return;
+    }
+
+    // 2. Boundary / line drawing tools (plus 1-click edge attach for egenskapslinje)
+    if (
+      this.tool === 'egenskapslinje' &&
+      this.activeLegendMeta &&
+      this.legendLineMode === 'edge'
+    ) {
+      const edgeHit = this.hitTestEdge(rawPt, pickTolM * 1.3);
+      if (!edgeHit) {
+        this.statusMessage = {
+          kind: 'err',
+          text: 'Klicka på en befintlig gränslinje (eller byt till «Rita ny linje» ovan).',
+        };
+        this.emit();
+        return;
+      }
+      const edge = this.graph.edges.get(edgeHit.edgeId);
+      if (edge) {
+        const meta = this.activeLegendMeta;
+        const alreadySame =
+          edge.roles.includes('egenskapslinje') &&
+          String(edge.properties['katalog_uuid'] ?? '') ===
+            String(this.defaultLineProps['katalog_uuid'] ?? '') &&
+          String(edge.properties['formulering'] ?? '') ===
+            String(this.defaultLineProps['formulering'] ?? '');
+        this.recordMutation(
+          alreadySame ? `Ta bort ${meta.title} från linje` : `Sätt ${meta.title} på linje`,
+          () => {
+            if (alreadySame) {
+              edge.roles = edge.roles.filter((r) => r !== 'egenskapslinje');
+              edge.properties = {};
+              this.statusMessage = {
+                kind: 'info',
+                text: `Tog bort ${meta.title} från gränslinjen.`,
+              };
+              return true;
+            }
+            const fresh = this.freshFeatureProps(this.defaultLineProps);
+            edge.properties = { ...edge.properties, ...fresh };
+            if (!edge.roles.includes('egenskapslinje')) {
+              edge.roles.push('egenskapslinje');
+            }
+            this.selection = { kind: 'edge', id: edge.id };
+            this.statusMessage = {
+              kind: 'info',
+              text: `Satte ${meta.title} längs gränslinjen.`,
+            };
+            return true;
+          },
+        );
+      }
+      return;
+    }
+
     if (
       this.tool === 'planomradesgrans' ||
       this.tool === 'anvandningsgrans' ||
@@ -1462,8 +1852,72 @@ export class DrawController {
       return;
     }
 
-    // 4. Magic fill
+    // 4. Magic fill / Stamp active provision onto enclosed cell
     if (this.tool === 'magic_fill') {
+      if (this.activeLegendMeta) {
+        const meta = this.activeLegendMeta;
+        const preview = previewMagicFill(
+          this.graph,
+          pt,
+          this.targetFillLayer,
+          this.magicFillGapTolM,
+        );
+        if (!preview.ok) {
+          this.lastMagicPreview = preview;
+          this.lastStampInspection = null;
+          this.statusMessage = {
+            kind: 'err',
+            text:
+              preview.openGaps.length > 0
+                ? preview.reason
+                : 'Ingen sluten yta här — rita gränslinjer först eller byt till «Rita ny yta» ovan.',
+          };
+          this.emit();
+          return;
+        }
+        this.recordMutation(`Sätt ${meta.title} på yta`, () => {
+          const role = ROLE_BY_FACE_LAYER[this.targetFillLayer];
+          for (const gap of preview.bridgedGaps) {
+            this.graph.addEdge([[gap.ax, gap.ay], [gap.bx, gap.by]], [role], {}, {
+              snapTolM: GEOM_TOL_M,
+              autoNodeIntersections: true,
+            });
+          }
+          const applied = applyProvisionToCell(
+            this.graph,
+            this.targetFillLayer,
+            preview.outer,
+            preview.holes,
+            this.freshFeatureProps(this.defaultFillProps),
+            { toggleIfSame: true },
+          );
+          if (applied.faceId) {
+            this.selection = { kind: 'face', id: applied.faceId };
+          }
+          const actionText =
+            applied.action === 'remove'
+              ? `Tog bort ${meta.title} från ytan.`
+              : applied.action === 'punch_out'
+                ? `Tog bort ${meta.title} från delområdet.`
+                : applied.action === 'replace'
+                  ? `Uppdaterade ytan till ${meta.title}.`
+                  : `Lade till ${meta.title} på ytan (${formatera(preview.areaM2, 1)} m²).`;
+          this.statusMessage = {
+            kind: 'info',
+            text: applied.warning ? `${actionText} ${applied.warning}` : actionText,
+          };
+          this.lastStampInspection = inspectCellProvisions(
+            this.graph,
+            preview.outer,
+            preview.holes,
+            this.targetFillLayer,
+            this.defaultFillProps,
+          );
+          return applied.ok;
+        });
+        return;
+      }
+
       const resFill = this.commitMagicFillAt(pt);
       if (!resFill.ok) {
         this.lastMagicPreview = resFill;
@@ -2142,21 +2596,33 @@ export class DrawController {
   }
 
   private appendDraftPoint(pt: Coord2D, snap: SnapHit | null): void {
-    if (
-      this.followEdge &&
-      this.draftPoints.length > 0 &&
-      snap?.target.edgeId &&
-      snap.target.source === 'graph'
-    ) {
-      const edgePoly = this.graph.getEdgePolyline(snap.target.edgeId);
+    if (this.followEdge && this.draftPoints.length > 0 && snap) {
       const prev = this.draftPoints[this.draftPoints.length - 1];
-      const followed = followEdgePath(edgePoly, false, prev, pt, 0.25);
-      if (followed && followed.length > 0) {
-        for (const fp of followed) {
-          this.draftPoints.push(fp);
+      if (snap.target.edgeId && snap.target.source === 'graph') {
+        const edgePoly = this.graph.getEdgePolyline(snap.target.edgeId);
+        const followed = followEdgePath(edgePoly, false, prev, pt, 0.25);
+        if (followed && followed.length > 0) {
+          for (const fp of followed) {
+            this.draftPoints.push(fp);
+          }
+          this.emit();
+          return;
         }
-        this.emit();
-        return;
+      } else if (snap.target.source === 'grundkarta' && snap.target.sourcePolyline) {
+        const followed = followEdgePath(
+          snap.target.sourcePolyline,
+          Boolean(snap.target.sourceClosed),
+          prev,
+          pt,
+          0.25,
+        );
+        if (followed && followed.length > 0) {
+          for (const fp of followed) {
+            this.draftPoints.push(fp);
+          }
+          this.emit();
+          return;
+        }
       }
     }
     this.draftPoints.push(pt);
@@ -2208,6 +2674,15 @@ export class DrawController {
       this.statusMessage = { kind: 'err', text: parsed.error };
       this.emit();
       return { ok: false, message: parsed.error };
+    }
+
+    if (this.tool === 'magic_fill' && this.activeLegendMeta) {
+      // Typing coordinates while an area provision is active smoothly switches to polygon drawing
+      this.legendAreaMode = 'polygon';
+      this.fillOverClipsSameLayer = this.activeLegendMeta.targetLayer === 'anvandningsomrade';
+      this.tool = 'fill_over';
+      this.lastMagicPreview = null;
+      this.lastStampInspection = null;
     }
 
     if (
@@ -2440,9 +2915,10 @@ export class DrawController {
     if (this.tool === 'fill_over' && this.draftPoints.length >= 3) {
       const pts = [...this.draftPoints];
       this.draftPoints = [];
-      return this.recordMutation('Fyll över', () => {
+      const activeTitle = this.activeLegendMeta?.title;
+      return this.recordMutation(activeTitle ? `Rita ${activeTitle}` : 'Fyll över', () => {
         const props = this.freshFeatureProps(this.defaultFillProps);
-        if (!this.fillOverClipsSameLayer) {
+        if (!this.fillOverClipsSameLayer || this.targetFillLayer === 'egenskapsomrade') {
           const closed = ensureClosedRing(pts);
           const fid = this.graph.addFace(
             this.targetFillLayer,
@@ -2452,7 +2928,10 @@ export class DrawController {
             ROLE_BY_FACE_LAYER[this.targetFillLayer],
           );
           this.selection = { kind: 'face', id: fid };
-          this.statusMessage = { kind: 'info', text: 'Egenskapsyta ritad.' };
+          this.statusMessage = {
+            kind: 'info',
+            text: activeTitle ? `${activeTitle} ritad.` : 'Egenskapsyta ritad.',
+          };
           return true;
         }
         const fo = fillOverArea(
@@ -2463,7 +2942,12 @@ export class DrawController {
           props,
         );
         this.selection = { kind: 'face', id: fo.createdFaceId };
-        this.statusMessage = { kind: 'info', text: 'Yta ritad (eventuella överlapp klippta).' };
+        this.statusMessage = {
+          kind: 'info',
+          text: activeTitle
+            ? `${activeTitle} ritad (eventuella överlapp klippta).`
+            : 'Yta ritad (eventuella överlapp klippta).',
+        };
         return true;
       });
     }
@@ -2515,6 +2999,9 @@ export class DrawController {
     this.transformMirrorLine = null;
     this.lastLiveHud = null;
     this.lastMagicPreview = null;
+    this.lastStampInspection = null;
+    this.lastCadPickPreview = null;
+    this.hoveredEdgeForLineAttach = null;
     this.lastRectPreview = null;
     this.lastOffsetPreview = null;
     this.offsetSourceEdgeId = null;
@@ -2555,7 +3042,23 @@ export class DrawController {
       return this.redo();
     }
     if (key === 'Escape') {
-      this.cancel();
+      const hadActiveDraft =
+        this.draftPoints.length > 0 ||
+        this.m2pActive ||
+        this.otrackPoints.length > 0 ||
+        this.offsetSourceEdgeId !== null ||
+        this.filletFirstEdge !== null ||
+        this.chamferFirstEdge !== null ||
+        this.mergeFirstFaceId !== null ||
+        this.activeDrag !== null ||
+        this.altCopyDrag !== null;
+      if (hadActiveDraft) {
+        this.cancel();
+      } else if (this.activeLegendMeta || this.tool !== 'select') {
+        this.clearActiveLegend();
+      } else {
+        this.cancel();
+      }
       return true;
     }
     if (key === 'Enter') {

@@ -576,13 +576,34 @@ export function inferEgenskapSymbol(item: {
   beteckning?: PropertyScalar;
 }): string {
   const sym = String(item.symbol_typ ?? '').trim().toLowerCase();
-  if (sym && sym !== 'ingen') return sym;
   const code = String(item.bestammelsekod ?? '').toLowerCase();
   const form = String(item.formulering ?? '').toLowerCase();
   const cat = String(item.kategori ?? '').toLowerCase();
   const bet = String(item.beteckning ?? '').trim();
 
+  // Pass through already-canonical symbol keys directly
   if (
+    sym === 'prickmark' ||
+    sym === 'korsmark' ||
+    sym === 'ringmark' ||
+    sym === 'undermark' ||
+    sym === 'under_mark' ||
+    sym === 'byggnadsverk_under_mark' ||
+    sym === 'utfartsforbud' ||
+    sym === 'stangsel' ||
+    sym === 'fasadliv' ||
+    sym === 'hojd_rh2000' ||
+    sym === 'hojd_diamond' ||
+    sym === 'lutning' ||
+    sym === 'fastighetsindelning'
+  ) {
+    return sym;
+  }
+
+  // Normalize Boverket Release 7 Swedish symbol descriptions & codes/formulations
+  if (
+    sym.includes('inte förses med byggnad') ||
+    sym.includes('prickmark') ||
     code.includes('prickmark') ||
     form.includes('prickmark') ||
     form.includes('inte förses med byggnad') ||
@@ -591,11 +612,19 @@ export function inferEgenskapSymbol(item: {
     return 'prickmark';
   }
   if (
+    sym.includes('viss typ av byggnadsverk') ||
+    sym.includes('korsmark') ||
     code.includes('korsmark') ||
     form.includes('korsmark') ||
     (form.includes('komplementbyggnad') && form.includes('endast'))
   ) {
     return 'korsmark';
+  }
+  if (
+    sym.includes('byggnadsverk under mark') ||
+    code.includes('ringmark')
+  ) {
+    return 'ringmark';
   }
   if (
     code.includes('undermark') ||
@@ -605,24 +634,35 @@ export function inferEgenskapSymbol(item: {
     return 'undermark';
   }
   if (
+    sym.includes('utfart') ||
     code.includes('utfartsforbud') ||
+    code.includes('ejutfart') ||
+    code.includes('utfartforbud') ||
     form.includes('utfartsförbud') ||
     form.includes('utfart får inte')
   ) {
     return 'utfartsforbud';
   }
-  if (code.includes('stangsel') || form.includes('stängsel')) {
+  if (sym.includes('stängsel') || code.includes('stangsel') || form.includes('stängsel')) {
     return 'stangsel';
   }
   if (
+    sym.includes('fasadliv') ||
     code.includes('fasadliv') ||
     form.includes('fasadliv') ||
     form.includes('byggnadslinje')
   ) {
     return 'fasadliv';
   }
+  if (sym.includes('lutning')) {
+    return 'lutning';
+  }
+  if (sym.includes('fastighetsindelning')) {
+    return 'fastighetsindelning';
+  }
   if (
-    (code.includes('hojd') ||
+    (sym.includes('höjd över nollplanet') ||
+      code.includes('hojd') ||
       form.includes('markens höjd') ||
       form.includes('höjd över nollplanet') ||
       form.includes('plushöjd')) &&
@@ -638,6 +678,7 @@ export function inferEgenskapSymbol(item: {
   ) {
     return 'hojd_diamond';
   }
+  if (sym && sym !== 'ingen') return sym;
   return '';
 }
 

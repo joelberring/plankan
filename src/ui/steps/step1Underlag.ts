@@ -52,11 +52,18 @@ import {
 } from '../panels/layerPanel';
 import { classifyWheelNav } from '../tools/wheelNav';
 
+export interface CadUnderlayRef {
+  readonly fileName: string;
+  readonly doc: GpkgDocument;
+  readonly colorOverride: string;
+}
+
 export interface Step1State {
   planDoc: GpkgDocument | null;
   planFileName: string | null;
   grundkartaDoc: GpkgDocument | null;
   grundkartaFileName: string | null;
+  cadUnderlays?: readonly CadUnderlayRef[];
   grundkartaLayers: GrundkartaLayerState[];
   collapsedGkGroups: Set<string>;
   viewCenter: { e: number; n: number };
@@ -77,6 +84,8 @@ export interface Step1Callbacks {
   onPlanLoaded: (doc: GpkgDocument, fileName: string, rawBytes: Uint8Array) => void;
   onPlanSaved: (fileName: string, savedBytes: Uint8Array) => void;
   onGrundkartaLoaded: (doc: GpkgDocument, fileName: string, rawBytes: Uint8Array) => void;
+  onCadUnderlayAdded?: (doc: GpkgDocument, fileName: string) => void;
+  onRemoveCadUnderlay?: (fileName: string) => void;
   onFeedback: (feedback: { kind: 'ok' | 'err'; message: string } | null) => void;
   onViewChanged: (centerE: number, centerN: number, scaleDenominator: number) => void;
   onCrsChanged: (crs: string) => void;
@@ -172,6 +181,7 @@ export function renderStep1Underlag(
   const processGrundkartaBytes = async (
     bytes: Uint8Array,
     fileName: string,
+    asUnderlay = false,
   ): Promise<void> => {
     const lowerName = fileName.toLowerCase();
     const looksLikeDwg = lowerName.endsWith('.dwg') || isDwgBytesHeader(bytes);
@@ -198,11 +208,15 @@ export function renderStep1Underlag(
         : `${fileName}.gpkg`;
       if (dxfProgressEl) dxfProgressEl.hidden = true;
       if (dxfProgressTextEl) dxfProgressTextEl.hidden = true;
-      callbacks.onGrundkartaLoaded(doc, outName, gpkgBytes);
+      if (asUnderlay && callbacks.onCadUnderlayAdded) {
+        callbacks.onCadUnderlayAdded(doc, fileName);
+      } else {
+        callbacks.onGrundkartaLoaded(doc, outName, gpkgBytes);
+      }
       if (stats.skipped > 0) {
         callbacks.onFeedback({
           kind: 'ok',
-          message: `DWG-grundkarta inläst (${stats.totalFeatures} objekt). ${stats.skipped} specialobjekt kunde inte tolkas och hoppades över — spara som ASCII DXF i CAD som reserv om något saknas.`,
+          message: `DWG inläst (${stats.totalFeatures} objekt). ${stats.skipped} specialobjekt kunde inte tolkas och hoppades över — spara som ASCII DXF i CAD som reserv om något saknas.`,
         });
       }
       return;
@@ -230,11 +244,15 @@ export function renderStep1Underlag(
       const outName = fileName.replace(/\.dxf$/i, '.gpkg');
       if (dxfProgressEl) dxfProgressEl.hidden = true;
       if (dxfProgressTextEl) dxfProgressTextEl.hidden = true;
-      callbacks.onGrundkartaLoaded(doc, outName, gpkgBytes);
+      if (asUnderlay && callbacks.onCadUnderlayAdded) {
+        callbacks.onCadUnderlayAdded(doc, fileName);
+      } else {
+        callbacks.onGrundkartaLoaded(doc, outName, gpkgBytes);
+      }
       if (stats.skipped > 0) {
         callbacks.onFeedback({
           kind: 'ok',
-          message: `DXF-grundkarta inläst (${stats.totalFeatures} objekt, ${stats.skipped} okända objekt hoppades över).`,
+          message: `DXF inläst (${stats.totalFeatures} objekt, ${stats.skipped} okända objekt hoppades över).`,
         });
       }
       return;
@@ -245,14 +263,37 @@ export function renderStep1Underlag(
       callbacks.onFeedback({ kind: 'err', message: I18N_SV.step1.wrongFilePlan });
       return;
     }
-    callbacks.onGrundkartaLoaded(doc, fileName, bytes);
+    if (asUnderlay && callbacks.onCadUnderlayAdded) {
+      callbacks.onCadUnderlayAdded(doc, fileName);
+    } else {
+      callbacks.onGrundkartaLoaded(doc, fileName, bytes);
+    }
   };
 
   const handleOpenGrundkarta = async (): Promise<void> => {
     try {
       const opened = await openBinaryFile(['.gpkg', '.dxf', '.dwg'], 'Grundkarta (.gpkg, .dxf, .dwg)');
       if (!opened) return;
-      await processGrundkartaBytes(opened.bytes, opened.name);
+      await processGrundkartaBytes(opened.bytes, opened.name, false);
+    } catch (err: unknown) {
+      if (dxfProgressEl) dxfProgressEl.hidden = true;
+      if (dxfProgressTextEl) dxfProgressTextEl.hidden = true;
+      const msg = err instanceof Error ? err.message : String(err);
+      callbacks.onFeedback({
+        kind: 'err',
+        message: `${I18N_SV.step1.loadErrorPrefix}${msg}`,
+      });
+    }
+  };
+
+  const handleAddCadUnderlay = async (): Promise<void> => {
+    try {
+      const opened = await openBinaryFile(
+        ['.dwg', '.dxf', '.gpkg'],
+        'CAD-underlag från A/L (.dwg, .dxf, .gpkg)',
+      );
+      if (!opened) return;
+      await processGrundkartaBytes(opened.bytes, opened.name, true);
     } catch (err: unknown) {
       if (dxfProgressEl) dxfProgressEl.hidden = true;
       if (dxfProgressTextEl) dxfProgressTextEl.hidden = true;
@@ -299,18 +340,32 @@ export function renderStep1Underlag(
       convertedGkByTable.set(tName, getCachedEngineFeaturesForGpkgLayer(raw));
     }
   }
+  const convertedUnderlayByFile = new Map<
+    string,
+    Map<string, readonly PlanLayersMap['planomrade'][number][]>
+  >();
+  for (const ul of state.cadUnderlays ?? []) {
+    const byTbl = new Map<string, readonly PlanLayersMap['planomrade'][number][]>();
+    for (const [tName, raw] of Object.entries(ul.doc.layers)) {
+      byTbl.set(tName, getCachedEngineFeaturesForGpkgLayer(raw));
+    }
+    convertedUnderlayByFile.set(ul.fileName, byTbl);
+  }
 
   const buildGkRenderItems = (): GrundkartaLayerRenderItem[] => {
-    if (!state.grundkartaDoc) return [];
     const items: GrundkartaLayerRenderItem[] = [];
     for (const lState of state.grundkartaLayers) {
-      const converted = convertedGkByTable.get(lState.tableName);
+      const sourceMap = lState.isCadUnderlay && lState.sourceFileName
+        ? convertedUnderlayByFile.get(lState.sourceFileName)
+        : convertedGkByTable;
+      const converted = sourceMap?.get(lState.tableName);
       if (!converted) continue;
       items.push({
         tableName: lState.tableName,
         sourceDxfLayer: lState.sourceDxfLayer,
         visible: lState.visible,
         opacity: lState.opacity,
+        colorOverride: lState.colorOverride,
         features: getFilteredGkSublayerFeatures(converted, lState.sourceDxfLayer),
       });
     }
@@ -1006,6 +1061,14 @@ export function renderStep1Underlag(
   gkBtn.append(makeIcon(Layers), document.createTextNode(I18N_SV.step1.openGrundkartaBtn));
   gkBtn.addEventListener('click', () => void handleOpenGrundkarta());
 
+  const addUnderlayBtn = document.createElement('button');
+  addUnderlayBtn.type = 'button';
+  addUnderlayBtn.className = 'pv-btn';
+  addUnderlayBtn.setAttribute('data-testid', 'add-cad-underlay-btn');
+  addUnderlayBtn.title = 'Lägg till extra CAD-ritning (t.ex. situationsplan från A/L) utöver grundkartan';
+  addUnderlayBtn.append(makeIcon(Layers), document.createTextNode('Lägg till CAD-underlag (A/L)'));
+  addUnderlayBtn.addEventListener('click', () => void handleAddCadUnderlay());
+
   const saveGkBtn = document.createElement('button');
   saveGkBtn.type = 'button';
   saveGkBtn.className = 'pv-btn';
@@ -1014,7 +1077,7 @@ export function renderStep1Underlag(
   saveGkBtn.append(makeIcon(Save), document.createTextNode('Spara grundkarta (.gpkg)'));
   saveGkBtn.addEventListener('click', () => void handleSaveGrundkarta());
 
-  btnRow.append(newBtn, openBtn, saveBtn, gkBtn, saveGkBtn);
+  btnRow.append(newBtn, openBtn, saveBtn, gkBtn, addUnderlayBtn, saveGkBtn);
 
   // CAD Grundkarta import controls (DWG/DXF/GPKG, SWEREF 99 + RT 90 source CRS, Web Worker progress)
   const dxfBox = document.createElement('div');
@@ -1107,8 +1170,8 @@ export function renderStep1Underlag(
   actionBody.append(intro, btnRow, dxfBox);
   panelEl.appendChild(actionCard);
 
-  // Start view: shown over the empty map until a plan or grundkarta is open
-  if (!state.planDoc && !state.grundkartaDoc) {
+  // Start view: shown over the empty map until a plan, grundkarta, or CAD underlay is open
+  if (!state.planDoc && !state.grundkartaDoc && (state.cadUnderlays?.length ?? 0) === 0) {
     const start = document.createElement('div');
     start.className = 'pv-start';
     start.setAttribute('data-testid', 'start-view');
@@ -1197,6 +1260,7 @@ export function renderStep1Underlag(
       {
         collapsedSections: state.collapsedPanelSections,
         sectionId: 'step1:gk',
+        onRemoveUnderlay: callbacks.onRemoveCadUnderlay,
       },
     );
   };

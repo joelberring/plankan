@@ -176,6 +176,7 @@ function splitHeightPointRows(
 const PATTERN_SYMS = new Set([
   'prickmark',
   'korsmark',
+  'ringmark',
   'undermark',
   'under_mark',
   'byggnadsverk_under_mark',

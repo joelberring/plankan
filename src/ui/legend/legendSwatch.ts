@@ -1,4 +1,4 @@
-import { resolveFillColor } from '../../engine';
+import { inferEgenskapSymbol, resolveFillColor } from '../../engine';
 import type { PlanLegendItem } from './planLegend';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -128,7 +128,7 @@ export function renderLegendSwatchSvg(
   }
 
   if (item.targetLayer === 'egenskapsomrade') {
-    const sym = (item.symbolTyp ?? '').trim().toLowerCase();
+    const sym = inferEgenskapSymbol({ symbol_typ: item.symbolTyp, beteckning: item.beteckning });
     svg.appendChild(
       svgEl('rect', {
         x: 1,
@@ -146,32 +146,48 @@ export function renderLegendSwatchSvg(
       for (const py of [6.5, 15.5]) {
         const xOff = py > 10 ? 3.5 : 0;
         for (let px = 5 + xOff; px <= 33; px += 7) {
-          svg.appendChild(svgEl('circle', { cx: px, cy: py, r: 1.05, fill: '#000000' }));
+          svg.appendChild(svgEl('circle', { cx: px, cy: py, r: 1.15, fill: '#000000' }));
         }
       }
     } else if (sym === 'korsmark') {
-      const lines: Array<[number, number, number, number]> = [
-        [2, 18, 18, 2],
-        [10, 20, 30, 2],
-        [22, 20, 36, 6],
-        [2, 6, 18, 20],
-        [10, 2, 30, 20],
-        [22, 2, 36, 16],
-      ];
-      for (const [x1, y1, x2, y2] of lines) {
-        svg.appendChild(svgEl('line', { x1, y1, x2, y2, stroke: '#000000', 'stroke-width': 0.9 }));
+      for (const py of [6.5, 15.5]) {
+        const xOff = py > 10 ? 4 : 0;
+        for (let px = 7 + xOff; px <= 32; px += 8) {
+          svg.appendChild(
+            svgEl('line', { x1: px - 2.3, y1: py, x2: px + 2.3, y2: py, stroke: '#000000', 'stroke-width': 1.05 }),
+          );
+          svg.appendChild(
+            svgEl('line', { x1: px, y1: py - 2.3, x2: px, y2: py + 2.3, stroke: '#000000', 'stroke-width': 1.05 }),
+          );
+        }
+      }
+    } else if (sym === 'ringmark') {
+      for (const py of [6.5, 15.5]) {
+        const xOff = py > 10 ? 4 : 0;
+        for (let px = 7 + xOff; px <= 32; px += 8) {
+          svg.appendChild(
+            svgEl('circle', {
+              cx: px,
+              cy: py,
+              r: 2.1,
+              fill: 'none',
+              stroke: '#000000',
+              'stroke-width': 1.0,
+            }),
+          );
+        }
       }
     } else if (sym === 'under_mark' || sym === 'undermark' || sym === 'byggnadsverk_under_mark') {
-      for (const py of [6.5, 11, 15.5]) {
+      for (let d = -14; d <= 34; d += 7) {
         svg.appendChild(
           svgEl('line', {
-            x1: 3,
-            y1: py,
-            x2: 35,
-            y2: py,
+            x1: Math.max(2, d),
+            y1: Math.min(20, 20 - Math.max(0, 2 - d)),
+            x2: Math.min(36, d + 18),
+            y2: Math.max(2, 20 - (Math.min(36, d + 18) - d)),
             stroke: '#000000',
             'stroke-width': 0.9,
-            'stroke-dasharray': '5 2',
+            'stroke-dasharray': '4 2',
           }),
         );
       }
@@ -194,7 +210,7 @@ export function renderLegendSwatchSvg(
   }
 
   if (item.targetLayer === 'egenskapslinje') {
-    const sym = (item.symbolTyp ?? '').trim().toLowerCase();
+    const sym = inferEgenskapSymbol({ symbol_typ: item.symbolTyp, beteckning: item.beteckning });
     if (sym === 'utfartsforbud') {
       svg.appendChild(svgEl('line', { x1: 2, y1: 11, x2: 36, y2: 11, stroke: '#000000', 'stroke-width': 1.2 }));
       for (const cx of [10, 19, 28]) {
@@ -229,7 +245,7 @@ export function renderLegendSwatchSvg(
   }
 
   if (item.targetLayer === 'egenskapspunkt') {
-    const sym = (item.symbolTyp ?? '').trim().toLowerCase();
+    const sym = inferEgenskapSymbol({ symbol_typ: item.symbolTyp, beteckning: item.beteckning });
     if (sym === 'hojd_rh2000') {
       svg.append(
         svgEl('circle', { cx: 12, cy: 11, r: 3.5, fill: '#ffffff', stroke: '#000000', 'stroke-width': 1.1 }),

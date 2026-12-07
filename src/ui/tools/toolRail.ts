@@ -9,6 +9,7 @@ import {
   createElement,
   GitFork,
   Hexagon,
+  Import,
   Layers,
   MapPin,
   MinusCircle,
@@ -94,6 +95,12 @@ export const CAD_RAIL_TOOLS: readonly RailToolItem[] = [
     label: CAD_TOOL_LABELS_SV.arc_3pt,
     help: 'Rita 3-punktsbåge eller cirkel (pilhöjd <= 0,005 m med bevarad bågmetadata)',
     iconNode: Spline,
+  },
+  {
+    id: 'pick_cad',
+    label: CAD_TOOL_LABELS_SV.pick_cad,
+    help: 'Hämta linje eller yta direkt från grundkarta / CAD-underlag (t.ex. från A) till plankartan',
+    iconNode: Import,
   },
   {
     id: 'magic_fill',

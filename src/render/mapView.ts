@@ -23,6 +23,7 @@ import {
   drawHeightPointMarker,
   drawKorsmarkPattern,
   drawPrickmarkPattern,
+  drawRingmarkPattern,
   drawSecondaryEgenskapsBorder,
   drawUndermarkPattern,
   SBK_DASH_MM,
@@ -49,6 +50,8 @@ export interface GrundkartaLayerRenderItem {
   readonly visible: boolean;
   readonly opacity: number;
   readonly features: readonly EngineFeature[];
+  /** Optional custom stroke/label tint for imported CAD-underlag (e.g. arkitekt A-ritning). */
+  readonly colorOverride?: string;
 }
 
 export interface CadOverlayGap {
@@ -87,6 +90,11 @@ export interface CadOverlayInput {
   readonly previewLineTo?: readonly [number, number] | null;
   readonly previewPolygonRings?: readonly (readonly (readonly [number, number])[])[];
   readonly previewValid?: boolean;
+  readonly previewTone?: 'add' | 'remove' | 'warn';
+  readonly cadPickPreview?: {
+    readonly coords: readonly (readonly [number, number])[];
+    readonly isPolygon: boolean;
+  } | null;
   readonly openGaps?: readonly CadOverlayGap[];
   readonly looseEnds?: readonly (readonly [number, number])[];
   readonly smartGuideLines?: readonly CadOverlayGuide[];
@@ -760,7 +768,10 @@ export function renderGrundkarta(
     }
 
     painter.save();
-    if (isContour) {
+    if (gk.colorOverride) {
+      painter.setStroke(gk.colorOverride, 0.16, op);
+      painter.setDash([]);
+    } else if (isContour) {
       painter.setStroke('#00B85C', 0.13, op);
       painter.setDash([]);
     } else if (isParcel) {
@@ -893,7 +904,7 @@ export function renderGrundkarta(
               text: dxfText,
               opacity: op,
               fontPt,
-              colorHex: isContour ? '#00B85C' : '#8C8C8C',
+              colorHex: gk.colorOverride ?? (isContour ? '#00B85C' : '#8C8C8C'),
             });
           }
         }
@@ -1454,6 +1465,8 @@ export function renderMapToPainter(
         drawPrickmarkPattern(painter, poly, pb, originPaper);
       } else if (sym === 'korsmark') {
         drawKorsmarkPattern(painter, poly, pb, originPaper);
+      } else if (sym === 'ringmark') {
+        drawRingmarkPattern(painter, poly, pb, originPaper);
       } else if (sym === 'under_mark' || sym === 'undermark' || sym === 'byggnadsverk_under_mark') {
         drawUndermarkPattern(painter, poly, pb);
       }
@@ -2198,13 +2211,18 @@ export function renderCadOverlayToPainter(
     }
   }
 
-  // 2. Magic fill / rectangle / split preview polygons
+  // 2. Magic fill / rectangle / split / stamp preview polygons
   if (overlay.previewPolygonRings && overlay.previewPolygonRings.length > 0) {
     const paperRings: PaperPolygon = overlay.previewPolygonRings.map((ring) =>
       ring.map((c) => worldToPaperMm(c[0], c[1], vp)),
     );
-    const col = overlay.previewValid === false ? '#dc2626' : '#15803d';
-    painter.setFill(col, 0.24);
+    const col =
+      overlay.previewValid === false || overlay.previewTone === 'remove'
+        ? '#dc2626'
+        : overlay.previewTone === 'warn'
+          ? '#d97706'
+          : '#15803d';
+    painter.setFill(col, overlay.previewTone === 'remove' ? 0.2 : 0.24);
     tracePolygonRings(painter, paperRings);
     painter.fill('evenodd');
     painter.setStroke(col, medMm, 0.95);
@@ -2212,6 +2230,20 @@ export function renderCadOverlayToPainter(
     tracePolygonRings(painter, paperRings);
     painter.stroke();
     painter.setDash([]);
+  }
+
+  // 2b. Pick-from-CAD hover preview
+  if (overlay.cadPickPreview && overlay.cadPickPreview.coords.length >= 2) {
+    const pts = overlay.cadPickPreview.coords.map((c) => worldToPaperMm(c[0], c[1], vp));
+    if (overlay.cadPickPreview.isPolygon && pts.length >= 4) {
+      painter.setFill('#9a4a2c', 0.16);
+      tracePolygonRings(painter, [pts]);
+      painter.fill('evenodd');
+    }
+    painter.setStroke('#9a4a2c', medMm * 1.5, 0.96);
+    painter.setDash([]);
+    tracePolyline(painter, pts);
+    painter.stroke();
   }
 
   // 3. Open gaps & loose ends (red diagnostic highlights)

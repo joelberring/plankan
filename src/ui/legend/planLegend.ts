@@ -458,13 +458,34 @@ export function countLegendItemUsage(item: PlanLegendItem, layers: PlanLayersMap
   }).length;
 }
 
+export function legendItemDisplayTitle(
+  item: Pick<PlanLegendItem, 'beteckning' | 'symbolTyp' | 'kategori' | 'targetLayer'>,
+): string {
+  const bet = item.beteckning.replace(/#/g, '').trim();
+  if (bet) return bet;
+  const sym = inferEgenskapSymbol({ symbol_typ: item.symbolTyp, kategori: item.kategori });
+  if (sym === 'prickmark') return 'Prickmark';
+  if (sym === 'korsmark') return 'Korsmark';
+  if (sym === 'ringmark') return 'Ringmark (under mark)';
+  if (sym === 'undermark' || sym === 'under_mark' || sym === 'byggnadsverk_under_mark') {
+    return 'Under mark';
+  }
+  if (sym === 'utfartsforbud') return 'Utfartsförbud';
+  if (sym === 'stangsel') return 'Stängsel';
+  if (sym === 'fasadliv') return 'Fasadliv';
+  if (sym === 'hojd_rh2000') return 'Markhöjd (+0,0)';
+  if (sym === 'lutning') return 'Lutning';
+  return item.kategori || 'Bestämmelse';
+}
+
 const STARTER_PROVISIONS: ReadonlyArray<{ readonly uuid?: string; readonly kod: string }> = [
   { uuid: 'f9e056a6-cda8-4b92-a15d-dc70d61dfa36', kod: 'DP_KM_B2' },
   { uuid: '5df5c910-50b0-4b57-80a4-d139115c3b73', kod: 'DP_KM_C2' },
   { uuid: '7f46c19a-343d-433e-9ff8-59679eed36d8', kod: 'DP_AP_Gata' },
   { uuid: '72d5f850-eae5-4cdc-afff-6bf8e1042d52', kod: 'DP_AP_Park' },
   { uuid: '494ba693-e059-4557-8004-2a5363ea0804', kod: 'DP_AP_Natur' },
-  { kod: 'DP_KM_Eg_Begransning_Prickmark' },
+  { kod: 'DP_KM_Eg_BegransningAvMarkensUtnyttjande_EjByggnadsverk_Prickmark' },
+  { kod: 'DP_KM_Eg_BegransningAvMarkensUtnyttjande_TypByggnadsverk_Korsmark' },
 ];
 
 export function createDefaultStarterLegend(catalog: BoverketCatalog): PlanLegendItem[] {
@@ -472,10 +493,7 @@ export function createDefaultStarterLegend(catalog: BoverketCatalog): PlanLegend
   for (const spec of STARTER_PROVISIONS) {
     const entry =
       (spec.uuid ? catalog.getByUuid(spec.uuid) : undefined) ??
-      catalog.getByCode(spec.kod) ??
-      (spec.kod === 'DP_KM_Eg_Begransning_Prickmark'
-        ? catalog.search({ query: 'prick', bestammelsetyp: 'Egenskapsbestämmelse' })[0]
-        : undefined);
+      catalog.getByCode(spec.kod);
     if (!entry) continue;
     if (catalog.extractPlaceholders(entry).length > 0) continue;
     items.push(createLegendItemFromEntry(entry, catalog));

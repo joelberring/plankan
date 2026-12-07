@@ -100,6 +100,37 @@ export function drawKorsmarkPattern(
   painter.restore();
 }
 
+export function drawRingmarkPattern(
+  painter: MapPainter,
+  rings: PaperPolygon,
+  bbox: PaperBBox,
+  originMm: PaperPoint = [0, 0],
+): void {
+  const spacing = 2.6;
+  const radius = 0.52;
+  const startX =
+    Math.floor((bbox.minX - originMm[0]) / spacing) * spacing + originMm[0];
+  const startY =
+    Math.floor((bbox.minY - originMm[1]) / spacing) * spacing + originMm[1];
+
+  painter.save();
+  tracePolygonRings(painter, rings);
+  painter.clip('evenodd');
+
+  painter.setStroke('#000000', 0.2, 1.0);
+  painter.setDash([]);
+  painter.setLineCap('butt');
+  painter.beginPath();
+  for (let y = startY; y <= bbox.maxY + spacing; y += spacing) {
+    for (let x = startX; x <= bbox.maxX + spacing; x += spacing) {
+      painter.moveTo(x + radius, y);
+      painter.arc(x, y, radius, 0, Math.PI * 2);
+    }
+  }
+  painter.stroke();
+  painter.restore();
+}
+
 export function drawUndermarkPattern(
   painter: MapPainter,
   rings: PaperPolygon,
