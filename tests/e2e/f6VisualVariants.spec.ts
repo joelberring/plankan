@@ -48,8 +48,6 @@ interface WindowF6Hooks extends Window {
   };
 }
 
-test.use({ channel: 'msedge' });
-
 function decodePngDataUrl(dataUrl: string): Buffer {
   const idx = dataUrl.indexOf('base64,');
   if (idx < 0) throw new Error('Invalid PNG data URL');

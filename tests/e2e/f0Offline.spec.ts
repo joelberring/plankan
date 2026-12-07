@@ -24,8 +24,6 @@ const EXPECTED_LAYER_COUNTS: Array<[string, number]> = [
   ['byggratt_3d', 6],
 ];
 
-test.use({ channel: 'msedge' });
-
 test('F0 offline single-file HTML in Edge: 0 network calls, Swedish 5-step UI, Arimo, Om-dialog, demo_kvarter.gpkg roundtrip', async ({
   context,
   page,

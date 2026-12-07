@@ -19,8 +19,6 @@ interface WindowSolHooks extends Window {
   }) => Promise<Uint8Array>;
 }
 
-test.use({ channel: 'msedge' });
-
 test('F6S offline Edge E2E: Solstudie tab -> solstudie_B2.pdf & solstudie_A3.pdf (4x4 before/after) -> 150 dpi rasterization & text bounds check', async ({
   context,
   page,

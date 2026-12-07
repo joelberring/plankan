@@ -39,7 +39,7 @@ import {
 import { LAYER_SPECS, resolveCrsInfo } from '../../src/engine/schema';
 import { DETALJPLAN_LAYER_ORDER, exportGpkg, loadGpkg, type GpkgLayer } from '../../src/io/gpkg';
 import type { WkbGeometry } from '../../src/io/wkb';
-import { pyInspectGpkgBytes } from '../helpers/gpkgPyBridge';
+import { isQgisPythonAvailable, pyInspectGpkgBytes } from '../helpers/gpkgPyBridge';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -374,7 +374,7 @@ describe('Gate 2 Challenger Probes & Regression Tests', () => {
       expect(validateDetaljplan(lPbl, 'EPSG:3011', 't.gpkg', cat).issues.some((i) => i.code === 'PBL_FORM_MISMATCH')).toBe(true);
     });
 
-    it('REGRESSION: egenskapslinje crossing mismatched anvandningsform between vertices/midpoint must trigger PBL_FORM_MISMATCH matching plankarta_core/validator.py', async () => {
+    it.skipIf(!isQgisPythonAvailable())('REGRESSION: egenskapslinje crossing mismatched anvandningsform between vertices/midpoint must trigger PBL_FORM_MISMATCH matching plankarta_core/validator.py', async () => {
       const cat = BoverketCatalog.load();
       const bEntry = cat.getByCode('DP_KM_B2')!;
       const gataEntry = cat.getByUuid('7f46c19a-343d-433e-9ff8-59679eed36d8')!;

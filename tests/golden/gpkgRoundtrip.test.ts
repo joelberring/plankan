@@ -8,7 +8,7 @@ import {
   readFileBytes,
   readGoldenJson,
 } from '../setup';
-import { pyInspectGpkgBytes } from '../helpers/gpkgPyBridge';
+import { isQgisPythonAvailable, pyInspectGpkgBytes } from '../helpers/gpkgPyBridge';
 import {
   DETALJPLAN_LAYER_ORDER,
   exportGpkg,
@@ -97,7 +97,7 @@ function featureKey(props: Record<string, unknown>, idx: number): string {
 }
 
 describe('F0 GeoPackage roundtrip & golden verification', () => {
-  it('reads demo_kvarter.gpkg, matches golden counts & coordinates (±0.001 m), roundtrips in TS and validates in QGIS Python', async () => {
+  it.skipIf(!isQgisPythonAvailable())('reads demo_kvarter.gpkg, matches golden counts & coordinates (±0.001 m), roundtrips in TS and validates in QGIS Python', async () => {
     const inputBytes = readDemoBytes('demo_kvarter.gpkg');
     const loaded = await loadGpkg(inputBytes);
 

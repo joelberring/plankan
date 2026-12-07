@@ -11,8 +11,6 @@ const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'plankan.html');
 const REVIEW_DIR = path.join(ROOT_DIR, 'review', 'F8');
 const SCREENSHOT_PATH = path.join(REVIEW_DIR, 'f8_cad_illustrator.png');
 
-test.use({ channel: 'msedge' });
-
 const CSS_PX_PER_MM = 96.0 / 25.4;
 
 async function submitNumericCmd(page: Page, cmd: string): Promise<void> {

@@ -11,8 +11,6 @@ const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'plankan.html');
 const FIXTURE_DWG_PATH = path.join(ROOT_DIR, 'fixtures', 'demo', 'test_grundkarta.dwg');
 const SCREENSHOT_PATH = path.join(ROOT_DIR, 'review', 'F8', 'f8_grundkarta_dwg.png');
 
-test.use({ channel: 'msedge' });
-
 test('F8 offline Edge E2E: import binary test_grundkarta.dwg via Blob Web Worker -> layerPanel & canvas -> save grundkarta.gpkg -> IndexedDB grundkarta_cache', async ({
   context,
   page,
