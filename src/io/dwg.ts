@@ -44,6 +44,7 @@ import {
   type LibreDwgEx,
   type DwgBoundaryPathEdge,
 } from '@mlightcad/libredwg-web';
+import { OCS_ENTITY_TYPES, ocsTransform, type ExtrusionLike } from '../engine/ocs';
 import { transformCoord } from '../engine/sweref';
 import type {
   Coord2D,
@@ -517,7 +518,64 @@ function extractHatchAreas(ent: DwgHatchEntity, sagitta: number): Coord2D[][][] 
 // Entity Decoder (supports recursive INSERT block expansion up to depth 16)
 // ---------------------------------------------------------------------------
 
+interface OcsCarrier {
+  readonly extrusionDirection?: ExtrusionLike;
+  readonly elevation?: number;
+  readonly center?: { readonly z?: number };
+  readonly insertionPoint?: { readonly z?: number };
+  readonly startPoint?: { readonly z?: number };
+  readonly corner1?: { readonly z?: number };
+  readonly vertices?: readonly { readonly z?: number }[];
+}
+
+function ocsElevationOfDwg(ent: OcsCarrier): number {
+  const candidates = [
+    ent.elevation,
+    ent.center?.z,
+    ent.insertionPoint?.z,
+    ent.startPoint?.z,
+    ent.corner1?.z,
+    ent.vertices?.[0]?.z,
+  ];
+  for (const v of candidates) if (typeof v === 'number' && Number.isFinite(v)) return v;
+  return 0;
+}
+
+/**
+ * Decodes one entity; entities in tilted planes (extrusion not parallel to Z) are decoded
+ * in their OCS and then mapped to WCS with the arbitrary axis algorithm. Mirrored (0,0,-1)
+ * entities are handled per type in decodeDwgEntityPlanar.
+ */
 function decodeDwgEntity(
+  ent: DwgEntity,
+  blocks: ReadonlyMap<string, DwgBlockRecordTableEntry>,
+  sagitta: number,
+  inheritedLayer: string | undefined,
+  onSkip: () => void,
+  depth = 0,
+): DecodedItem[] {
+  const carrier = ent as unknown as OcsCarrier;
+  const ocs = OCS_ENTITY_TYPES.has(ent.type) ? ocsTransform(carrier.extrusionDirection) : null;
+  if (!ocs || !ocs.tilted) {
+    return decodeDwgEntityPlanar(ent, blocks, sagitta, inheritedLayer, onSkip, depth);
+  }
+  const planar = { ...ent, extrusionDirection: undefined } as unknown as DwgEntity;
+  const z = ocsElevationOfDwg(carrier);
+  return decodeDwgEntityPlanar(planar, blocks, sagitta, inheritedLayer, onSkip, depth).map(
+    (item) => {
+      const properties = { ...item.properties };
+      if ('elevation' in properties) properties.elevation = null;
+      if ('hojd' in properties) properties.hojd = null;
+      return {
+        ...item,
+        geometry: transformGeometry(item.geometry, (pt) => ocs.toWcs(pt[0], pt[1], z)),
+        properties,
+      };
+    },
+  );
+}
+
+function decodeDwgEntityPlanar(
   ent: DwgEntity,
   blocks: ReadonlyMap<string, DwgBlockRecordTableEntry>,
   sagitta: number,

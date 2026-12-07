@@ -12,6 +12,7 @@
  * classification (`gk_*`), and optional SWEREF 99 / RT 90 CRS reprojection via `sweref.ts`.
  */
 
+import { OCS_ENTITY_TYPES, ocsTransform } from '../engine/ocs';
 import { transformCoord } from '../engine/sweref';
 import type {
   Coord2D,
@@ -94,7 +95,11 @@ export function classifyDxfLayerToGrundkarta(dxfLayer: string): GrundkartaGroupT
 
   if (
     /hojdkurva|indexkurva|stodkurva|hjalpkurva|contour|elevation|\bkurva\b/.test(norm) ||
-    STOCKHOLM_GEOMETRY_RE.exec(dxfLayer)?.[1] === 'glh'
+    STOCKHOLM_GEOMETRY_RE.exec(dxfLayer)?.[1] === 'glh' ||
+    // Stockholm base map export with spaced suffixes: "10 m - glhB", "Jämn - glhB"
+    /\s-\s*glh[a-z0-9]*$/.test(norm) ||
+    // and their labels: "5 m - thB", "Udda - thB" (not spot heights such as "Markhöjd - thB")
+    /^(jamn|udda|\d+(?:[.,]\d+)?\s*m)\s*-\s*th[a-z0-9]*$/.test(norm)
   ) {
     return 'gk_hojdkurvor';
   }
@@ -803,7 +808,47 @@ function transformGeometry(
   }
 }
 
+/**
+ * Decodes one entity and maps OCS coordinates to WCS when the entity has a non-default
+ * extrusion (group codes 210/220/230): mirrored (0,0,-1) or tilted planes. Geometry,
+ * bulge arcs included, is built in OCS first and transformed afterwards.
+ */
 function decodeRawEntity(
+  ent: RawEntity,
+  blocks: ReadonlyMap<string, RawBlock>,
+  sagitta: number,
+  inheritedLayer: string | undefined,
+  onSkip: () => void,
+  depth = 0,
+): DecodedItem[] {
+  const items = decodeRawEntityPlanar(ent, blocks, sagitta, inheritedLayer, onSkip, depth);
+  if (!OCS_ENTITY_TYPES.has(ent.type)) return items;
+  // 3D polylines and meshes are stored in WCS.
+  if (ent.type === 'POLYLINE' && (flagsOfBody(ent.body) & (8 | 16 | 64)) !== 0) return items;
+  const ocs = ocsTransform({
+    x: numProp(ent.body, 210) ?? 0,
+    y: numProp(ent.body, 220) ?? 0,
+    z: numProp(ent.body, 230) ?? 1,
+  });
+  if (!ocs) return items;
+  const z = elevationOfBodies(ent.body) ?? 0;
+  return items.map((item) => mapOcsItem(item, (pt) => ocs.toWcs(pt[0], pt[1], z), ocs.tilted ? null : ocs.wcsZ(0, 0, z)));
+}
+
+function mapOcsItem(
+  item: DecodedItem,
+  toWcs: (pt: Coord2D) => Coord2D,
+  wcsHeight: number | null,
+): DecodedItem {
+  const properties = { ...item.properties };
+  if ('elevation' in properties && properties.elevation !== null) properties.elevation = wcsHeight;
+  if ('hojd' in properties && properties.hojd !== null) {
+    properties.hojd = wcsHeight !== null ? String(wcsHeight) : null;
+  }
+  return { ...item, geometry: transformGeometry(item.geometry, toWcs), properties };
+}
+
+function decodeRawEntityPlanar(
   ent: RawEntity,
   blocks: ReadonlyMap<string, RawBlock>,
   sagitta: number,
