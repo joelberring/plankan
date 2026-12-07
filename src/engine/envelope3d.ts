@@ -1521,11 +1521,21 @@ export function build3dEnvelope(
     const form = String(p.formulering ?? '').trim();
     const formLow = form.toLowerCase();
 
-    if (sym === 'prickmark' || formLow.includes('får inte uppföras')) {
+    if (
+      sym === 'prickmark' ||
+      formLow.includes('får inte uppföras') ||
+      formLow.includes('inte förses med byggnad')
+    ) {
       prickPolys.push(...polys);
     } else if (sym === 'korsmark' || formLow.includes('komplementbyggnad')) {
       korsEntries.push({ geom: polys, totalArea: multiPolygonArea2D(polys) });
-    } else if (sym === 'under_mark') {
+    } else if (
+      sym === 'under_mark' ||
+      sym === 'undermark' ||
+      sym === 'ringmark' ||
+      sym === 'byggnadsverk_under_mark' ||
+      formLow.includes('byggnadsverk under mark')
+    ) {
       underPolys.push(...polys);
     }
 

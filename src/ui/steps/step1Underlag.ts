@@ -363,6 +363,7 @@ export function renderStep1Underlag(
       items.push({
         tableName: lState.tableName,
         sourceDxfLayer: lState.sourceDxfLayer,
+        sourceFileName: lState.sourceFileName,
         visible: lState.visible,
         opacity: lState.opacity,
         colorOverride: lState.colorOverride,

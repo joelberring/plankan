@@ -253,7 +253,7 @@ export interface GrundkartaPanelOptions {
   readonly collapsedSections?: Set<string>;
   readonly sectionId?: string;
   readonly onRemoveUnderlay?: (sourceFileName: string) => void;
-  readonly onImportLayerToPlan?: (dxfLayer: string) => void;
+  readonly onImportLayerToPlan?: (layer: GrundkartaLayerState) => void;
 }
 
 const gkFilterQueryBySection = new Map<string, string>();
@@ -480,14 +480,13 @@ export function renderGrundkartaLayerPanel(
 
           topRow.append(cb, lbl);
 
-          if (options?.onImportLayerToPlan && layer.sourceDxfLayer) {
+          if (options?.onImportLayerToPlan && layer.featureCount > 0) {
             const impBtn = document.createElement('button');
             impBtn.type = 'button';
             impBtn.className = 'pv-btn pv-btn-sm pv-layer-import-btn';
             impBtn.textContent = 'Hämta';
-            impBtn.title = `Hämta geometri från CAD-lagret «${layer.sourceDxfLayer}» till plankartan`;
-            const dxfL = layer.sourceDxfLayer;
-            impBtn.addEventListener('click', () => options.onImportLayerToPlan?.(dxfL));
+            impBtn.title = `Hämta geometri från lagret «${layer.label}» till plankartan`;
+            impBtn.addEventListener('click', () => options.onImportLayerToPlan?.(layer));
             topRow.appendChild(impBtn);
           }
 

@@ -223,6 +223,40 @@ test('Intuitive "Välj bestämmelse -> Klicka på ytor" workflow with stacking, 
   await expect(traffic).toContainText('Fel: 0');
   await expect(traffic).toContainText('1-till-1-tabell: Överensstämmer');
   await expect(traffic).toContainText('Källa: Boverket, Planbestämmelsekatalogen');
+
+  // 8. Regression: Rektangel mode on C (Kvartersmark) overlapping B must clip B cleanly (0 TOPOLOGY_OVERLAP errors)
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="3"]').click();
+  await page.getByTestId('step2-tab-teckenforklaring').click();
+  const cBtn = page.locator('[data-testid^="rita-legend-item-"]', { hasText: 'Centrum' }).first();
+  await cBtn.click();
+  await page.getByTestId('legend-mode-rect').click();
+  const r1 = await worldToCanvasClient(page, e0 + 40, n0 + 10);
+  const r2 = await worldToCanvasClient(page, e0 + 50, n0 + 10);
+  const r3 = await worldToCanvasClient(page, e0 + 50, n0 + 50);
+  await page.mouse.click(r1.x, r1.y);
+  await page.mouse.click(r2.x, r2.y);
+  await page.mouse.click(r3.x, r3.y);
+
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="4"]').click();
+  await expect(page.getByTestId('validation-traffic-light')).toContainText('Fel: 0');
+
+  // 9. Regression: Drawing PARK (Allmän plats) over Prickmark (Kvartersmark) clips cleanly (0 overlap)
+  //    but flags PBL_FORM_MISMATCH, and clicking "Rita plan" opens directly on Objekt tab for quick fix!
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="3"]').click();
+  await page.getByTestId('step2-tab-teckenforklaring').click();
+  const parkBtn2 = page.locator('[data-testid^="rita-legend-item-"]', { hasText: 'Park' }).first();
+  await parkBtn2.click();
+  await page.getByTestId('legend-mode-rect').click();
+  await page.mouse.click(r1.x, r1.y);
+  await page.mouse.click(r2.x, r2.y);
+  await page.mouse.click(r3.x, r3.y);
+
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="4"]').click();
+  const issuesList = page.getByTestId('validation-issues-list');
+  await expect(issuesList).toContainText('PBL_FORM_MISMATCH');
+  await expect(issuesList).not.toContainText('TOPOLOGY_OVERLAP');
+  await issuesList.locator('button', { hasText: 'Rita plan' }).first().click();
+  await expect(page.getByTestId('step2-tab-objekt')).toHaveAttribute('aria-selected', 'true');
   expect(pageErrors).toEqual([]);
 });
 
@@ -292,5 +326,14 @@ test('Multi-CAD underlay (A/L), layer filtering, Hämta från CAD (pick_cad / la
   // Step 5 Blad renders cleanly with zero errors (and strictly excludes CAD underlays)
   await page.locator('nav[aria-label="Arbetssteg"] button[data-step="5"]').click();
   await expect(page.getByTestId('sheet-preview-canvas')).toBeVisible();
+
+  // Regression: CAD underlays persist in IndexedDB across browser reload + draft restore!
+  await page.waitForTimeout(500);
+  await page.reload({ waitUntil: 'load' });
+  await expect(page.getByTestId('restore-draft-btn')).toBeVisible();
+  await page.getByTestId('restore-draft-btn').click();
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="1"]').click();
+  await expect(page.getByTestId('layer-panel')).toContainText('CAD-underlag: test_stockholm.dxf');
+
   expect(pageErrors).toEqual([]);
 });

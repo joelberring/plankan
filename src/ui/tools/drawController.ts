@@ -23,7 +23,7 @@ import {
   DEFAULT_MAGIC_FILL_GAP_TOL_M,
   dist2D,
   ensureClosedRing,
-  extractPolylinesFromCadLayer,
+  extractPolylinesFromCadFeatures,
   filletEdges,
   fillOverArea,
   findBestSnap,
@@ -560,24 +560,30 @@ export class DrawController {
     return this.grundkartaFeatures.length > 0;
   }
 
-  public importCadLayer(
-    dxfLayer: string,
+  public importCadFeatures(
+    features: readonly EngineFeature[],
+    layerLabel: string,
     targetRole: BoundaryRole = this.pickCadTargetRole,
-  ): { readonly ok: boolean; readonly count: number; readonly message: string } {
-    const pieces = extractPolylinesFromCadLayer(this.grundkartaFeatures, dxfLayer, 400);
-    if (pieces.length === 0) {
-      return { ok: false, count: 0, message: `Hittade inga linjer eller ytor i CAD-lagret «${dxfLayer}».` };
+  ): { readonly ok: boolean; readonly count: number; readonly truncated: boolean; readonly message: string } {
+    const extracted = extractPolylinesFromCadFeatures(features, 400);
+    if (extracted.pieces.length === 0) {
+      this.statusMessage = {
+        kind: 'err',
+        text: `Hittade inga linjer eller ytor i CAD-lagret «${layerLabel}».`,
+      };
+      this.emit();
+      return { ok: false, count: 0, truncated: false, message: this.statusMessage.text };
     }
     let imported = 0;
-    this.recordMutation(`Hämta CAD-lager «${dxfLayer}»`, () => {
-      for (const p of pieces) {
-        if (targetRole === 'planomradesgrans' && p.isPolygon && pieces.length === 1) {
+    this.recordMutation(`Hämta CAD-lager «${layerLabel}»`, () => {
+      for (const p of extracted.pieces) {
+        if (targetRole === 'planomradesgrans' && p.isPolygon && extracted.pieces.length === 1) {
           const closed = ensureClosedRing(p.coords);
           if (Math.abs(signedRingArea(closed)) > 0.01) {
             const existing = Array.from(this.graph.faces.values()).filter((f) => f.layer === 'planomrade');
             const preserved: FeatureProperties = existing.length > 0 ? { ...existing[0].properties } : {};
             for (const old of existing) this.graph.deleteFace(old.id);
-            const fid = this.graph.addFace('planomrade', closed, [], preserved, 'planomradesgrans');
+            const fid = this.graph.addFace('planomrade', closed, [...p.holes], preserved, 'planomradesgrans');
             this.selection = { kind: 'face', id: fid };
             imported += 1;
             continue;
@@ -588,18 +594,40 @@ export class DrawController {
           autoNodeIntersections: true,
         });
         if (ids.length > 0) imported += 1;
+        for (const hole of p.holes) {
+          this.graph.addEdge(hole, [targetRole], {}, {
+            snapTolM: GEOM_TOL_M,
+            autoNodeIntersections: true,
+          });
+        }
       }
+      const roleLbl = CAD_TOOL_LABELS_SV[targetRole === 'illustration' ? 'egenskapsgrans' : targetRole];
+      const truncNote = extracted.truncated
+        ? ` (begränsat från ${extracted.totalFound} objekt för prestanda)`
+        : '';
       this.statusMessage = {
         kind: 'info',
-        text: `Hämtade ${imported} objekt från CAD-lagret «${dxfLayer}» som ${CAD_TOOL_LABELS_SV[targetRole === 'illustration' ? 'egenskapsgrans' : targetRole]}.`,
+        text: `Hämtade ${imported} objekt från CAD-lagret «${layerLabel}» som ${roleLbl}${truncNote}.`,
       };
       return imported > 0;
     });
     return {
       ok: imported > 0,
       count: imported,
+      truncated: extracted.truncated,
       message: this.statusMessage?.text ?? '',
     };
+  }
+
+  public importCadLayer(
+    dxfLayer: string,
+    targetRole: BoundaryRole = this.pickCadTargetRole,
+  ): { readonly ok: boolean; readonly count: number; readonly truncated: boolean; readonly message: string } {
+    const target = dxfLayer.trim().toLowerCase();
+    const matching = this.grundkartaFeatures.filter(
+      (f) => String(f.properties['dxf_layer'] ?? '').trim().toLowerCase() === target,
+    );
+    return this.importCadFeatures(matching, dxfLayer, targetRole);
   }
 
   public isSnapEnabled(): boolean {
@@ -1459,6 +1487,38 @@ export class DrawController {
     meterPerPx = 0.25,
     modifiers?: PointerModifiers,
   ): void {
+    // Area-stamping (magic_fill) and CAD-picking must test the exact cursor position (rawPt),
+    // never OSNAP-snapped boundary vertices that could pull the pointer out of narrow cells.
+    if (this.tool === 'magic_fill' && !this.activeDrag && !this.altCopyDrag) {
+      this.cursorPoint = rawPt;
+      this.lastSnapHit = null;
+      this.lastSmartGuide = null;
+      this.lastOtrackHit = null;
+      this.lastPolarOrtho = null;
+      this.lastCadPickPreview = null;
+      this.hoveredEdgeForLineAttach = null;
+      this.lastMagicPreview = previewMagicFill(
+        this.graph,
+        rawPt,
+        this.targetFillLayer,
+        this.magicFillGapTolM,
+      );
+      if (this.activeLegendMeta && this.lastMagicPreview.ok) {
+        this.lastStampInspection = inspectCellProvisions(
+          this.graph,
+          this.lastMagicPreview.outer,
+          this.lastMagicPreview.holes,
+          this.targetFillLayer,
+          this.defaultFillProps,
+        );
+      } else {
+        this.lastStampInspection = null;
+      }
+      this.lastLiveHud = this.buildLiveHud(rawPt, null, null, null, null);
+      this.emit();
+      return;
+    }
+
     const excludeNodes =
       this.activeDrag?.kind === 'node' ? new Set([this.activeDrag.id]) : undefined;
     const res = this.resolvePoint(rawPt, meterPerPx, modifiers, undefined, excludeNodes);
@@ -1738,7 +1798,7 @@ export class DrawController {
           const existingPlans = Array.from(this.graph.faces.values()).filter((f) => f.layer === 'planomrade');
           const preserved: FeatureProperties = existingPlans.length > 0 ? { ...existingPlans[0].properties } : {};
           for (const old of existingPlans) this.graph.deleteFace(old.id);
-          const fid = this.graph.addFace('planomrade', hit.coords, [], preserved, 'planomradesgrans');
+          const fid = this.graph.addFace('planomrade', hit.coords, [...hit.holes], preserved, 'planomradesgrans');
           this.selection = { kind: 'face', id: fid };
           this.statusMessage = {
             kind: 'info',
@@ -1750,6 +1810,12 @@ export class DrawController {
           snapTolM: GEOM_TOL_M,
           autoNodeIntersections: true,
         });
+        for (const hole of hit.holes) {
+          this.graph.addEdge(hole, [role], {}, {
+            snapTolM: GEOM_TOL_M,
+            autoNodeIntersections: true,
+          });
+        }
         if (ids.length > 0) {
           this.selection = { kind: 'edge', id: ids[0] };
           this.statusMessage = {
@@ -1791,8 +1857,23 @@ export class DrawController {
           alreadySame ? `Ta bort ${meta.title} från linje` : `Sätt ${meta.title} på linje`,
           () => {
             if (alreadySame) {
-              edge.roles = edge.roles.filter((r) => r !== 'egenskapslinje');
-              edge.properties = {};
+              const remainingRoles = edge.roles.filter((r) => r !== 'egenskapslinje');
+              let usedByFace = false;
+              for (const f of this.graph.faces.values()) {
+                if (f.edgeIds.includes(edge.id)) {
+                  usedByFace = true;
+                  break;
+                }
+              }
+              if (remainingRoles.length === 0 && !usedByFace) {
+                this.graph.deleteEdge(edge.id);
+                if (this.selection?.kind === 'edge' && this.selection.id === edge.id) {
+                  this.selection = null;
+                }
+              } else {
+                edge.roles = remainingRoles;
+                edge.properties = {};
+              }
               this.statusMessage = {
                 kind: 'info',
                 text: `Tog bort ${meta.title} från gränslinjen.`,
@@ -1852,13 +1933,16 @@ export class DrawController {
       return;
     }
 
-    // 4. Magic fill / Stamp active provision onto enclosed cell
+    // 4. Magic fill / Stamp active provision onto enclosed cell (always uses rawPt, never snapped!)
     if (this.tool === 'magic_fill') {
+      const clickPt = rawPt;
+      this.cursorPoint = clickPt;
+      this.lastSnapHit = null;
       if (this.activeLegendMeta) {
         const meta = this.activeLegendMeta;
         const preview = previewMagicFill(
           this.graph,
-          pt,
+          clickPt,
           this.targetFillLayer,
           this.magicFillGapTolM,
         );
@@ -1891,6 +1975,13 @@ export class DrawController {
             this.freshFeatureProps(this.defaultFillProps),
             { toggleIfSame: true },
           );
+          if (!applied.ok) {
+            this.statusMessage = {
+              kind: 'err',
+              text: applied.warning ?? `Kunde inte uppdatera ${meta.title} på ytan.`,
+            };
+            return false;
+          }
           if (applied.faceId) {
             this.selection = { kind: 'face', id: applied.faceId };
           }
@@ -1918,7 +2009,7 @@ export class DrawController {
         return;
       }
 
-      const resFill = this.commitMagicFillAt(pt);
+      const resFill = this.commitMagicFillAt(clickPt);
       if (!resFill.ok) {
         this.lastMagicPreview = resFill;
         this.statusMessage = { kind: 'err', text: resFill.reason };
@@ -1961,11 +2052,10 @@ export class DrawController {
       return;
     }
 
-    // 6. Fill over existing areas
+    // 6. Fill over / Draw new polygon area (supports Följ kant!)
     if (this.tool === 'fill_over') {
-      this.draftPoints.push(pt);
       if (
-        this.draftPoints.length >= 4 &&
+        this.draftPoints.length >= 3 &&
         dist2D(
           pt[0],
           pt[1],
@@ -1973,11 +2063,11 @@ export class DrawController {
           this.draftPoints[0][1],
         ) <= pickTolM
       ) {
-        this.draftPoints[this.draftPoints.length - 1] = this.draftPoints[0];
+        this.draftPoints.push([this.draftPoints[0][0], this.draftPoints[0][1]]);
         this.confirmDraft();
         return;
       }
-      this.emit();
+      this.appendDraftPoint(pt, res.snap);
       return;
     }
 
@@ -1997,17 +2087,29 @@ export class DrawController {
           this.emit();
           return;
         }
-        this.recordMutation('Rita rektangel (3 klick)', () => {
-          const fid = this.graph.addFace(
+        const activeTitle = this.activeLegendMeta?.title;
+        this.recordMutation(activeTitle ? `Rita ${activeTitle} (rektangel)` : 'Rita rektangel (3 klick)', () => {
+          const applied = applyProvisionToCell(
+            this.graph,
             this.rectTargetLayer,
             rect,
             [],
             this.freshFeatureProps(this.defaultFillProps),
-            ROLE_BY_FACE_LAYER[this.rectTargetLayer],
+            { toggleIfSame: false },
           );
-          this.selection = { kind: 'face', id: fid };
-          this.statusMessage = { kind: 'info', text: 'Rektangel ritad.' };
-          return true;
+          if (applied.faceId) {
+            this.selection = { kind: 'face', id: applied.faceId };
+          }
+          const baseText = activeTitle
+            ? this.rectTargetLayer === 'anvandningsomrade'
+              ? `${activeTitle} ritad som rektangel (eventuella överlapp klippta).`
+              : `${activeTitle} ritad som rektangel.`
+            : 'Rektangel ritad.';
+          this.statusMessage = {
+            kind: 'info',
+            text: applied.warning ? `${baseText} ${applied.warning}` : baseText,
+          };
+          return applied.ok;
         });
       } else {
         this.statusMessage = {
@@ -2642,20 +2744,60 @@ export class DrawController {
       looseEnds: [],
     };
     const tol = gapTolOverrideM ?? this.magicFillGapTolM;
-    this.recordMutation(`Fyll yta (${this.targetFillLayer})`, () => {
-      const committed = commitMagicFill(
-        this.graph,
-        pt,
-        this.targetFillLayer,
-        this.freshFeatureProps(properties),
-        tol,
-        true,
-      );
-      result = committed;
-      if (!committed.ok) return false;
-      this.selection = { kind: 'face', id: committed.faceId };
-      return true;
-    });
+    const useSmartApply =
+      Boolean(this.activeLegendMeta) || this.targetFillLayer === 'anvandningsomrade';
+    this.recordMutation(
+      this.activeLegendMeta
+        ? `Sätt ${this.activeLegendMeta.title} på yta`
+        : `Fyll yta (${this.targetFillLayer})`,
+      () => {
+        if (useSmartApply) {
+          const preview = previewMagicFill(this.graph, pt, this.targetFillLayer, tol);
+          if (!preview.ok) {
+            result = preview;
+            return false;
+          }
+          const role = ROLE_BY_FACE_LAYER[this.targetFillLayer];
+          for (const gap of preview.bridgedGaps) {
+            this.graph.addEdge([[gap.ax, gap.ay], [gap.bx, gap.by]], [role], {}, {
+              snapTolM: GEOM_TOL_M,
+              autoNodeIntersections: true,
+            });
+          }
+          const applied = applyProvisionToCell(
+            this.graph,
+            this.targetFillLayer,
+            preview.outer,
+            preview.holes,
+            this.freshFeatureProps(properties),
+            { toggleIfSame: Boolean(this.activeLegendMeta) },
+          );
+          if (!applied.ok) return false;
+          if (applied.faceId) {
+            this.selection = { kind: 'face', id: applied.faceId };
+          }
+          result = {
+            ok: true,
+            faceId: applied.faceId ?? '',
+            bridgedGaps: preview.bridgedGaps,
+            areaM2: preview.areaM2,
+          };
+          return true;
+        }
+        const committed = commitMagicFill(
+          this.graph,
+          pt,
+          this.targetFillLayer,
+          this.freshFeatureProps(properties),
+          tol,
+          true,
+        );
+        result = committed;
+        if (!committed.ok) return false;
+        this.selection = { kind: 'face', id: committed.faceId };
+        return true;
+      },
+    );
     return result;
   }
 
@@ -2753,17 +2895,24 @@ export class DrawController {
         this.draftPoints = [];
         this.lastRectPreview = null;
         if (rect) {
-          this.recordMutation('Rita rektangel (numeriskt)', () => {
-            const fid = this.graph.addFace(
-              this.rectTargetLayer,
-              rect,
-              [],
-              this.freshFeatureProps(this.defaultFillProps),
-              ROLE_BY_FACE_LAYER[this.rectTargetLayer],
-            );
-            this.selection = { kind: 'face', id: fid };
-            return true;
-          });
+          const activeTitle = this.activeLegendMeta?.title;
+          this.recordMutation(
+            activeTitle ? `Rita ${activeTitle} (rektangel)` : 'Rita rektangel (numeriskt)',
+            () => {
+              const applied = applyProvisionToCell(
+                this.graph,
+                this.rectTargetLayer,
+                rect,
+                [],
+                this.freshFeatureProps(this.defaultFillProps),
+                { toggleIfSame: false },
+              );
+              if (applied.faceId) {
+                this.selection = { kind: 'face', id: applied.faceId };
+              }
+              return applied.ok;
+            },
+          );
         }
       }
       this.statusMessage = { kind: 'info', text: parsed.description };
@@ -2915,29 +3064,42 @@ export class DrawController {
     if (this.tool === 'fill_over' && this.draftPoints.length >= 3) {
       const pts = [...this.draftPoints];
       this.draftPoints = [];
+      const closed = ensureClosedRing(pts);
+      const areaM2 = closed.length >= 4 ? Math.abs(signedRingArea(closed)) : 0;
+      if (closed.length < 4 || areaM2 <= 0.01) {
+        this.statusMessage = {
+          kind: 'err',
+          text: 'Ytan är för liten eller saknar area — klicka minst 3 hörn som inte ligger på linje.',
+        };
+        this.emit();
+        return false;
+      }
       const activeTitle = this.activeLegendMeta?.title;
       return this.recordMutation(activeTitle ? `Rita ${activeTitle}` : 'Fyll över', () => {
         const props = this.freshFeatureProps(this.defaultFillProps);
         if (!this.fillOverClipsSameLayer || this.targetFillLayer === 'egenskapsomrade') {
-          const closed = ensureClosedRing(pts);
-          const fid = this.graph.addFace(
+          const applied = applyProvisionToCell(
+            this.graph,
             this.targetFillLayer,
             closed,
             [],
             props,
-            ROLE_BY_FACE_LAYER[this.targetFillLayer],
+            { toggleIfSame: false },
           );
-          this.selection = { kind: 'face', id: fid };
+          if (applied.faceId) {
+            this.selection = { kind: 'face', id: applied.faceId };
+          }
+          const baseText = activeTitle ? `${activeTitle} ritad.` : 'Egenskapsyta ritad.';
           this.statusMessage = {
             kind: 'info',
-            text: activeTitle ? `${activeTitle} ritad.` : 'Egenskapsyta ritad.',
+            text: applied.warning ? `${baseText} ${applied.warning}` : baseText,
           };
-          return true;
+          return applied.ok;
         }
         const fo = fillOverArea(
           this.graph,
           this.targetFillLayer,
-          pts,
+          closed,
           [],
           props,
         );

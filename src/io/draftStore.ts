@@ -2,6 +2,7 @@ import { del, get, set } from 'idb-keyval';
 
 export const DRAFT_KEY_PLAN = 'plan_draft';
 export const DRAFT_KEY_GRUNDKARTA = 'grundkarta_cache';
+export const DRAFT_KEY_CAD_UNDERLAYS = 'cad_underlays_cache';
 export const DRAFT_KEY_SOLSTUDIE = 'solstudie_overrides';
 
 export interface PlanDraftRecord {
@@ -21,6 +22,18 @@ export interface GrundkartaCacheRecord {
   grundkartaGpkgBytes: Uint8Array;
   fileName: string | null;
   layerVisibility: Record<string, boolean>;
+  savedAt: string;
+}
+
+export interface CadUnderlayCacheEntry {
+  fileName: string;
+  colorOverride: string;
+  gpkgBytes: Uint8Array;
+  layerVisibility: Record<string, boolean>;
+}
+
+export interface CadUnderlaysCacheRecord {
+  underlays: CadUnderlayCacheEntry[];
   savedAt: string;
 }
 
@@ -79,6 +92,18 @@ export function saveGrundkartaCache(cache: GrundkartaCacheRecord): Promise<boole
 
 export function clearGrundkartaCache(): Promise<boolean> {
   return safeDel(DRAFT_KEY_GRUNDKARTA);
+}
+
+export function loadCadUnderlaysCache(): Promise<CadUnderlaysCacheRecord | null> {
+  return safeGet<CadUnderlaysCacheRecord>(DRAFT_KEY_CAD_UNDERLAYS);
+}
+
+export function saveCadUnderlaysCache(cache: CadUnderlaysCacheRecord): Promise<boolean> {
+  return safeSet(DRAFT_KEY_CAD_UNDERLAYS, cache);
+}
+
+export function clearCadUnderlaysCache(): Promise<boolean> {
+  return safeDel(DRAFT_KEY_CAD_UNDERLAYS);
 }
 
 export function loadSolstudieOverrides(): Promise<SolstudieOverridesRecord | null> {

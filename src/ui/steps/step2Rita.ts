@@ -117,6 +117,7 @@ export interface Step2State {
     readonly y: number;
     readonly severity?: 'error' | 'warning' | 'info';
   } | null;
+  readonly hasFocusedIssue?: boolean;
   readonly feedback: { readonly kind: 'ok' | 'err'; readonly message: string } | null;
   readonly isModalOpen?: () => boolean;
 }
@@ -1615,11 +1616,16 @@ export function renderStep2Rita(
       ]),
     );
     return state.grundkartaLayers.map((item, idx) => {
+      const idxState = state.grundkartaLayerStates?.[idx];
       const stateMatch =
-        state.grundkartaLayerStates?.[idx]?.tableName === item.tableName &&
-        state.grundkartaLayerStates?.[idx]?.sourceDxfLayer === item.sourceDxfLayer
-          ? state.grundkartaLayerStates[idx]
-          : stateByKey.get(`\0${item.tableName}\0${item.sourceDxfLayer ?? ''}`);
+        idxState &&
+        (idxState.sourceFileName ?? '') === (item.sourceFileName ?? '') &&
+        idxState.tableName === item.tableName &&
+        idxState.sourceDxfLayer === item.sourceDxfLayer
+          ? idxState
+          : stateByKey.get(
+              `${item.sourceFileName ?? ''}\0${item.tableName}\0${item.sourceDxfLayer ?? ''}`,
+            );
       return stateMatch
         ? {
             ...item,
@@ -1753,7 +1759,8 @@ export function renderStep2Rita(
   };
 
   let localMetadata: PlanMetadata | null = state.metadata ? { ...state.metadata } : null;
-  let activePanelTab: 'teckenforklaring' | 'objekt' | 'lager' = 'teckenforklaring';
+  let activePanelTab: 'teckenforklaring' | 'objekt' | 'lager' =
+    state.hasFocusedIssue || state.highlightPoint ? 'objekt' : 'teckenforklaring';
   let activeLegendId: string | null = state.activeLegendItemId ?? null;
   const planLayerVis: PlanLayerVisibility = createDefaultPlanLayerVisibility();
 
@@ -2267,8 +2274,18 @@ export function renderStep2Rita(
             collapsedSections: state.collapsedPanelSections,
             sectionId: 'step2:gk',
             onRemoveUnderlay: callbacks.onRemoveCadUnderlay,
-            onImportLayerToPlan: (dxfLayer) => {
-              controller.importCadLayer(dxfLayer);
+            onImportLayerToPlan: (layerState) => {
+              const matchedItem = state.grundkartaLayers.find(
+                (item) =>
+                  (item.sourceFileName ?? '') === (layerState.sourceFileName ?? '') &&
+                  item.tableName === layerState.tableName &&
+                  (item.sourceDxfLayer ?? '') === (layerState.sourceDxfLayer ?? ''),
+              );
+              if (matchedItem) {
+                controller.importCadFeatures(matchedItem.features, layerState.label);
+              } else if (layerState.sourceDxfLayer) {
+                controller.importCadLayer(layerState.sourceDxfLayer);
+              }
             },
           },
         );

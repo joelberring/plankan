@@ -45,13 +45,17 @@ import {
   parseDxfToGpkgInWorker,
 } from '../io/workerRunner';
 import {
+  clearCadUnderlaysCache,
   clearPlanDraft,
+  loadCadUnderlaysCache,
   loadGrundkartaCache,
   loadPlanDraft,
   loadSolstudieOverrides,
+  saveCadUnderlaysCache,
   saveGrundkartaCache,
   savePlanDraft,
   saveSolstudieOverrides,
+  type CadUnderlayCacheEntry,
   type PlanDraftRecord,
   type SolstudieOverridesRecord,
 } from '../io/draftStore';
@@ -440,13 +444,51 @@ export class PlanverktygetApp {
             const gkDoc = await loadGpkg(gkCache.grundkartaGpkgBytes);
             this.state.grundkartaDoc = gkDoc;
             this.state.grundkartaFileName = gkCache.fileName ?? 'grundkarta.gpkg';
-            this.state.grundkartaLayers = this.buildGrundkartaLayerStates(
-              gkDoc,
-              gkCache.layerVisibility,
-            );
+            this.state.grundkartaLayers = [
+              ...this.state.grundkartaLayers.filter((l) => l.isCadUnderlay),
+              ...this.buildGrundkartaLayerStates(gkDoc, gkCache.layerVisibility),
+            ];
             this.gkSnapDirty = true;
           } catch {
             // Ignorera trasig grundkartecache utan att avbryta planåterställning
+          }
+        }
+      }
+
+      if (this.state.cadUnderlays.length === 0) {
+        const ulCache = await loadCadUnderlaysCache();
+        if (ulCache && ulCache.underlays.length > 0) {
+          const restoredUnderlays: CadUnderlayRef[] = [];
+          const restoredLayers: GrundkartaLayerState[] = [];
+          for (const entry of ulCache.underlays) {
+            try {
+              const ulDoc = await loadGpkg(entry.gpkgBytes);
+              restoredUnderlays.push({
+                fileName: entry.fileName,
+                doc: ulDoc,
+                colorOverride: entry.colorOverride,
+              });
+              const layers = this.buildCadUnderlayLayerStates(
+                ulDoc,
+                entry.fileName,
+                entry.colorOverride,
+                entry.layerVisibility,
+              );
+              if (layers.length > 12) {
+                this.state.collapsedGkGroups.add(`underlay:${entry.fileName}`);
+              }
+              restoredLayers.push(...layers);
+            } catch {
+              // Ignorera trasigt enskilt underlag utan att avbryta återställning
+            }
+          }
+          if (restoredUnderlays.length > 0) {
+            this.state.cadUnderlays = restoredUnderlays;
+            this.state.grundkartaLayers = [
+              ...restoredLayers,
+              ...this.state.grundkartaLayers.filter((l) => !l.isCadUnderlay),
+            ];
+            this.gkSnapDirty = true;
           }
         }
       }
@@ -804,6 +846,7 @@ export class PlanverktygetApp {
     doc: GpkgDocument,
     fileName: string,
     colorOverride: string,
+    savedVisibility?: Readonly<Record<string, boolean>>,
   ): GrundkartaLayerState[] {
     const out: GrundkartaLayerState[] = [];
     for (const [tableName, raw] of Object.entries(doc.layers)) {
@@ -824,13 +867,14 @@ export class PlanverktygetApp {
           colorOverride,
           label: getSwedishLayerLabel(tableName),
           featureCount: feats.length,
-          visible: true,
+          visible: savedVisibility?.[tableName] ?? true,
           opacity: 0.9,
         });
         continue;
       }
       const sorted = Array.from(counts.entries()).sort(([a], [b]) => a.localeCompare(b, 'sv'));
       for (const [dxfLayer, count] of sorted) {
+        const visKey = `${tableName}:${dxfLayer}`;
         out.push({
           tableName,
           sourceDxfLayer: dxfLayer,
@@ -839,12 +883,43 @@ export class PlanverktygetApp {
           colorOverride,
           label: dxfLayer || getSwedishLayerLabel(tableName),
           featureCount: count,
-          visible: true,
+          visible: savedVisibility?.[visKey] ?? savedVisibility?.[tableName] ?? true,
           opacity: 0.9,
         });
       }
     }
     return out;
+  }
+
+  private async persistCadUnderlaysCache(): Promise<void> {
+    try {
+      if (this.state.cadUnderlays.length === 0) {
+        await clearCadUnderlaysCache();
+        return;
+      }
+      const entries: CadUnderlayCacheEntry[] = [];
+      for (const ul of this.state.cadUnderlays) {
+        const gpkgBytes = await exportGpkg(ul.doc);
+        const visEntries = this.state.grundkartaLayers
+          .filter((l) => l.isCadUnderlay && l.sourceFileName === ul.fileName)
+          .map((l) => [
+            l.sourceDxfLayer !== undefined ? `${l.tableName}:${l.sourceDxfLayer}` : l.tableName,
+            l.visible,
+          ]);
+        entries.push({
+          fileName: ul.fileName,
+          colorOverride: ul.colorOverride,
+          gpkgBytes,
+          layerVisibility: Object.fromEntries(visEntries),
+        });
+      }
+      await saveCadUnderlaysCache({
+        underlays: entries,
+        savedAt: new Date().toISOString(),
+      });
+    } catch {
+      // Ignorera lagringsfel i begränsade webbläsarlägen
+    }
   }
 
   private buildCombinedCadRenderItems(includeUnderlays = true): GrundkartaLayerRenderItem[] {
@@ -860,6 +935,7 @@ export class PlanverktygetApp {
         items.push({
           tableName: ls.tableName,
           sourceDxfLayer: ls.sourceDxfLayer,
+          sourceFileName: ls.sourceFileName,
           visible: ls.visible,
           opacity: ls.opacity,
           colorOverride: ls.colorOverride ?? ul?.colorOverride,
@@ -935,6 +1011,7 @@ export class PlanverktygetApp {
       message: `CAD-underlag tillagt: ${cleanName} (${newLayers.length} lager). Använd «Hämta från CAD» i Rita plan för att föra över linjer/ytor.`,
       step: this.state.activeStep,
     };
+    void this.persistCadUnderlaysCache();
     this.render();
   }
 
@@ -945,6 +1022,7 @@ export class PlanverktygetApp {
     );
     this.gkSnapDirty = true;
     this.cadController.setGrundkartaFeatures(this.collectGrundkartaFeatures());
+    void this.persistCadUnderlaysCache();
     this.render();
   }
 
@@ -1854,6 +1932,9 @@ export class PlanverktygetApp {
           onGrundkartaLayersChanged: () => {
             this.gkSnapDirty = true;
             this.cadController.setGrundkartaFeatures(this.collectGrundkartaFeatures());
+            if (this.state.cadUnderlays.length > 0) {
+              void this.persistCadUnderlaysCache();
+            }
           },
         },
       );
@@ -1968,6 +2049,7 @@ export class PlanverktygetApp {
                         : 'info',
                 }
               : null,
+          hasFocusedIssue: this.state.focusedIssue !== null,
           feedback: this.feedbackForStep(3),
           isModalOpen: () => this.state.isOmModalOpen || this.state.isHelpModalOpen,
         },
@@ -2016,6 +2098,9 @@ export class PlanverktygetApp {
           onGrundkartaLayersChanged: () => {
             this.gkSnapDirty = false;
             this.cadController.setGrundkartaFeatures(this.collectGrundkartaFeatures());
+            if (this.state.cadUnderlays.length > 0) {
+              void this.persistCadUnderlaysCache();
+            }
           },
           onRemoveCadUnderlay: (fileName) => {
             this.removeCadUnderlay(fileName);

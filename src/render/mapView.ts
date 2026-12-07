@@ -47,6 +47,7 @@ export interface MapViewport {
 export interface GrundkartaLayerRenderItem {
   readonly tableName: string;
   readonly sourceDxfLayer?: string;
+  readonly sourceFileName?: string;
   readonly visible: boolean;
   readonly opacity: number;
   readonly features: readonly EngineFeature[];
@@ -1082,7 +1083,7 @@ export function computePlacedPlanLabels(
     const rawBet = propStr(p.beteckning).trim();
     if (
       rawBet &&
-      !((sym === 'prickmark' || sym === 'korsmark') && rawBet === '') &&
+      !((sym === 'prickmark' || sym === 'korsmark' || sym === 'ringmark') && rawBet === '') &&
       polys.length > 0
     ) {
       const subBet = toSubscript(rawBet);

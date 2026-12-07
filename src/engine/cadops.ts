@@ -2076,14 +2076,19 @@ export function applyProvisionToCell(
     if (toggleIfSame && inspection.predictedAction === 'punch_out' && inspection.matchingFaceId) {
       const sup = graph.faces.get(inspection.matchingFaceId);
       if (sup) {
-        let diff: PcMultiPolygon = [];
+        let diff: PcMultiPolygon;
         try {
           diff = polygonClipping.difference(
             toPcPolygon(sup.outer, sup.holes),
             toPcPolygon(cellOuter, cellHoles),
           );
         } catch {
-          diff = [];
+          return {
+            ok: false,
+            action: 'punch_out',
+            faceId: sup.id,
+            warning: 'Kunde inte stansa ut delområdet ur befintlig egenskapsyta.',
+          };
         }
         const oldProps = { ...sup.properties };
         graph.deleteFace(sup.id);
@@ -2097,6 +2102,39 @@ export function applyProvisionToCell(
           if (idx === 0) firstNewId = nid;
         });
         return { ok: true, action: 'punch_out', faceId: firstNewId, warning: null };
+      }
+    }
+
+    // Prevent double-stacking of the EXACT SAME egenskapsbestämmelse on partially overlapping faces
+    const activeSig = provisionPropertiesSignature('egenskapsomrade', properties);
+    if (activeSig) {
+      const cellPoly = toPcPolygon(cellOuter, cellHoles);
+      for (const face of Array.from(graph.faces.values())) {
+        if (face.layer !== 'egenskapsomrade') continue;
+        if (provisionPropertiesSignature('egenskapsomrade', face.properties) !== activeSig) continue;
+        const existingPoly = toPcPolygon(face.outer, face.holes);
+        let overlap: PcMultiPolygon;
+        try {
+          overlap = polygonClipping.intersection(existingPoly, cellPoly);
+        } catch {
+          continue;
+        }
+        if (multiAreaM2(overlap) <= minPiece) continue;
+        let diff: PcMultiPolygon;
+        try {
+          diff = polygonClipping.difference(existingPoly, cellPoly);
+        } catch {
+          continue;
+        }
+        const oldProps = { ...face.properties };
+        graph.deleteFace(face.id);
+        const kept = diff.filter((p) => p.length > 0 && multiAreaM2([p]) >= minPiece);
+        kept.forEach((piece, idx) => {
+          const pOuter = piece[0].map(([x, y]): Coord2D => [x, y]);
+          const pHoles = piece.slice(1).map((h) => h.map(([x, y]): Coord2D => [x, y]));
+          const pieceProps = idx === 0 ? oldProps : { ...oldProps, objekt_uuid: createUuid() };
+          graph.addFace('egenskapsomrade', pOuter, pHoles, pieceProps, 'egenskapsgrans');
+        });
       }
     }
 
@@ -2125,43 +2163,140 @@ export function applyProvisionToCell(
   return { ok: true, action: 'add', faceId: fid, warning: null };
 }
 
-export function getOverlappingFacesAtPoint(
-  graph: PlanarGraph,
-  pt: Coord2D,
-): ReadonlyArray<{
+export interface OverlappingFaceSummary {
   readonly id: string;
   readonly layer: FaceLayerName;
   readonly beteckning: string;
   readonly formulering: string;
   readonly symbolTyp: string;
-}> {
+}
+
+function summarizeFaceForStack(face: {
+  readonly id: string;
+  readonly layer: FaceLayerName;
+  readonly properties: FeatureProperties;
+}): OverlappingFaceSummary {
+  const bet =
+    face.layer === 'anvandningsomrade'
+      ? propStrClean(face.properties, 'kombinerad_beteckning') ||
+        propStrClean(face.properties, 'primar_beteckning')
+      : propStrClean(face.properties, 'beteckning');
+  return {
+    id: face.id,
+    layer: face.layer,
+    beteckning: bet,
+    formulering: propStrClean(face.properties, 'formulering'),
+    symbolTyp: propStrClean(face.properties, 'symbol_typ'),
+  };
+}
+
+/**
+ * Finds a guaranteed interior point of a face (safe for concave polygons and rings with holes).
+ */
+export function findInteriorPointInFace(
+  outer: readonly Coord2D[],
+  holes: readonly (readonly Coord2D[])[],
+): Coord2D | null {
+  const ring = ensureClosedRing(outer);
+  if (ring.length < 4) return null;
+
+  // 1. Fast check: vertex centroid
+  const n = ring.length - 1;
+  let sx = 0;
+  let sy = 0;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < n; i++) {
+    sx += ring[i][0];
+    sy += ring[i][1];
+    if (ring[i][1] < minY) minY = ring[i][1];
+    if (ring[i][1] > maxY) maxY = ring[i][1];
+  }
+  const c: Coord2D = [sx / n, sy / n];
+  if (pointInFace2D(c[0], c[1], ring, holes)) return c;
+
+  // 2. Horizontal scanlines across outer + hole rings -> pick widest interior span midpoint
+  const allRings: ReadonlyArray<readonly Coord2D[]> = [ring, ...holes.map(ensureClosedRing)];
+  const ySamples: number[] = [];
+  for (const frac of [0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875, 0.05, 0.95]) {
+    ySamples.push(minY + (maxY - minY) * frac);
+  }
+  let bestPt: Coord2D | null = null;
+  let bestSpan = -1;
+
+  for (const y of ySamples) {
+    const xs: number[] = [];
+    for (const r of allRings) {
+      for (let i = 0; i < r.length - 1; i++) {
+        const [x1, y1] = r[i];
+        const [x2, y2] = r[i + 1];
+        if ((y1 <= y && y2 > y) || (y2 <= y && y1 > y)) {
+          const t = (y - y1) / (y2 - y1);
+          xs.push(x1 + t * (x2 - x1));
+        }
+      }
+    }
+    if (xs.length < 2) continue;
+    xs.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      const span = xs[i + 1] - xs[i];
+      if (span <= bestSpan || span <= 1e-6) continue;
+      const mx = 0.5 * (xs[i] + xs[i + 1]);
+      if (pointInFace2D(mx, y, ring, holes)) {
+        bestSpan = span;
+        bestPt = [mx, y];
+      }
+    }
+  }
+  return bestPt;
+}
+
+export function getOverlappingFacesAtPoint(
+  graph: PlanarGraph,
+  pt: Coord2D,
+): readonly OverlappingFaceSummary[] {
   const rank: Readonly<Record<FaceLayerName, number>> = {
     egenskapsomrade: 0,
     anvandningsomrade: 1,
     planomrade: 2,
     illustration_yta: 3,
   };
-  const out: Array<{
-    readonly id: string;
-    readonly layer: FaceLayerName;
-    readonly beteckning: string;
-    readonly formulering: string;
-    readonly symbolTyp: string;
-  }> = [];
+  const out: OverlappingFaceSummary[] = [];
   for (const face of graph.faces.values()) {
     if (!pointInFace2D(pt[0], pt[1], face.outer, face.holes)) continue;
-    const bet =
-      face.layer === 'anvandningsomrade'
-        ? propStrClean(face.properties, 'kombinerad_beteckning') ||
-          propStrClean(face.properties, 'primar_beteckning')
-        : propStrClean(face.properties, 'beteckning');
-    out.push({
-      id: face.id,
-      layer: face.layer,
-      beteckning: bet,
-      formulering: propStrClean(face.properties, 'formulering'),
-      symbolTyp: propStrClean(face.properties, 'symbol_typ'),
-    });
+    out.push(summarizeFaceForStack(face));
+  }
+  return out.sort((a, b) => rank[a.layer] - rank[b.layer]);
+}
+
+/**
+ * Returns all `anvandningsomrade` and `egenskapsomrade` faces genuinely overlapping `faceId`
+ * (safe for rings with holes and concave polygons — never leaks adjacent neighbors via corner vertices).
+ */
+export function getOverlappingFacesForFace(
+  graph: PlanarGraph,
+  faceId: string,
+  minOverlapAreaM2 = 0.01,
+): readonly OverlappingFaceSummary[] {
+  const target = graph.faces.get(faceId);
+  if (!target) return [];
+  const rank: Readonly<Record<FaceLayerName, number>> = {
+    egenskapsomrade: 0,
+    anvandningsomrade: 1,
+    planomrade: 2,
+    illustration_yta: 3,
+  };
+  const out: OverlappingFaceSummary[] = [];
+  for (const face of graph.faces.values()) {
+    if (face.layer !== 'anvandningsomrade' && face.layer !== 'egenskapsomrade') continue;
+    if (face.id === target.id) {
+      out.push(summarizeFaceForStack(face));
+      continue;
+    }
+    const interArea = overlapAreaM2(target.outer, target.holes, face.outer, face.holes);
+    if (interArea > minOverlapAreaM2) {
+      out.push(summarizeFaceForStack(face));
+    }
   }
   return out.sort((a, b) => rank[a.layer] - rank[b.layer]);
 }
@@ -2169,6 +2304,7 @@ export function getOverlappingFacesAtPoint(
 export interface CadPickHit {
   readonly kind: 'polygon' | 'polyline';
   readonly coords: Coord2D[];
+  readonly holes: readonly Coord2D[][];
   readonly dxfLayer: string;
   readonly distanceM: number;
   readonly lengthM: number;
@@ -2185,8 +2321,8 @@ function polylineLengthM(pts: readonly Coord2D[]): number {
 
 function extractCadFeatureRingsAndLines(
   geom: EngineGeometry,
-): Array<{ readonly coords: Coord2D[]; readonly isPolygon: boolean }> {
-  const out: Array<{ readonly coords: Coord2D[]; readonly isPolygon: boolean }> = [];
+): Array<{ readonly coords: Coord2D[]; readonly holes: Coord2D[][]; readonly isPolygon: boolean }> {
+  const out: Array<{ readonly coords: Coord2D[]; readonly holes: Coord2D[][]; readonly isPolygon: boolean }> = [];
   const walk = (g: EngineGeometry): void => {
     switch (g.type) {
       case 'LineString':
@@ -2196,7 +2332,7 @@ function extractCadFeatureRingsAndLines(
             pts.length >= 4 &&
             dist2D(pts[0][0], pts[0][1], pts[pts.length - 1][0], pts[pts.length - 1][1]) <=
               GEOM_TOL_M * 5;
-          out.push({ coords: pts, isPolygon: closed });
+          out.push({ coords: pts, holes: [], isPolygon: closed });
         }
         break;
       case 'MultiLineString':
@@ -2207,13 +2343,18 @@ function extractCadFeatureRingsAndLines(
             pts.length >= 4 &&
             dist2D(pts[0][0], pts[0][1], pts[pts.length - 1][0], pts[pts.length - 1][1]) <=
               GEOM_TOL_M * 5;
-          out.push({ coords: pts, isPolygon: closed });
+          out.push({ coords: pts, holes: [], isPolygon: closed });
         }
         break;
       case 'Polygon':
         if (g.coordinates[0] && g.coordinates[0].length >= 4) {
+          const holes = g.coordinates
+            .slice(1)
+            .filter((r) => r.length >= 4)
+            .map((r) => ensureClosedRing(r.map(([x, y]): Coord2D => [x, y])));
           out.push({
             coords: g.coordinates[0].map(([x, y]): Coord2D => [x, y]),
+            holes,
             isPolygon: true,
           });
         }
@@ -2222,8 +2363,13 @@ function extractCadFeatureRingsAndLines(
       case 'MultiPolygonZ':
         for (const poly of g.coordinates) {
           if (poly[0] && poly[0].length >= 4) {
+            const holes = poly
+              .slice(1)
+              .filter((r) => r.length >= 4)
+              .map((r) => ensureClosedRing(r.map(([x, y]): Coord2D => [x, y])));
             out.push({
               coords: poly[0].map(([x, y]): Coord2D => [x, y]),
+              holes,
               isPolygon: true,
             });
           }
@@ -2242,7 +2388,8 @@ function extractCadFeatureRingsAndLines(
 
 /**
  * Picks the closest visible CAD/grundkarta polyline or polygon to `cursorPt`.
- * Prioritizes edges within `pickTolM`, falling back to the smallest enclosing closed polygon.
+ * Prioritizes edges within `pickTolM` (breaking near-ties in favor of smaller/more specific objects),
+ * falling back to the smallest enclosing closed polygon.
  */
 export function findNearestCadFeature(
   features: readonly EngineFeature[],
@@ -2251,6 +2398,7 @@ export function findNearestCadFeature(
 ): CadPickHit | null {
   let bestEdge: CadPickHit | null = null;
   let bestContaining: CadPickHit | null = null;
+  const TIE_EPS_M = 0.02;
 
   for (let fi = 0; fi < features.length; fi++) {
     const feat = features[fi];
@@ -2298,16 +2446,28 @@ export function findNearestCadFeature(
         if (d < minD) minD = d;
       }
 
-      if (minD <= pickTolM && (!bestEdge || minD < bestEdge.distanceM)) {
-        const areaM2 = piece.isPolygon ? Math.abs(signedRingArea(ensureClosedRing(pts))) : null;
-        bestEdge = {
-          kind: piece.isPolygon && areaM2 !== null && areaM2 > 0.01 ? 'polygon' : 'polyline',
-          coords: piece.isPolygon ? ensureClosedRing(pts) : pts,
-          dxfLayer,
-          distanceM: minD,
-          lengthM: polylineLengthM(pts),
-          areaM2: areaM2 !== null && areaM2 > 0.01 ? areaM2 : null,
-        };
+      if (minD <= pickTolM) {
+        const closed = piece.isPolygon ? ensureClosedRing(pts) : pts;
+        const areaM2 = piece.isPolygon ? faceAreaM2(closed, piece.holes) : null;
+        const lenM = polylineLengthM(closed);
+        const isCloser = !bestEdge || minD < bestEdge.distanceM - TIE_EPS_M;
+        const isTieSmaller =
+          bestEdge !== null &&
+          Math.abs(minD - bestEdge.distanceM) <= TIE_EPS_M &&
+          ((areaM2 !== null && bestEdge.areaM2 !== null && areaM2 < bestEdge.areaM2) ||
+            (areaM2 === null && bestEdge.areaM2 !== null) ||
+            (areaM2 === null && bestEdge.areaM2 === null && lenM < bestEdge.lengthM));
+        if (isCloser || isTieSmaller) {
+          bestEdge = {
+            kind: piece.isPolygon && areaM2 !== null && areaM2 > 0.01 ? 'polygon' : 'polyline',
+            coords: closed,
+            holes: piece.holes,
+            dxfLayer,
+            distanceM: minD,
+            lengthM: lenM,
+            areaM2: areaM2 !== null && areaM2 > 0.01 ? areaM2 : null,
+          };
+        }
       } else if (
         piece.isPolygon &&
         cursorPt[0] >= minX &&
@@ -2316,12 +2476,13 @@ export function findNearestCadFeature(
         cursorPt[1] <= maxY
       ) {
         const closed = ensureClosedRing(pts);
-        if (pointInRing2D(cursorPt[0], cursorPt[1], closed)) {
-          const areaM2 = Math.abs(signedRingArea(closed));
+        if (pointInFace2D(cursorPt[0], cursorPt[1], closed, piece.holes)) {
+          const areaM2 = faceAreaM2(closed, piece.holes);
           if (areaM2 > 0.01 && (!bestContaining || areaM2 < (bestContaining.areaM2 ?? Infinity))) {
             bestContaining = {
               kind: 'polygon',
               coords: closed,
+              holes: piece.holes,
               dxfLayer,
               distanceM: minD,
               lengthM: polylineLengthM(closed),
@@ -2336,23 +2497,44 @@ export function findNearestCadFeature(
   return bestEdge ?? bestContaining;
 }
 
+export interface CadLayerExtractionResult {
+  readonly pieces: ReadonlyArray<{
+    readonly coords: Coord2D[];
+    readonly holes: Coord2D[][];
+    readonly isPolygon: boolean;
+  }>;
+  readonly totalFound: number;
+  readonly truncated: boolean;
+}
+
+export function extractPolylinesFromCadFeatures(
+  features: readonly EngineFeature[],
+  maxItems = 400,
+): CadLayerExtractionResult {
+  const out: Array<{ readonly coords: Coord2D[]; readonly holes: Coord2D[][]; readonly isPolygon: boolean }> = [];
+  let totalFound = 0;
+  for (const feat of features) {
+    if (!feat.geometry) continue;
+    const pieces = extractCadFeatureRingsAndLines(feat.geometry);
+    for (const p of pieces) {
+      if (p.coords.length < 2) continue;
+      totalFound += 1;
+      if (out.length < maxItems) {
+        out.push(p);
+      }
+    }
+  }
+  return { pieces: out, totalFound, truncated: totalFound > out.length };
+}
+
 export function extractPolylinesFromCadLayer(
   features: readonly EngineFeature[],
   dxfLayer: string,
   maxItems = 400,
-): Array<{ readonly coords: Coord2D[]; readonly isPolygon: boolean }> {
+): Array<{ readonly coords: Coord2D[]; readonly holes: Coord2D[][]; readonly isPolygon: boolean }> {
   const target = dxfLayer.trim().toLowerCase();
-  const out: Array<{ readonly coords: Coord2D[]; readonly isPolygon: boolean }> = [];
-  for (const feat of features) {
-    if (out.length >= maxItems) break;
-    if (!feat.geometry) continue;
-    const layerName = propStrClean(feat.properties, 'dxf_layer').toLowerCase();
-    if (layerName !== target) continue;
-    const pieces = extractCadFeatureRingsAndLines(feat.geometry);
-    for (const p of pieces) {
-      if (out.length >= maxItems) break;
-      if (p.coords.length >= 2) out.push(p);
-    }
-  }
-  return out;
+  const matching = features.filter(
+    (feat) => propStrClean(feat.properties, 'dxf_layer').toLowerCase() === target,
+  );
+  return [...extractPolylinesFromCadFeatures(matching, maxItems).pieces];
 }
