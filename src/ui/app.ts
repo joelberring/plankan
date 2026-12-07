@@ -1,5 +1,13 @@
 import { createElement, HelpCircle, X } from 'lucide';
 import {
+  NEUTRAL_PROFILE_ID,
+  KOMMUNER,
+  CRS_FRIENDLY_NAMES,
+  defaultProfileForKommun,
+  findKommun,
+  getProfile,
+  listProfiles,
+  type Kommun,
   build3dEnvelope,
   DEFAULT_EXISTING_BUILDING_HEIGHT_M,
   exportDetaljplanNgpV4,
@@ -148,6 +156,7 @@ export interface AppState {
   focusedIssue: ValidationIssue | null;
   savedAt: string | null;
   isOmModalOpen: boolean;
+  kommunDialog: { readonly mode: 'new' | 'complete' } | null;
   isHelpModalOpen: boolean;
   pendingDraft: PlanDraftRecord | null;
   feedback: { kind: 'ok' | 'err'; message: string } | null;
@@ -267,13 +276,14 @@ export class PlanverktygetApp {
         orientation: 'landscape',
         scale: 500,
         autoScale: true,
-        profileId: 'stockholm_stil',
+        profileId: NEUTRAL_PROFILE_ID,
         columns: 'auto',
       },
       sheetDisplayOptions: {},
       focusedIssue: null,
       savedAt: null,
       isOmModalOpen: false,
+      kommunDialog: null,
       isHelpModalOpen: false,
       pendingDraft: null,
       feedback: null,
@@ -720,10 +730,22 @@ export class PlanverktygetApp {
     return proj.layers;
   }
 
-  private createNewEmptyPlan(): void {
-    const meta = createDefaultPlanMetadata(this.state.crs);
+  private createNewEmptyPlan(choice: {
+    readonly kommun: Kommun;
+    readonly crs: string;
+    readonly profileId: string;
+    readonly plannamn: string;
+  }): void {
+    this.state.crs = choice.crs;
+    this.state.sheetConfig = { ...this.state.sheetConfig, profileId: choice.profileId };
+    const meta: PlanMetadata = {
+      ...createDefaultPlanMetadata(choice.crs),
+      kommunkod: choice.kommun.kod,
+      kommunnamn: choice.kommun.namn,
+      plannamn: choice.plannamn.trim() || 'Ny detaljplan',
+    };
     this.state.planMetadata = meta;
-    this.state.planDoc = createEmptyPlanGpkg(this.state.crs);
+    this.state.planDoc = createEmptyPlanGpkg(choice.crs);
     this.state.planFileName = 'ny_detaljplan.gpkg';
     this.state.focusedIssue = null;
     this.cadController = new DrawController(new PlanarGraph(), this.collectGrundkartaFeatures());
@@ -882,7 +904,7 @@ export class PlanverktygetApp {
       {
         planLayers,
         grundkartaLayers: gkItems,
-        profileId: 'stockholm_stil',
+        profileId: this.state.sheetConfig.profileId,
         showGrid: true,
         showGridLabels: false,
         showPlanLabels: true,
@@ -959,6 +981,178 @@ export class PlanverktygetApp {
     body.textContent = I18N_SV.placeholderStep.body;
     card.append(title, body);
     stageEl.appendChild(card);
+  }
+
+  /**
+   * Dialog där användaren väljer kommun (och för en ny plan även koordinatsystem och kartstil).
+   * Inget är förvalt: planen får ingen kommun förrän användaren valt en.
+   */
+  private renderKommunDialog(mode: 'new' | 'complete'): HTMLElement {
+    const isNew = mode === 'new';
+    const backdrop = document.createElement('div');
+    backdrop.className = 'pv-modal-backdrop';
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    backdrop.setAttribute('aria-labelledby', 'pv-kommun-title');
+    backdrop.setAttribute('data-testid', 'kommun-dialog');
+
+    const modal = document.createElement('div');
+    modal.className = 'pv-modal';
+
+    const header = document.createElement('div');
+    header.className = 'pv-modal-header';
+    const title = document.createElement('h2');
+    title.id = 'pv-kommun-title';
+    title.className = 'pv-modal-title';
+    title.textContent = isNew ? 'Ny detaljplan' : 'Välj kommun för planen';
+    header.appendChild(title);
+
+    const body = document.createElement('div');
+    body.className = 'pv-modal-body';
+    const intro = document.createElement('p');
+    intro.className = 'pv-muted';
+    intro.textContent = isNew
+      ? 'Välj kommun och koordinatsystem. Kartstilen föreslås utifrån kommunen och kan ändras senare under Blad.'
+      : 'Planen saknar kommun. Välj vilken kommun planen gäller.';
+    body.appendChild(intro);
+
+    const field = (labelText: string, control: HTMLElement, id: string): HTMLElement => {
+      const wrap = document.createElement('div');
+      wrap.className = 'pv-field';
+      const lbl = document.createElement('label');
+      lbl.htmlFor = id;
+      lbl.textContent = labelText;
+      control.id = id;
+      wrap.append(lbl, control);
+      return wrap;
+    };
+
+    const kommunSel = document.createElement('select');
+    kommunSel.className = 'pv-select';
+    kommunSel.setAttribute('data-testid', 'kommun-select');
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Välj kommun …';
+    kommunSel.appendChild(placeholder);
+    const byLan = new Map<string, Kommun[]>();
+    for (const k of KOMMUNER) {
+      const list = byLan.get(k.lan) ?? [];
+      list.push(k);
+      byLan.set(k.lan, list);
+    }
+    for (const [lan, list] of byLan) {
+      const group = document.createElement('optgroup');
+      group.label = lan;
+      for (const k of [...list].sort((a, b) => a.namn.localeCompare(b.namn, 'sv'))) {
+        const opt = document.createElement('option');
+        opt.value = k.kod;
+        opt.textContent = `${k.namn} (${k.kod})`;
+        group.appendChild(opt);
+      }
+      kommunSel.appendChild(group);
+    }
+    body.appendChild(field('Kommun', kommunSel, 'pv-kommun-select'));
+
+    let crsSel: HTMLSelectElement | null = null;
+    let nameInp: HTMLInputElement | null = null;
+    if (isNew) {
+      nameInp = document.createElement('input');
+      nameInp.type = 'text';
+      nameInp.className = 'pv-input';
+      nameInp.value = 'Ny detaljplan';
+      nameInp.setAttribute('data-testid', 'new-plan-name');
+      body.appendChild(field('Plannamn', nameInp, 'pv-new-plan-name'));
+
+      crsSel = document.createElement('select');
+      crsSel.className = 'pv-select';
+      crsSel.setAttribute('data-testid', 'new-plan-crs-select');
+      const crsPh = document.createElement('option');
+      crsPh.value = '';
+      crsPh.textContent = 'Välj koordinatsystem …';
+      crsSel.appendChild(crsPh);
+      for (const [code, name] of Object.entries(CRS_FRIENDLY_NAMES)) {
+        const opt = document.createElement('option');
+        opt.value = code;
+        opt.textContent = `${name} (${code})`;
+        crsSel.appendChild(opt);
+      }
+      body.appendChild(field('Koordinatsystem', crsSel, 'pv-new-plan-crs'));
+    }
+
+    const profileSel = document.createElement('select');
+    profileSel.className = 'pv-select';
+    profileSel.setAttribute('data-testid', 'kommun-profile-select');
+    for (const id of listProfiles()) {
+      const opt = document.createElement('option');
+      opt.value = id;
+      opt.textContent = getProfile(id).displayName;
+      profileSel.appendChild(opt);
+    }
+    profileSel.value = NEUTRAL_PROFILE_ID;
+    let profileTouched = false;
+    profileSel.addEventListener('change', () => {
+      profileTouched = true;
+    });
+    body.appendChild(field('Kartstil', profileSel, 'pv-kommun-profile'));
+
+    const footer = document.createElement('div');
+    footer.className = 'pv-modal-footer';
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'pv-btn pv-btn-primary';
+    okBtn.setAttribute('data-testid', 'kommun-confirm-btn');
+    okBtn.textContent = isNew ? 'Skapa plan' : 'Spara kommun';
+
+    const refresh = (): void => {
+      okBtn.disabled = !kommunSel.value || (crsSel !== null && !crsSel.value);
+    };
+    kommunSel.addEventListener('change', () => {
+      if (!profileTouched) profileSel.value = defaultProfileForKommun(kommunSel.value);
+      refresh();
+    });
+    crsSel?.addEventListener('change', refresh);
+    refresh();
+
+    okBtn.addEventListener('click', () => {
+      const kommun = findKommun(kommunSel.value);
+      if (!kommun) return;
+      this.state.kommunDialog = null;
+      if (isNew && crsSel) {
+        if (!crsSel.value) return;
+        this.createNewEmptyPlan({
+          kommun,
+          crs: crsSel.value,
+          profileId: profileSel.value,
+          plannamn: nameInp?.value ?? '',
+        });
+        return;
+      }
+      this.applyMetadataPatch({ kommunkod: kommun.kod, kommunnamn: kommun.namn });
+      this.state.sheetConfig = { ...this.state.sheetConfig, profileId: profileSel.value };
+      this.syncControllerToPlanDoc();
+      this.scheduleDraftSave();
+      this.render();
+    });
+
+    if (isNew) {
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'pv-btn';
+      cancelBtn.setAttribute('data-testid', 'kommun-cancel-btn');
+      cancelBtn.textContent = 'Avbryt';
+      cancelBtn.addEventListener('click', () => {
+        this.state.kommunDialog = null;
+        this.render();
+      });
+      footer.append(cancelBtn, okBtn);
+    } else {
+      footer.appendChild(okBtn);
+    }
+
+    modal.append(header, body, footer);
+    backdrop.appendChild(modal);
+    queueMicrotask(() => kommunSel.focus());
+    return backdrop;
   }
 
   private renderAboutModal(): HTMLElement {
@@ -1155,11 +1349,13 @@ export class PlanverktygetApp {
           viewOrigin: this.state.viewOrigin,
           scaleDenominator: this.state.scaleDenominator,
           crs: this.state.crs,
+          profileId: this.state.sheetConfig.profileId,
           feedback: this.state.feedback,
         },
         {
           onCreateNewPlan: () => {
-            this.createNewEmptyPlan();
+            this.state.kommunDialog = { mode: 'new' };
+            this.render();
           },
           onPlanLoaded: (doc, fileName, rawBytes) => {
             this.state.planDoc = doc;
@@ -1178,6 +1374,12 @@ export class PlanverktygetApp {
               this.state.cursorCoord = { n: cy, e: cx };
             }
             this.rebuildControllerFromPlanDoc(doc);
+            const loadedKod = this.state.planMetadata?.kommunkod ?? null;
+            this.state.sheetConfig = {
+              ...this.state.sheetConfig,
+              profileId: defaultProfileForKommun(loadedKod),
+            };
+            this.state.kommunDialog = findKommun(loadedKod) ? null : { mode: 'complete' };
 
             const now = formatTimeHHMM(new Date());
             this.state.savedAt = now;
@@ -1304,6 +1506,7 @@ export class PlanverktygetApp {
           viewOrigin: this.state.viewOrigin,
           scaleDenominator: this.state.scaleDenominator,
           crs: this.state.crs,
+          profileId: this.state.sheetConfig.profileId,
           highlightPoint:
             this.state.focusedIssue &&
             this.state.focusedIssue.x !== null &&
@@ -1335,7 +1538,8 @@ export class PlanverktygetApp {
             this.scheduleDraftSave();
           },
           onNewPlan: () => {
-            this.createNewEmptyPlan();
+            this.state.kommunDialog = { mode: 'new' };
+            this.render();
           },
           onSavePlan: () => this.saveCurrentPlan(),
           onCrsChanged: (crs) => {
@@ -1376,6 +1580,7 @@ export class PlanverktygetApp {
           grundkartaLayers: gkItems,
           planFileName: this.state.planFileName,
           crs: this.state.crs,
+          profileId: this.state.sheetConfig.profileId,
           viewCenter: this.state.viewCenter,
           viewOrigin: this.state.viewOrigin,
           scaleDenominator: this.state.scaleDenominator,
@@ -1593,6 +1798,9 @@ export class PlanverktygetApp {
     }
     if (this.state.isOmModalOpen) {
       shell.appendChild(this.renderAboutModal());
+    }
+    if (this.state.kommunDialog) {
+      shell.appendChild(this.renderKommunDialog(this.state.kommunDialog.mode));
     }
     if (this.state.isHelpModalOpen) {
       shell.appendChild(

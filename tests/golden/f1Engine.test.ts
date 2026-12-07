@@ -370,7 +370,7 @@ describe('F1 Pure TypeScript Engine vs Golden Fixtures', () => {
       expect(splitPlanTitle(fullTitle)).toEqual(expectedSplit);
     }
     for (const [rawDnr, expectedDnr] of Object.entries(goldenTexts.case_number)) {
-      expect(formatSbkCaseNumber(rawDnr)).toBe(expectedDnr);
+      expect(formatSbkCaseNumber(rawDnr, 'S-Dp')).toBe(expectedDnr);
     }
     for (const [scaleStr, expectedLen] of Object.entries(goldenTexts.scalebar_m)) {
       expect(sbkScalebarLengthM(Number(scaleStr))).toBe(expectedLen);

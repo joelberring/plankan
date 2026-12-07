@@ -520,7 +520,7 @@ export function renderSolstudieSheetToPainter(
   // Explicit conditions note
   const defH = overrides.defaultExistingHeightM ?? 12;
   const defHTxt = formateraHogst(defH, 1);
-  const condText = `Villkor: Plan mark, ingen vegetation, svensk tid (Europe/Stockholm), befintliga hus utan h\u00f6jd antagna till ${defHTxt} m.`;
+  const condText = `Villkor: Plan mark, ingen vegetation, svensk tid, befintliga hus utan h\u00f6jd antagna till ${defHTxt} m.`;
   painter.setFont(6.3, { bold: false, family: 'Arimo' });
   painter.drawText(condText, m, footY + 6.8, {
     align: 'left',
@@ -580,7 +580,7 @@ export async function exportSolstudiePdfBytes(
   doc.setProducer('Planverktyget (pdf-lib)');
   doc.setCreator('Planverktyget');
   doc.setSubject(
-    `Solstudie (Europe/Stockholm), ${config.pageFormat} ${config.orientation}. K\u00e4lla: Boverket, Planbest\u00e4mmelsekatalogen`,
+    `Solstudie (svensk tid), ${config.pageFormat} ${config.orientation}. K\u00e4lla: Boverket, Planbest\u00e4mmelsekatalogen`,
   );
   doc.setCreationDate(now);
   doc.setModificationDate(now);

@@ -1,5 +1,6 @@
 import { createElement, FilePlus2, FolderOpen, Layers, Maximize2, Save, ZoomIn, ZoomOut } from 'lucide';
 import {
+  NEUTRAL_PROFILE_ID,
   BoverketCatalog,
   CATALOG_ATTRIBUTION,
   chooseBestScale,
@@ -56,6 +57,7 @@ export interface Step1State {
   viewOrigin: { e: number; n: number };
   scaleDenominator: number;
   crs: string;
+  profileId?: string;
   feedback: { kind: 'ok' | 'err'; message: string } | null;
 }
 
@@ -483,7 +485,7 @@ export function renderStep1Underlag(
       {
         planLayers,
         grundkartaLayers: cachedGkRenderItems,
-        profileId: 'stockholm_stil',
+        profileId: state.profileId ?? NEUTRAL_PROFILE_ID,
         showGrid: true,
         showGridLabels: true,
         showPlanLabels: true,
@@ -741,7 +743,7 @@ export function renderStep1Underlag(
   if (state.planDoc) {
     // F1 Engine Summary Card
     const cat = BoverketCatalog.load();
-    const profile = getProfile('stockholm_stil');
+    const profile = getProfile(state.profileId ?? NEUTRAL_PROFILE_ID);
     const planMeta = extractPlanMetadata(planLayers.planomrade);
     const docCrs = getDocumentCrsString(state.planDoc) ?? planMeta?.crs_plan ?? 'EPSG:3011';
     const formatted = formatProvisions(planLayers, planMeta, docCrs, cat);

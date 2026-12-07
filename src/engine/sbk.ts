@@ -1,5 +1,7 @@
+import { kommunOrt, NEUTRAL_PROFILE_ID } from './kommuner';
 import { blendHexOnWhite, getProfile, resolveFillColor } from './colors';
 import {
+  CRS_FRIENDLY_NAMES,
   inferEgenskapSymbol,
   type FormattedProvisions,
   type ProvisionItem,
@@ -103,7 +105,7 @@ export function splitPlanTitle(plannamn: string): [string, string] {
   return ['Detaljplan för', name || '–'];
 }
 
-export function formatSbkCaseNumber(dnr: string, prefix = 'S-Dp'): string {
+export function formatSbkCaseNumber(dnr: string, prefix = 'Dnr'): string {
   const raw = (dnr || '').trim().replace(/^(s-?dp|dp)\s*/i, '');
   return raw ? `${prefix} ${raw}`.trim() : prefix;
 }
@@ -184,7 +186,7 @@ const PATTERN_SYMS = new Set([
 export function buildSbkProvisionBlocks(
   formatted: FormattedProvisions,
   meta: Partial<PlanMetadata> | null,
-  profileId = 'stockholm_stil',
+  profileId = NEUTRAL_PROFILE_ID,
 ): SbkProvisionBlock[] {
   const blocks: SbkProvisionBlock[] = [];
   let first = true;
@@ -476,7 +478,7 @@ export interface SbkTitleblockData {
 export function buildSbkTitleblockData(
   meta: Partial<PlanMetadata> | null,
   displayOpts: SheetDisplayOptions = {},
-  profileId = 'stockholm_stil',
+  profileId = NEUTRAL_PROFILE_ID,
   fallbackDateIso = '2026-01-01',
 ): SbkTitleblockData {
   const profile = getProfile(profileId);
@@ -486,10 +488,16 @@ export function buildSbkTitleblockData(
     SKEDE_HANDLING[skede.toLowerCase()] ?? `${skede.toUpperCase()}SHANDLING`;
   const [lead, name] = splitPlanTitle(String(meta?.plannamn ?? ''));
   const stadsdel = String(meta?.stadsdel ?? '').trim();
-  const kommunOrt = 'Stockholm';
-  const where = stadsdel ? `i stadsdelen ${stadsdel} i ${kommunOrt}` : `i ${kommunOrt}`;
+  const ort = kommunOrt(meta);
+  const where = ort
+    ? stadsdel
+      ? `i stadsdelen ${stadsdel} i ${ort}`
+      : `i ${ort}`
+    : stadsdel
+      ? `i stadsdelen ${stadsdel}`
+      : '';
   const kontor = String(
-    ls['department_label'] ?? 'Stockholms stadsbyggnadskontor Planavdelningen',
+    ls['department_label'] ?? ls['department_name'] ?? meta?.upprattad_av ?? '',
   );
   const datum = String(
     displayOpts.datum_handling || meta?.datum_beslut || fallbackDateIso,
@@ -498,10 +506,10 @@ export function buildSbkTitleblockData(
   const handlaggare = String(
     meta?.planhandlaggare || displayOpts.stadsplanerare || '',
   ).trim();
-  const body = String(ls['decision_body'] ?? 'SBN');
+  const body = String(ls['decision_body'] ?? 'BN');
   const dnr = formatSbkCaseNumber(
     String(meta?.diarienummer ?? ''),
-    String(ls['case_prefix'] ?? 'S-Dp'),
+    String(ls['case_prefix'] ?? 'Dnr'),
   );
 
   const dated = (label: string, val: string | null | undefined): string => {
@@ -538,7 +546,7 @@ export function formatSbkTitleblockPlainText(data: SbkTitleblockData): string {
     data.where,
     data.kontor,
     data.datum,
-  ];
+  ].filter((l) => l !== '');
   if (data.planchef) lines.push(`${data.planchef} planchef`);
   if (data.handlaggare) lines.push(`${data.handlaggare} stadsplanerare`);
   lines.push(...data.beslutLines, data.dnr);
@@ -596,24 +604,24 @@ export interface SbkGrundkartaLegendData {
 export function buildSbkGrundkartaLegendData(
   meta: Partial<PlanMetadata> | null,
   displayOpts: SheetDisplayOptions = {},
-  profileId = 'stockholm_stil',
+  profileId = NEUTRAL_PROFILE_ID,
 ): SbkGrundkartaLegendData {
   const profile = getProfile(profileId);
   const ls = profile.layoutStyle;
   const gkBy = String(
-    displayOpts.grundkarta_upprattad_av ||
-      ls['grundkarta_upprattad_av'] ||
-      'Stadsmätningsavdelningen',
-  );
+    displayOpts.grundkarta_upprattad_av || ls['grundkarta_upprattad_av'] || '',
+  ).trim();
   const gkDatum = String(meta?.grundkarta_datum ?? '').trim();
   const kartingenjor = String(meta?.kartingenjor ?? '').trim();
-  const crs = String(meta?.crs_plan ?? 'EPSG:3011').toUpperCase();
-  const crsTxt = crs === 'EPSG:3011' || crs === '' ? 'Sweref 99 18 00' : crs;
+  const crs = String(meta?.crs_plan ?? '').toUpperCase();
+  const crsTxt = (CRS_FRIENDLY_NAMES[crs] ?? crs).replace(/^SWEREF 99/, 'Sweref 99');
   const hojd = String(meta?.crs_hojd ?? 'RH 2000').replace(/\s+/g, '');
 
   const infoLines = [
-    `Koordinatsystem: ${crsTxt} i plan och ${hojd} i höjd.`,
-    `Upprättad av ${gkBy}`,
+    crsTxt
+      ? `Koordinatsystem: ${crsTxt} i plan och ${hojd} i höjd.`
+      : `Höjdsystem: ${hojd}.`,
+    ...(gkBy ? [`Upprättad av ${gkBy}`] : []),
   ];
   if (gkDatum) {
     infoLines.push(`Aktualitetsdatum ${gkDatum}`);

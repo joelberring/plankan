@@ -5,6 +5,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { unzipSync } from 'fflate';
 import { pyInspectGpkg } from '../helpers/gpkgPyBridge';
 import { rasterizePdfInEdge } from '../helpers/pdfRaster';
+import { createNewPlan } from './helpers/newPlan';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -62,7 +63,7 @@ async function drawValidSmallPlan(
   planName: string,
   diarienummer: string,
 ): Promise<void> {
-  await page.locator('[data-testid="new-plan-btn"]').click();
+  await createNewPlan(page);
   await expect(page.locator('[data-testid="cad-tool-rail"]')).toBeVisible();
   await expect(page.locator('[data-testid="map-canvas"]')).toBeVisible();
 

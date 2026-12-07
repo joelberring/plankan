@@ -1,3 +1,4 @@
+import { NEUTRAL_PROFILE_ID } from './kommuner';
 import { getProfile, type MunicipalProfile } from './colors';
 import { formatProvisions } from './provisions';
 import {
@@ -159,7 +160,7 @@ export function scalebarParams(scale: number, boxWMm: number): [number, number] 
   return best;
 }
 
-export function gridIntervalM(scale: number, profileId = 'stockholm_stil'): number {
+export function gridIntervalM(scale: number, profileId = NEUTRAL_PROFILE_ID): number {
   const profile = getProfile(profileId);
   const ls = profile.layoutStyle;
   if (scale <= 250) return 25.0;

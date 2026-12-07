@@ -1,5 +1,7 @@
 import {
   STANDARD_SCALES,
+  getProfile,
+  listProfiles,
   type PageFormat,
   type PageOrientation,
   type PlanMetadata,
@@ -172,6 +174,30 @@ export function renderTitleblockPanel(
   });
   colField.append(colLbl, colSel);
   sheetForm.appendChild(colField);
+
+  // Kartstil (municipal profile)
+  const profField = document.createElement('div');
+  profField.className = 'pv-field';
+  const profLbl = document.createElement('label');
+  profLbl.htmlFor = 'pv-sheet-profile';
+  profLbl.textContent = 'Kartstil';
+  const profSel = document.createElement('select');
+  profSel.id = 'pv-sheet-profile';
+  profSel.className = 'pv-select';
+  profSel.setAttribute('data-testid', 'sheet-profile-select');
+  for (const id of listProfiles()) {
+    const opt = document.createElement('option');
+    opt.value = id;
+    opt.textContent = getProfile(id).displayName;
+    if (state.config.profileId === id) opt.selected = true;
+    profSel.appendChild(opt);
+  }
+  profSel.addEventListener('change', () => {
+    currentConfig = { ...currentConfig, profileId: profSel.value };
+    callbacks.onConfigChanged(currentConfig);
+  });
+  profField.append(profLbl, profSel);
+  sheetForm.appendChild(profField);
 
   sheetCard.appendChild(sheetForm);
 

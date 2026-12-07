@@ -17,6 +17,7 @@ import {
   ZoomOut,
 } from 'lucide';
 import {
+  NEUTRAL_PROFILE_ID,
   chooseBestScale,
   formatera,
   GRID_STEP_OPTIONS_M,
@@ -88,6 +89,7 @@ export interface Step2State {
   readonly viewOrigin: { e: number; n: number };
   readonly scaleDenominator: number;
   readonly crs: string;
+  readonly profileId?: string;
   readonly highlightPoint?: {
     readonly x: number;
     readonly y: number;
@@ -1488,7 +1490,7 @@ export function renderStep2Rita(
       {
         planLayers: effectivePlanLayers,
         grundkartaLayers: effectiveGkLayers,
-        profileId: 'stockholm_stil',
+        profileId: state.profileId ?? NEUTRAL_PROFILE_ID,
         showGrid: true,
         showGridLabels: true,
         showPlanLabels: planLayerVis.plan_labels,

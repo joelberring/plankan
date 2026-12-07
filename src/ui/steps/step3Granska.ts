@@ -8,6 +8,7 @@ import {
   XCircle,
 } from 'lucide';
 import {
+  NEUTRAL_PROFILE_ID,
   CATALOG_ATTRIBUTION,
   chooseBestScale,
   formatera,
@@ -42,6 +43,7 @@ export interface Step3State {
   readonly grundkartaLayers: readonly GrundkartaLayerRenderItem[];
   readonly planFileName: string | null;
   readonly crs: string;
+  readonly profileId?: string;
   readonly viewCenter: { e: number; n: number };
   readonly viewOrigin: { e: number; n: number };
   readonly scaleDenominator: number;
@@ -320,7 +322,7 @@ export function renderStep3Granska(
       {
         planLayers: state.planLayers,
         grundkartaLayers: state.grundkartaLayers,
-        profileId: 'stockholm_stil',
+        profileId: state.profileId ?? NEUTRAL_PROFILE_ID,
         showGrid: true,
         showGridLabels: false,
         showPlanLabels: true,

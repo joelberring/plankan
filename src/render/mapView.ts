@@ -1,5 +1,6 @@
 import RBush from 'rbush';
 import {
+  NEUTRAL_PROFILE_ID,
   adjustHexLuminance,
   generateIllustrationsplan,
   getIllustrationStyle,
@@ -771,7 +772,7 @@ export function renderMapToPainter(
   data: MapRenderInput,
   vp: MapViewport,
 ): void {
-  const profileId = data.profileId ?? 'stockholm_stil';
+  const profileId = data.profileId ?? NEUTRAL_PROFILE_ID;
   const profile = getProfile(profileId);
   const isSbk = String(profile.layoutStyle['cartography'] ?? '').toLowerCase() === 'sbk';
   const [mx, my, mw, mh] = vp.boxMm;
@@ -1662,7 +1663,7 @@ export function renderIllustrationsplanToPainter(
 
   // 7. Coordinate grid crosses
   if (options.showGrid !== false) {
-    const step = gridIntervalM(vp.scale, data.profileId ?? 'stockholm_stil');
+    const step = gridIntervalM(vp.scale, data.profileId ?? NEUTRAL_PROFILE_ID);
     const [vMinE, vMinN, vMaxE, vMaxN] = visExtent;
     const gx0 = Math.ceil(vMinE / step) * step;
     const gy0 = Math.ceil(vMinN / step) * step;

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { pyInspectGpkg } from '../helpers/gpkgPyBridge';
+import { createNewPlan } from './helpers/newPlan';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -69,7 +70,7 @@ test('F4 offline Edge E2E: new plan -> draw plangräns -> Fyll yta B & GATA -> h
   await page.evaluate(() => document.fonts.ready);
 
   // 1. Create a new empty plan -> opens Step 2 (Rita plan)
-  await page.locator('[data-testid="new-plan-btn"]').click();
+  await createNewPlan(page);
   await expect(page.locator('[data-testid="cad-tool-rail"]')).toBeVisible();
   await expect(page.locator('[data-testid="map-canvas"]')).toBeVisible();
 

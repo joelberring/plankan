@@ -6,3 +6,5 @@ coverage/
 review/
 *.log
 .DS_Store
+tests/e2e-local/
+pw.local.config.ts

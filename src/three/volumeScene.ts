@@ -35,6 +35,7 @@ import {
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
+  NEUTRAL_PROFILE_ID,
   build3dEnvelope,
   computeVolumeSceneCameras,
   getVolumeStyle,
@@ -282,7 +283,7 @@ function createGroundTextureCanvas(
       {
         planLayers: input.planLayers,
         grundkartaLayers: input.grundkartaLayers,
-        profileId: input.profileId ?? 'stockholm_stil',
+        profileId: input.profileId ?? NEUTRAL_PROFILE_ID,
         showGrid: false,
         showGridLabels: false,
         showPlanLabels: false,
@@ -296,7 +297,7 @@ function createGroundTextureCanvas(
       {
         planLayers: input.planLayers,
         grundkartaLayers: input.grundkartaLayers,
-        profileId: input.profileId ?? 'stockholm_stil',
+        profileId: input.profileId ?? NEUTRAL_PROFILE_ID,
       },
       vp,
       style.ground_style,
@@ -315,7 +316,7 @@ function createGroundTextureCanvas(
           anvandningsomrade: [],
         },
         grundkartaLayers: input.grundkartaLayers,
-        profileId: input.profileId ?? 'stockholm_stil',
+        profileId: input.profileId ?? NEUTRAL_PROFILE_ID,
       },
       vp,
       style.ground_style,
@@ -633,7 +634,7 @@ function buildSceneContents(
   const styledFeats = restyleVolumeFeatures(
     byggrattFeats,
     style.style_id,
-    input.profileId ?? 'stockholm_stil',
+    input.profileId ?? NEUTRAL_PROFILE_ID,
   );
   const [drawEdges, edgeHex] = style.edges;
 
@@ -780,7 +781,7 @@ export function mountVolumeScene(
   } catch {
     // Headless / WebGL-disabled environment fallback
     const fallback = renderSoftwareCanvasFallback(
-      restyleVolumeFeatures(byggrattFeats, activeStyle.style_id, input.profileId ?? 'stockholm_stil'),
+      restyleVolumeFeatures(byggrattFeats, activeStyle.style_id, input.profileId ?? NEUTRAL_PROFILE_ID),
       activeStyle,
       bounds.originE,
       bounds.originN,
@@ -892,7 +893,7 @@ export function mountVolumeScene(
       }
 
       return renderSoftwareCanvasFallback(
-        restyleVolumeFeatures(byggrattFeats, snapStyle.style_id, opts.profileId ?? input.profileId ?? 'stockholm_stil'),
+        restyleVolumeFeatures(byggrattFeats, snapStyle.style_id, opts.profileId ?? input.profileId ?? NEUTRAL_PROFILE_ID),
         snapStyle,
         bounds.originE,
         bounds.originN,
@@ -1001,7 +1002,7 @@ export function renderVolumeSnapshot(
   }
 
   return renderSoftwareCanvasFallback(
-    restyleVolumeFeatures(byggrattFeats, style.style_id, opts.profileId ?? input.profileId ?? 'stockholm_stil'),
+    restyleVolumeFeatures(byggrattFeats, style.style_id, opts.profileId ?? input.profileId ?? NEUTRAL_PROFILE_ID),
     style,
     bounds.originE,
     bounds.originN,

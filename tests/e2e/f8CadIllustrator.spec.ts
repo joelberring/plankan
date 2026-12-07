@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
+import { createNewPlan } from './helpers/newPlan';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -80,7 +81,7 @@ test('F8 offline Edge E2E: OSNAP popover, Polar/Ortho, OTRACK, Live Cursor HUD, 
   await page.evaluate(() => document.fonts.ready);
 
   // 1. Open new plan in Step 2 (Rita plan)
-  await page.locator('[data-testid="new-plan-btn"]').click();
+  await createNewPlan(page);
   await expect(page.locator('[data-testid="cad-tool-rail"]')).toBeVisible();
   await expect(page.locator('[data-testid="map-canvas"]')).toBeVisible();
 

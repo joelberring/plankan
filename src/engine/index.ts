@@ -1,6 +1,7 @@
 export * from './types';
 export * from './tal';
 export * from './sweref';
+export * from './kommuner';
 export * from './catalog';
 export * from './colors';
 export * from './schema';

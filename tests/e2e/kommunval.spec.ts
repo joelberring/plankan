@@ -1,0 +1,47 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { expect, test } from '@playwright/test';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, '..', '..');
+const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'planverktyget.html');
+const DEMO_PLAN_GPKG = path.join(ROOT_DIR, 'fixtures', 'demo', 'demo_kvarter.gpkg');
+
+test('Ny plan kräver att användaren väljer kommun och koordinatsystem', async ({ page }) => {
+  expect(fs.existsSync(DIST_HTML_PATH)).toBe(true);
+  await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
+
+  await page.locator('[data-testid="new-plan-btn"]').first().click();
+  await expect(page.locator('[data-testid="kommun-dialog"]')).toBeVisible();
+  const ok = page.locator('[data-testid="kommun-confirm-btn"]');
+  await expect(page.locator('[data-testid="kommun-select"]')).toHaveValue('');
+  await expect(ok).toBeDisabled();
+
+  const kommun = page.locator('[data-testid="kommun-select"]');
+  const profile = page.locator('[data-testid="kommun-profile-select"]');
+  await kommun.selectOption('0180');
+  await expect(profile).toHaveValue('stockholm_stil');
+  await kommun.selectOption('0380');
+  await expect(profile).toHaveValue('boverket_standard');
+  await expect(ok).toBeDisabled();
+
+  await page.locator('[data-testid="new-plan-crs-select"]').selectOption('EPSG:3006');
+  await expect(ok).toBeEnabled();
+  await ok.click();
+  await expect(page.locator('[data-testid="kommun-dialog"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="cad-tool-rail"]')).toBeVisible();
+
+  await page.getByRole('button', { name: /Blad/ }).first().click();
+  await expect(page.locator('[data-testid="sheet-profile-select"]')).toHaveValue('boverket_standard');
+});
+
+test('En öppnad plan med kommunkod får kommunens kartstil', async ({ page }) => {
+  await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('[data-testid="open-gpkg-btn"]').click();
+  await (await chooser).setFiles(DEMO_PLAN_GPKG);
+  await expect(page.locator('[data-testid="kommun-dialog"]')).toHaveCount(0);
+  await page.getByRole('button', { name: /Blad/ }).first().click();
+  await expect(page.locator('[data-testid="sheet-profile-select"]')).toHaveValue('stockholm_stil');
+});
