@@ -279,8 +279,7 @@ function renderIllustrationLegendPanel(panelEl: HTMLElement, styleId: string): v
   subNote.textContent = NON_BINDING_SUBTITLE;
 
   const legTitle = document.createElement('h4');
-  legTitle.style.margin = '10px 0 4px';
-  legTitle.style.fontSize = '12px';
+  legTitle.className = 'pv-panel-subheading';
   legTitle.textContent = 'Teckenförklaring';
 
   const legList = document.createElement('div');
@@ -304,11 +303,11 @@ function renderIllustrationLegendPanel(panelEl: HTMLElement, styleId: string): v
     const svg = swatches[key];
     if (svg) {
       const img = document.createElement('img');
+      img.className = 'pv-legend-swatch-img';
       img.width = 34;
       img.height = 16;
       img.alt = label;
       img.style.background = st.paper;
-      img.style.borderRadius = '2px';
       img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
       row.appendChild(img);
     }
@@ -345,8 +344,7 @@ function renderVolumeInfoPanel(
   desc.textContent = st.description;
 
   const legTitle = document.createElement('h4');
-  legTitle.style.margin = '10px 0 4px';
-  legTitle.style.fontSize = '12px';
+  legTitle.className = 'pv-panel-subheading';
   legTitle.textContent = 'Teckenförklaring';
 
   const legList = document.createElement('div');
@@ -354,12 +352,9 @@ function renderVolumeInfoPanel(
     const row = document.createElement('div');
     row.className = 'pv-legend-swatch-row';
     const box = document.createElement('span');
-    box.style.display = 'inline-block';
-    box.style.width = '14px';
-    box.style.height = '10px';
+    box.className = 'pv-legend-swatch-box';
     box.style.background = colHex;
     box.style.opacity = `${Math.max(0.45, op).toFixed(2)}`;
-    box.style.border = '1px solid #444';
     const txt = document.createElement('span');
     txt.textContent = label;
     row.append(box, txt);
@@ -367,12 +362,11 @@ function renderVolumeInfoPanel(
   }
 
   const figTitle = document.createElement('h4');
-  figTitle.style.margin = '12px 0 4px';
-  figTitle.style.fontSize = '12px';
+  figTitle.className = 'pv-panel-subheading';
   figTitle.textContent = I18N_SV.step4.keyFiguresHeading;
 
   const table = document.createElement('table');
-  table.className = 'pv-volume-figs-table';
+  table.className = 'pv-table pv-volume-figs-table';
   table.setAttribute('data-testid', 'volume-key-figures-table');
   const thead = document.createElement('thead');
   const htr = document.createElement('tr');
@@ -384,7 +378,7 @@ function renderVolumeInfoPanel(
     ['Volym m³', true],
   ] as const) {
     const th = document.createElement('th');
-    if (isNum) th.className = 'num';
+    if (isNum) th.className = 'is-num num';
     th.textContent = lbl;
     htr.appendChild(th);
   }
@@ -408,14 +402,14 @@ function renderVolumeInfoPanel(
     ];
     for (const [val, isNum] of cells) {
       const td = document.createElement('td');
-      if (isNum) td.className = 'num';
+      if (isNum) td.className = 'is-num num';
       td.textContent = val;
       tr.appendChild(td);
     }
     tbody.appendChild(tr);
   }
   const totTr = document.createElement('tr');
-  totTr.style.fontWeight = '700';
+  totTr.className = 'pv-volume-figs-total';
   for (const [val, isNum] of [
     ['Totalt', false],
     ['', false],
@@ -424,7 +418,7 @@ function renderVolumeInfoPanel(
     [formatSweInt(totVol), true],
   ] as const) {
     const td = document.createElement('td');
-    if (isNum) td.className = 'num';
+    if (isNum) td.className = 'is-num num';
     td.textContent = val;
     totTr.appendChild(td);
   }
@@ -432,8 +426,7 @@ function renderVolumeInfoPanel(
   table.appendChild(tbody);
 
   const note = document.createElement('p');
-  note.className = 'pv-hint';
-  note.style.marginTop = '8px';
+  note.className = 'pv-hint pv-mt-md';
   note.textContent =
     'Volymerna visar största möjliga byggrätt enligt planbestämmelserna (byggnadsarea, höjd och takform). Illustration – ej juridiskt bindande. Volym är ungefärlig.';
 
@@ -683,7 +676,7 @@ export function renderStep4Blad(
       illCanvas.setAttribute('data-testid', 'illustration-preview-canvas');
 
       const styleSel = document.createElement('select');
-      styleSel.className = 'pv-input';
+      styleSel.className = 'pv-select';
       styleSel.setAttribute('data-testid', 'illustration-style-select');
       for (const sid of listIllustrationStyles()) {
         const st = getIllustrationStyle(sid);
@@ -800,7 +793,7 @@ export function renderStep4Blad(
       const heading = document.createElement('strong');
       heading.textContent = I18N_SV.step4.illustrationTitle;
       const styleLbl = document.createElement('label');
-      styleLbl.style.fontSize = '12px';
+      styleLbl.className = 'pv-toolbar-field';
       styleLbl.textContent = `${I18N_SV.step4.illustrationStyleLabel}: `;
       styleLbl.appendChild(styleSel);
       leftGrp.append(heading, styleLbl);
@@ -830,7 +823,7 @@ export function renderStep4Blad(
     // -----------------------------------------------------------------
     if (activeTab === 'volymstudie') {
       const styleSel = document.createElement('select');
-      styleSel.className = 'pv-input';
+      styleSel.className = 'pv-select';
       styleSel.setAttribute('data-testid', 'volume-style-select');
       for (const sid of listVolumeStyles()) {
         const st = getVolumeStyle(sid);
@@ -964,7 +957,7 @@ export function renderStep4Blad(
       const heading = document.createElement('strong');
       heading.textContent = I18N_SV.step4.volumeTitle;
       const styleLbl = document.createElement('label');
-      styleLbl.style.fontSize = '12px';
+      styleLbl.className = 'pv-toolbar-field';
       styleLbl.textContent = `${I18N_SV.step4.volumeStyleLabel}: `;
       styleLbl.appendChild(styleSel);
       leftGrp.append(heading, styleLbl, camGroup);
@@ -1171,12 +1164,10 @@ export function renderStep4Blad(
     customDateRow.append(customDateInput, customDateBtn);
 
     const hoursTitle = document.createElement('h4');
-    hoursTitle.style.margin = '12px 0 4px';
-    hoursTitle.style.fontSize = '12px';
+    hoursTitle.className = 'pv-panel-subheading';
     hoursTitle.textContent = I18N_SV.step4.solstudieHoursLabel;
     const hoursGrid = document.createElement('div');
-    hoursGrid.className = 'pv-sol-inline-row';
-    hoursGrid.style.flexWrap = 'wrap';
+    hoursGrid.className = 'pv-sol-inline-row pv-sol-hours-grid';
 
     for (const hVal of SOL_DEFAULT_HOURS) {
       const lbl = document.createElement('label');
@@ -1226,8 +1217,7 @@ export function renderStep4Blad(
     customTimeRow.append(customTimeInput, customTimeBtn);
 
     const defHeightRow = document.createElement('div');
-    defHeightRow.className = 'pv-field';
-    defHeightRow.style.marginTop = '12px';
+    defHeightRow.className = 'pv-field pv-mt-md';
     const defHeightLbl = document.createElement('label');
     defHeightLbl.textContent = I18N_SV.step4.solstudieExistingHeightLabel;
     const defHeightInp = document.createElement('input');
@@ -1249,8 +1239,7 @@ export function renderStep4Blad(
     defHeightRow.append(defHeightLbl, defHeightInp);
 
     const bldgTitle = document.createElement('h4');
-    bldgTitle.style.margin = '12px 0 4px';
-    bldgTitle.style.fontSize = '12px';
+    bldgTitle.className = 'pv-panel-subheading';
     bldgTitle.textContent = I18N_SV.step4.solstudieExistingBuildingsHeading;
 
     const bldgList = document.createElement('div');

@@ -108,8 +108,6 @@ export function renderPlanLayerPanel(
 
   const heading = document.createElement('h3');
   heading.className = 'pv-card-title';
-  heading.style.margin = '0';
-  heading.style.fontSize = '13px';
   heading.textContent = 'Planlager (Detaljplan)';
 
   const quickActions = document.createElement('div');
@@ -239,20 +237,14 @@ export function renderGrundkartaLayerPanel(
   container.replaceChildren();
 
   const headerRow = document.createElement('div');
-  headerRow.style.display = 'flex';
-  headerRow.style.justifyContent = 'space-between';
-  headerRow.style.alignItems = 'center';
-  headerRow.style.marginBottom = '8px';
+  headerRow.className = 'pv-layer-header-row';
 
   const heading = document.createElement('h3');
   heading.className = 'pv-card-title';
-  heading.style.margin = '0';
-  heading.style.fontSize = '13px';
   heading.textContent = 'Grundkarta — lager';
 
   const quickActions = document.createElement('div');
-  quickActions.style.display = 'flex';
-  quickActions.style.gap = '4px';
+  quickActions.className = 'pv-osnap-quick';
 
   const allOnBtn = document.createElement('button');
   allOnBtn.type = 'button';
@@ -349,8 +341,7 @@ export function renderGrundkartaLayerPanel(
 
         const opLbl = document.createElement('label');
         opLbl.htmlFor = `gk-op-${domKey}`;
-        opLbl.className = 'pv-muted';
-        opLbl.style.fontSize = '11px';
+        opLbl.className = 'pv-muted pv-layer-opacity-lbl';
         opLbl.textContent = 'Täckning';
 
         const slider = document.createElement('input');

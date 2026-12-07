@@ -1,4 +1,4 @@
-import { createElement, HelpCircle, X } from 'lucide';
+import { createElement, HelpCircle, PanelRightClose, PanelRightOpen, X } from 'lucide';
 import {
   NEUTRAL_PROFILE_ID,
   KOMMUNER,
@@ -159,8 +159,9 @@ export interface AppState {
   isOmModalOpen: boolean;
   kommunDialog: { readonly mode: 'new' | 'complete' } | null;
   isHelpModalOpen: boolean;
+  isPanelCollapsed: boolean;
   pendingDraft: PlanDraftRecord | null;
-  feedback: { kind: 'ok' | 'err'; message: string } | null;
+  feedback: { kind: 'ok' | 'err'; message: string; step?: StepId } | null;
 }
 
 function emptyPlanLayersMap(): PlanLayersMap {
@@ -287,6 +288,7 @@ export class PlanverktygetApp {
       isOmModalOpen: false,
       kommunDialog: null,
       isHelpModalOpen: false,
+      isPanelCollapsed: false,
       pendingDraft: null,
       feedback: null,
     };
@@ -407,6 +409,7 @@ export class PlanverktygetApp {
       this.state.feedback = {
         kind: 'ok',
         message: I18N_SV.draftRecovery.restoredMessage,
+        step: this.state.activeStep,
       };
       this.render();
     } catch (err: unknown) {
@@ -415,6 +418,7 @@ export class PlanverktygetApp {
       this.state.feedback = {
         kind: 'err',
         message: `${I18N_SV.draftRecovery.restoreErrorPrefix}${msg}`,
+        step: this.state.activeStep,
       };
       this.render();
     }
@@ -811,6 +815,7 @@ export class PlanverktygetApp {
     this.state.feedback = {
       kind: 'ok',
       message: 'Ny tom detaljplan skapad. Börja med att rita plangräns eller använd Rektangel / Fyll yta.',
+      step: 2,
     };
     this.scheduleDraftSave();
     this.render();
@@ -826,7 +831,7 @@ export class PlanverktygetApp {
       if (saved) {
         this.state.planFileName = outName;
         this.state.savedAt = formatTimeHHMM(new Date());
-        this.state.feedback = { kind: 'ok', message: I18N_SV.step1.saveSuccess };
+        this.state.feedback = { kind: 'ok', message: I18N_SV.step1.saveSuccess, step: this.state.activeStep };
         void savePlanDraft({
           planGpkgBytes: bytes,
           fileName: outName,
@@ -839,6 +844,7 @@ export class PlanverktygetApp {
       this.state.feedback = {
         kind: 'err',
         message: `${I18N_SV.step1.saveErrorPrefix}${msg}`,
+        step: this.state.activeStep,
       };
       this.render();
     }
@@ -985,6 +991,13 @@ export class PlanverktygetApp {
     window.removeEventListener('beforeunload', this.handlePageHideBound);
   }
 
+  private feedbackForStep(step: StepId): { kind: 'ok' | 'err'; message: string } | null {
+    const fb = this.state.feedback;
+    if (!fb) return null;
+    if (fb.step !== undefined && fb.step !== step) return null;
+    return { kind: fb.kind, message: fb.message };
+  }
+
   public showFatalError(message: string): void {
     this.state.feedback = { kind: 'err', message: `${I18N_SV.errorBoundaryTitle}: ${message}` };
     this.render();
@@ -1058,10 +1071,10 @@ export class PlanverktygetApp {
     const body = document.createElement('div');
     body.className = 'pv-modal-body';
     const intro = document.createElement('p');
-    intro.className = 'pv-muted';
+    intro.className = 'pv-muted pv-modal-intro';
     intro.textContent = isNew
       ? 'Välj kommun och koordinatsystem. Kartstilen föreslås utifrån kommunen och kan ändras senare under Blad.'
-      : 'Planen saknar kommun. Välj vilken kommun planen gäller.';
+      : 'Planen saknar kommun. Välj vilken kommun planen gäller och kontrollera kartstilen.';
     body.appendChild(intro);
 
     const field = (labelText: string, control: HTMLElement, id: string): HTMLElement => {
@@ -1242,42 +1255,54 @@ export class PlanverktygetApp {
     header.append(title, closeIconBtn);
 
     const body = document.createElement('div');
-    body.className = 'pv-modal-body';
+    body.className = 'pv-modal-body pv-about-body';
 
     const desc = document.createElement('p');
-    desc.className = 'pv-muted';
+    desc.className = 'pv-about-desc';
     desc.textContent = I18N_SV.aboutModal.description;
 
-    const licP = document.createElement('p');
-    licP.style.margin = '0';
-    const licStrong = document.createElement('strong');
-    licStrong.textContent = `${I18N_SV.aboutModal.licenseLabel} `;
-    licP.append(licStrong, document.createTextNode(I18N_SV.aboutModal.licenseValue));
+    const kv = document.createElement('div');
+    kv.className = 'pv-kv-grid pv-about-kv';
 
-    const srcP = document.createElement('p');
-    srcP.style.margin = '0';
-    const srcStrong = document.createElement('strong');
-    srcStrong.textContent = `${I18N_SV.aboutModal.sourceLabel} `;
+    const addAboutRow = (label: string, valueEl: HTMLElement | string): void => {
+      const kEl = document.createElement('div');
+      kEl.className = 'pv-kv-key';
+      kEl.textContent = label.replace(/:$/, '');
+      const vEl = document.createElement('div');
+      vEl.className = 'pv-kv-val';
+      if (typeof valueEl === 'string') {
+        vEl.textContent = valueEl;
+      } else {
+        vEl.appendChild(valueEl);
+      }
+      kv.append(kEl, vEl);
+    };
+
+    addAboutRow(I18N_SV.aboutModal.licenseLabel, I18N_SV.aboutModal.licenseValue);
+
+    const srcWrap = document.createElement('span');
     const srcSpan = document.createElement('span');
     srcSpan.className = 'pv-link-text';
     srcSpan.textContent = I18N_SV.aboutModal.sourceUrl;
-    srcP.append(
-      srcStrong,
+    srcWrap.append(
       srcSpan,
       document.createTextNode(
         ` (${I18N_SV.aboutModal.flodenLabel} ${I18N_SV.aboutModal.flodenUrl} ${I18N_SV.aboutModal.otidLabel} ${I18N_SV.aboutModal.otidUrl})`,
       ),
     );
+    addAboutRow(I18N_SV.aboutModal.sourceLabel, srcWrap);
 
+    const notes = document.createElement('div');
+    notes.className = 'pv-about-notes';
     const catP = document.createElement('p');
-    catP.style.margin = '0';
+    catP.className = 'pv-attrib';
     catP.textContent = I18N_SV.aboutModal.catalogAttribution;
-
     const fontP = document.createElement('p');
-    fontP.className = 'pv-muted';
+    fontP.className = 'pv-attrib';
     fontP.textContent = I18N_SV.aboutModal.fontNotice;
+    notes.append(catP, fontP);
 
-    body.append(desc, licP, srcP, catP, fontP);
+    body.append(desc, kv, notes);
 
     const footer = document.createElement('div');
     footer.className = 'pv-modal-footer';
@@ -1350,6 +1375,26 @@ export class PlanverktygetApp {
 
     const headerActions = document.createElement('div');
     headerActions.className = 'pv-header-actions';
+
+    const panelToggleBtn = document.createElement('button');
+    panelToggleBtn.type = 'button';
+    panelToggleBtn.className = 'pv-btn pv-btn-sm pv-panel-toggle-btn';
+    panelToggleBtn.setAttribute('data-testid', 'panel-toggle-btn');
+    panelToggleBtn.setAttribute('aria-expanded', String(!this.state.isPanelCollapsed));
+    panelToggleBtn.setAttribute(
+      'aria-label',
+      this.state.isPanelCollapsed ? 'Visa sidopanel' : 'Dölj sidopanel',
+    );
+    panelToggleBtn.title = this.state.isPanelCollapsed ? 'Visa sidopanel' : 'Dölj sidopanel';
+    panelToggleBtn.append(
+      makeIcon(this.state.isPanelCollapsed ? PanelRightOpen : PanelRightClose),
+      document.createTextNode(this.state.isPanelCollapsed ? 'Panel' : 'Dölj panel'),
+    );
+    panelToggleBtn.addEventListener('click', () => {
+      this.state.isPanelCollapsed = !this.state.isPanelCollapsed;
+      this.render();
+    });
+
     const headerHelpBtn = document.createElement('button');
     headerHelpBtn.type = 'button';
     headerHelpBtn.className = 'pv-btn pv-btn-sm';
@@ -1361,13 +1406,15 @@ export class PlanverktygetApp {
       this.state.isOmModalOpen = false;
       this.render();
     });
-    headerActions.appendChild(headerHelpBtn);
+    headerActions.append(panelToggleBtn, headerHelpBtn);
 
     header.append(brand, nav, headerActions);
 
     // Main workspace
     const workspace = document.createElement('main');
-    workspace.className = 'pv-workspace';
+    workspace.className = this.state.isPanelCollapsed
+      ? 'pv-workspace is-panel-collapsed'
+      : 'pv-workspace';
     workspace.dataset.step = String(this.state.activeStep);
 
     const railEl = document.createElement('aside');
@@ -1400,7 +1447,7 @@ export class PlanverktygetApp {
           crs: this.state.crs,
           profileId: this.state.sheetConfig.profileId,
           autoFitGrundkarta: this.pendingAutoFitGrundkarta,
-          feedback: this.state.feedback,
+          feedback: this.feedbackForStep(1),
         },
         {
           onAutoFitApplied: () => {
@@ -1439,6 +1486,7 @@ export class PlanverktygetApp {
             this.state.feedback = {
               kind: 'ok',
               message: `${I18N_SV.step1.projectLoaded}: ${fileName}`,
+              step: 1,
             };
             void savePlanDraft({
               planGpkgBytes: rawBytes,
@@ -1489,6 +1537,7 @@ export class PlanverktygetApp {
             this.state.feedback = {
               kind: 'ok',
               message: `${I18N_SV.step1.grundkartaLoaded}: ${fileName}`,
+              step: 1,
             };
             void saveGrundkartaCache({
               grundkartaGpkgBytes: rawBytes,
@@ -1506,7 +1555,7 @@ export class PlanverktygetApp {
             this.render();
           },
           onFeedback: (feedback) => {
-            this.state.feedback = feedback;
+            this.state.feedback = feedback ? { ...feedback, step: 1 } : null;
             this.render();
           },
           onViewChanged: (centerE, centerN, scaleDenominator) => {
@@ -1568,7 +1617,7 @@ export class PlanverktygetApp {
                         : 'info',
                 }
               : null,
-          feedback: this.state.feedback,
+          feedback: this.feedbackForStep(2),
           isModalOpen: () => this.state.isOmModalOpen || this.state.isHelpModalOpen,
         },
         {
@@ -1667,7 +1716,7 @@ export class PlanverktygetApp {
           grundkartaLayers: this.state.grundkartaLayers,
           sheetConfig: this.state.sheetConfig,
           displayOptions: this.state.sheetDisplayOptions,
-          feedback: this.state.feedback,
+          feedback: this.feedbackForStep(4),
           activeTab: this.state.step4Tab,
           illustrationStyleId: this.state.illustrationStyleId,
           volumeStyleId: this.state.volumeStyleId,
@@ -1693,7 +1742,7 @@ export class PlanverktygetApp {
             this.scheduleDraftSave();
           },
           onFeedback: (feedback) => {
-            this.state.feedback = feedback;
+            this.state.feedback = feedback ? { ...feedback, step: 4 } : null;
             this.render();
           },
           onTabChanged: (tab) => {
@@ -1743,7 +1792,7 @@ export class PlanverktygetApp {
           solstudieDates: this.state.solstudieDates,
           solstudieHours: this.state.solstudieHours,
           solstudieOverrides: this.state.solstudieOverrides,
-          feedback: this.state.feedback,
+          feedback: this.feedbackForStep(5),
         },
         {
           onGoToGranska: () => {
@@ -1751,7 +1800,7 @@ export class PlanverktygetApp {
             this.render();
           },
           onFeedback: (feedback) => {
-            this.state.feedback = feedback;
+            this.state.feedback = feedback ? { ...feedback, step: 5 } : null;
             this.render();
           },
           onPlanSaved: (fileName, savedBytes) => {
