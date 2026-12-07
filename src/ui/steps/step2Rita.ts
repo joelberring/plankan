@@ -1576,8 +1576,7 @@ export function renderStep2Rita(
     panelEl.appendChild(tabBar);
 
     const tabBody = document.createElement('div');
-    tabBody.style.display = 'flex';
-    tabBody.style.flexDirection = 'column';
+    tabBody.className = 'pv-panel-tab-body';
     panelEl.appendChild(tabBody);
 
     if (activePanelTab === 'objekt') {

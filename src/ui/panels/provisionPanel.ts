@@ -3,6 +3,7 @@ import {
   CATALOG_ATTRIBUTION,
   inferEgenskapSymbol,
   parseDecimal,
+  toSubscript,
   type FeatureProperties,
   type PlanMetadata,
   type ProvisionEntry,
@@ -51,6 +52,14 @@ function createUuid(): string {
   }
   const hex = (): string => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0');
   return `${hex()}${hex()}-${hex()}-4${hex().slice(1)}-8${hex().slice(1)}-${hex()}${hex()}${hex()}`;
+}
+
+function formatCatalogBeteckning(beteckning: string, index?: number | null): string {
+  if (!beteckning) return '';
+  if (index !== undefined && index !== null && Number.isFinite(index) && index >= 0) {
+    return beteckning.replace(/#/g, toSubscript(String(Math.trunc(index))));
+  }
+  return beteckning.replace(/#/g, '');
 }
 
 function propText(p: FeatureProperties, key: string): string {
@@ -151,8 +160,7 @@ export function renderProvisionPanel(
       // Quick presets for anvandningsomrade & egenskapsomrade
       if (face.layer === 'anvandningsomrade') {
         const presetRow = document.createElement('div');
-        presetRow.className = 'pv-btn-row';
-        presetRow.style.marginTop = '8px';
+        presetRow.className = 'pv-btn-row pv-mt-sm';
         for (const pr of USE_PRESETS) {
           const b = document.createElement('button');
           b.type = 'button';
@@ -184,11 +192,10 @@ export function renderProvisionPanel(
 
         // Secondary anvandning & vertical bounds
         const secWrap = document.createElement('div');
-        secWrap.className = 'pv-form-grid';
-        secWrap.style.marginTop = '10px';
+        secWrap.className = 'pv-form-grid pv-mt-md';
 
-        const secLabel = document.createElement('strong');
-        secLabel.style.fontSize = '12px';
+        const secLabel = document.createElement('h4');
+        secLabel.className = 'pv-panel-subheading';
         secLabel.textContent = 'Sekundär användning & vertikal avgränsning';
         secWrap.appendChild(secLabel);
 
@@ -274,11 +281,7 @@ export function renderProvisionPanel(
 
       if (face.layer === 'egenskapsomrade') {
         const secCheckWrap = document.createElement('label');
-        secCheckWrap.className = 'pv-layer-name';
-        secCheckWrap.style.display = 'flex';
-        secCheckWrap.style.alignItems = 'center';
-        secCheckWrap.style.gap = '6px';
-        secCheckWrap.style.marginTop = '8px';
+        secCheckWrap.className = 'pv-layer-name pv-check-inline pv-mt-sm';
         const cb = document.createElement('input');
         cb.type = 'checkbox';
         cb.setAttribute('data-testid', 'egenskap-sekundar-grans');
@@ -356,8 +359,7 @@ export function renderProvisionPanel(
   catCard.appendChild(resultsBox);
 
   const placeholderBox = document.createElement('div');
-  placeholderBox.className = 'pv-form-grid';
-  placeholderBox.style.marginTop = '8px';
+  placeholderBox.className = 'pv-form-grid pv-mt-sm';
   catCard.appendChild(placeholderBox);
 
   const assignToSelection = (entry: ProvisionEntry, resolved: { beteckning: string; formulering: string }, rawNum: number | null): void => {
@@ -468,12 +470,16 @@ export function renderProvisionPanel(
     if (!chosenEntry) return;
     const entry = chosenEntry;
 
+    const specs = catalog.extractPlaceholders(entry);
+    const initialIdx = entry.beteckning.includes('#')
+      ? findNextSubscriptIndex(controller, entry.beteckning.split('#')[0])
+      : null;
+
     const chosenInfo = document.createElement('div');
     chosenInfo.className = 'pv-banner pv-banner-ok';
-    chosenInfo.textContent = `${entry.beteckning || entry.bestammelsekod}: ${entry.bestammelseformulering}`;
+    chosenInfo.textContent = `${formatCatalogBeteckning(entry.beteckning, initialIdx) || entry.bestammelsekod}: ${entry.bestammelseformulering}`;
     placeholderBox.appendChild(chosenInfo);
 
-    const specs = catalog.extractPlaceholders(entry);
     const paramInputs = new Map<string, HTMLInputElement>();
     for (const sp of specs) {
       const field = document.createElement('div');
@@ -501,8 +507,13 @@ export function renderProvisionPanel(
       idxInp.min = '1';
       idxInp.className = 'pv-input';
       idxInp.setAttribute('data-testid', 'placeholder-index-input');
-      const prefix = entry.beteckning.split('#')[0];
-      idxInp.value = String(findNextSubscriptIndex(controller, prefix));
+      idxInp.value = String(initialIdx ?? 1);
+      idxInp.addEventListener('input', () => {
+        const raw = idxInp?.value.trim() ?? '';
+        const n = Number(raw);
+        const validIdx = raw !== '' && Number.isFinite(n) && n >= 0 ? n : null;
+        chosenInfo.textContent = `${formatCatalogBeteckning(entry.beteckning, validIdx) || entry.bestammelsekod}: ${entry.bestammelseformulering}`;
+      });
       idxField.append(idxLbl, idxInp);
       placeholderBox.appendChild(idxField);
     }
@@ -627,7 +638,7 @@ export function renderProvisionPanel(
       itemBtn.setAttribute('data-testid', `catalog-item-${entry.bestammelsekod}`);
 
       const codeSpan = document.createElement('strong');
-      codeSpan.textContent = entry.beteckning || entry.bestammelsekod;
+      codeSpan.textContent = formatCatalogBeteckning(entry.beteckning) || entry.bestammelsekod;
       const textSpan = document.createElement('span');
       textSpan.textContent = `${entry.bestammelseformulering} (${entry.kategori})`;
       itemBtn.append(codeSpan, textSpan);
@@ -654,8 +665,7 @@ export function renderProvisionPanel(
   renderCatalogResults();
 
   const attrib = document.createElement('p');
-  attrib.className = 'pv-attrib';
-  attrib.style.marginTop = '8px';
+  attrib.className = 'pv-attrib pv-mt-sm';
   attrib.textContent = CATALOG_ATTRIBUTION;
   catCard.appendChild(attrib);
   root.appendChild(catCard);
@@ -672,8 +682,7 @@ export function renderProvisionPanel(
   adminCard.appendChild(adminTitle);
 
   const planMetaGrid = document.createElement('div');
-  planMetaGrid.className = 'pv-form-grid';
-  planMetaGrid.style.marginBottom = '8px';
+  planMetaGrid.className = 'pv-form-grid pv-mb-sm';
 
   const makeMetaTextField = (
     label: string,
@@ -783,8 +792,7 @@ export function renderProvisionPanel(
 
   const addPlanWideBtn = document.createElement('button');
   addPlanWideBtn.type = 'button';
-  addPlanWideBtn.className = 'pv-btn pv-btn-sm';
-  addPlanWideBtn.style.marginTop = '8px';
+  addPlanWideBtn.className = 'pv-btn pv-btn-sm pv-mt-sm';
   addPlanWideBtn.setAttribute('data-testid', 'add-planwide-admin-btn');
   addPlanWideBtn.textContent = 'Lägg till planövergripande administrativ bestämmelse (utan geometri)';
   addPlanWideBtn.addEventListener('click', () => {
@@ -832,14 +840,12 @@ export function renderProvisionPanel(
   adminCard.appendChild(addPlanWideBtn);
 
   const adminList = document.createElement('ul');
-  adminList.className = 'pv-layer-list';
-  adminList.style.marginTop = '8px';
+  adminList.className = 'pv-layer-list pv-mt-sm';
   for (const af of controller.graph.adminFeatures.values()) {
     const li = document.createElement('li');
     li.className = 'pv-layer-row';
     const top = document.createElement('div');
-    top.className = 'pv-layer-top';
-    top.style.justifyContent = 'space-between';
+    top.className = 'pv-layer-top pv-justify-between';
     const lbl = document.createElement('span');
     lbl.className = 'pv-layer-name';
     const bet = propText(af.properties, 'beteckning');

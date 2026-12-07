@@ -17,6 +17,9 @@ import {
   buildDeliveryManifest,
   CATALOG_ATTRIBUTION,
   exportDetaljplanNgpV4,
+  getIllustrationStyle,
+  getProfile,
+  getVolumeStyle,
   gpkgLayersToEngineLayers,
   LAYER_SPECS,
   pageDimensionsMm,
@@ -538,7 +541,9 @@ export function renderStep5Leverera(
   titleSheets.textContent = I18N_SV.step5.groupSheetsHeading;
   const descSheets = document.createElement('p');
   descSheets.className = 'pv-muted';
-  descSheets.textContent = `Bladformat: ${state.sheetConfig.pageFormat} · Profil: ${state.sheetConfig.profileId} · Illustrationsstil: ${state.illustrationStyleId}.`;
+  const profileName = getProfile(state.sheetConfig.profileId).displayName;
+  const illStyleLabel = getIllustrationStyle(state.illustrationStyleId).label;
+  descSheets.textContent = `Bladformat: ${state.sheetConfig.pageFormat} · Kartstil: ${profileName} · Illustrationsstil: ${illStyleLabel}.`;
   const actionsSheets = document.createElement('div');
   actionsSheets.className = 'pv-step5-actions';
 
@@ -627,7 +632,8 @@ export function renderStep5Leverera(
   titleStudies.textContent = I18N_SV.step5.groupStudiesHeading;
   const descStudies = document.createElement('p');
   descStudies.className = 'pv-muted';
-  descStudies.textContent = `Volymstil: ${state.volumeStyleId} · Solstudie: ${state.solstudieDates.length} datum × ${state.solstudieHours.length} klockslag.`;
+  const volStyleLabel = getVolumeStyle(state.volumeStyleId).label;
+  descStudies.textContent = `Volymstil: ${volStyleLabel} · Solstudie: ${state.solstudieDates.length} datum × ${state.solstudieHours.length} klockslag.`;
   const actionsStudies = document.createElement('div');
   actionsStudies.className = 'pv-step5-actions';
 

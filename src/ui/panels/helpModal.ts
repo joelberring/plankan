@@ -85,6 +85,17 @@ const KEYBOARD_SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
   ['Shift+Z / Ctrl+Y', 'Gör om ångrad ändring'],
 ];
 
+function isMacPlatform(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const plat = navigator.platform ?? '';
+  const ua = navigator.userAgent ?? '';
+  return /mac/i.test(plat) || /macintosh|mac os x/i.test(ua);
+}
+
+function formatShortcutCombo(combo: string, isMac: boolean): string {
+  return isMac ? combo.replace(/\bCtrl\+/g, '⌘') : combo;
+}
+
 function makeIcon(iconNode: Parameters<typeof createElement>[0]): SVGElement {
   const el = createElement(iconNode);
   el.setAttribute('width', '16');
@@ -139,7 +150,7 @@ export function renderHelpModal(
   stepBox.className = 'pv-help-section';
 
   const stepHeading = document.createElement('h3');
-  stepHeading.className = 'pv-help-heading';
+  stepHeading.className = 'pv-panel-subheading';
   stepHeading.textContent = stepInfo.title;
 
   const stepSummary = document.createElement('p');
@@ -158,9 +169,10 @@ export function renderHelpModal(
   const keysSection = document.createElement('section');
   keysSection.className = 'pv-help-section';
   const keysHeading = document.createElement('h3');
-  keysHeading.className = 'pv-help-heading';
+  keysHeading.className = 'pv-panel-subheading';
   keysHeading.textContent = 'Snabbtangenter';
 
+  const isMac = isMacPlatform();
   const keysTable = document.createElement('table');
   keysTable.className = 'pv-table pv-help-keys-table';
   const tbody = document.createElement('tbody');
@@ -169,7 +181,7 @@ export function renderHelpModal(
     const tdKey = document.createElement('td');
     const kbd = document.createElement('kbd');
     kbd.className = 'pv-kbd';
-    kbd.textContent = keyCombo;
+    kbd.textContent = formatShortcutCombo(keyCombo, isMac);
     tdKey.appendChild(kbd);
     const tdDesc = document.createElement('td');
     tdDesc.textContent = desc;
@@ -180,7 +192,7 @@ export function renderHelpModal(
   keysSection.append(keysHeading, keysTable);
 
   const attrNote = document.createElement('p');
-  attrNote.className = 'pv-muted';
+  attrNote.className = 'pv-muted pv-help-attrib';
   attrNote.textContent = `${I18N_SV.aboutModal.catalogAttribution} · 100 % offline i webbläsaren.`;
 
   body.append(stepBox, keysSection, attrNote);

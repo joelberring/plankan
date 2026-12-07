@@ -769,8 +769,7 @@ export function renderStep1Underlag(
     engineCard.appendChild(engineTitle);
 
     const engineKv = document.createElement('div');
-    engineKv.className = 'pv-kv-grid';
-    engineKv.style.marginBottom = '10px';
+    engineKv.className = 'pv-kv-grid pv-mb-md';
 
     const statusBadgeText = report.is_valid
       ? `${I18N_SV.step1.validOk} (${report.error_count} fel, ${report.warning_count} varningar, ${report.info_count} info)`
@@ -803,9 +802,7 @@ export function renderStep1Underlag(
     engineCard.appendChild(engineKv);
 
     const secHeading = document.createElement('h3');
-    secHeading.className = 'pv-card-title';
-    secHeading.style.fontSize = '13px';
-    secHeading.style.marginTop = '8px';
+    secHeading.className = 'pv-card-title pv-mt-md';
     secHeading.textContent = I18N_SV.step1.provisionsSectionsHeading;
     engineCard.appendChild(secHeading);
 
@@ -816,8 +813,7 @@ export function renderStep1Underlag(
     for (const sec of formatted.sections) {
       const tr = document.createElement('tr');
       const tdNum = document.createElement('td');
-      tdNum.className = 'pv-mono';
-      tdNum.style.width = '36px';
+      tdNum.className = 'pv-mono pv-col-num-narrow';
       tdNum.textContent = String(sec.num);
       const tdTitle = document.createElement('td');
       tdTitle.textContent = sec.title;
@@ -844,8 +840,7 @@ export function renderStep1Underlag(
   intro.textContent = I18N_SV.step1.intro;
 
   const btnRow = document.createElement('div');
-  btnRow.className = 'pv-btn-row';
-  btnRow.style.marginTop = '12px';
+  btnRow.className = 'pv-btn-row pv-mt-md';
 
   const newBtn = document.createElement('button');
   newBtn.type = 'button';
@@ -888,10 +883,7 @@ export function renderStep1Underlag(
 
   // CAD Grundkarta import controls (DWG/DXF/GPKG, SWEREF 99 + RT 90 source CRS, Web Worker progress)
   const dxfBox = document.createElement('div');
-  dxfBox.className = 'pv-form-grid';
-  dxfBox.style.marginTop = '12px';
-  dxfBox.style.paddingTop = '10px';
-  dxfBox.style.borderTop = '1px solid var(--border-subtle)';
+  dxfBox.className = 'pv-form-grid pv-dxf-box';
 
   const dxfCrsField = document.createElement('div');
   dxfCrsField.className = 'pv-field';
@@ -939,9 +931,7 @@ export function renderStep1Underlag(
   dxfFileInput.id = 'pv-open-dxf-input';
   dxfFileInput.type = 'file';
   dxfFileInput.accept = '.dwg,.dxf,.gpkg';
-  dxfFileInput.className = 'pv-input';
-  dxfFileInput.style.height = 'auto';
-  dxfFileInput.style.padding = '4px';
+  dxfFileInput.className = 'pv-input pv-file-input';
   dxfFileInput.setAttribute('data-testid', 'open-grundkarta-dxf-input');
   dxfFileInput.addEventListener('change', () => {
     const file = dxfFileInput.files?.[0];
@@ -964,10 +954,10 @@ export function renderStep1Underlag(
   dxfInputField.append(dxfInputLbl, dxfFileInput);
 
   const dxfProgressBar = document.createElement('progress');
+  dxfProgressBar.className = 'pv-progress';
   dxfProgressBar.max = 100;
   dxfProgressBar.value = 0;
   dxfProgressBar.hidden = true;
-  dxfProgressBar.style.width = '100%';
   dxfProgressBar.setAttribute('data-testid', 'dxf-progress');
   dxfProgressEl = dxfProgressBar;
 
@@ -1031,7 +1021,13 @@ export function renderStep1Underlag(
     note.className = 'pv-start-not';
     note.textContent = I18N_SV.step1.startNote;
 
-    body.append(h, tag, actions, note);
+    const credit = document.createElement('p');
+    credit.className = 'pv-start-kredit';
+    credit.setAttribute('data-testid', 'start-painting-credit');
+    credit.textContent = I18N_SV.step1.startPaintingCredit;
+    credit.hidden = !I18N_SV.step1.startPaintingCredit;
+
+    body.append(h, tag, actions, note, credit);
     start.append(fig, body);
     stageEl.appendChild(start);
   }

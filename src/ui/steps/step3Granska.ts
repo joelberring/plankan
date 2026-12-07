@@ -492,7 +492,6 @@ export function renderStep3Granska(
     ['Adm. bestämmelser', String(report.summary.administrativ_bestammelse_count)],
     ['1-till-1 (karta / tabell)', `${report.summary.map_signatures_count} / ${report.summary.table_signatures_count}`],
     ['Koordinatsystem', report.crs],
-    ['Källa', CATALOG_ATTRIBUTION],
   ];
   for (const [k, v] of rows) {
     const kEl = document.createElement('div');
@@ -504,6 +503,10 @@ export function renderStep3Granska(
     kv.append(kEl, vEl);
   }
   summaryCard.appendChild(kv);
+  const attrib = document.createElement('p');
+  attrib.className = 'pv-attrib pv-mt-sm';
+  attrib.textContent = CATALOG_ATTRIBUTION;
+  summaryCard.appendChild(attrib);
   panelEl.appendChild(summaryCard);
 
   const resizeObserver = new ResizeObserver(() => schedulePreview());
