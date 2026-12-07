@@ -158,8 +158,8 @@ test.describe('F7 Offline Edge E2E', () => {
       // 1-2. Draw valid plan from scratch
       await drawValidSmallPlan(page, 'Kv. F7-Test', 'Dnr 2026-00001');
 
-      // 3. Step 3 Granska -> 0 errors, green, attribution present
-      await page.locator('nav[aria-label="Arbetssteg"] button[data-step="3"]').click();
+      // 3. Step 4 Granska -> 0 errors, green, attribution present
+      await page.locator('nav[aria-label="Arbetssteg"] button[data-step="4"]').click();
       const traffic = page.locator('[data-testid="validation-traffic-light"]');
       await expect(traffic).toBeVisible();
       await expect(traffic).toHaveAttribute('data-status', 'green');
@@ -167,12 +167,12 @@ test.describe('F7 Offline Edge E2E', () => {
       await expect(traffic).toContainText('1-till-1-tabell: Överensstämmer');
       await expect(traffic).toContainText('Källa: Boverket, Planbestämmelsekatalogen');
 
-      // 4. Step 4 Blad preview
-      await page.locator('nav[aria-label="Arbetssteg"] button[data-step="4"]').click();
+      // 4. Step 5 Blad preview
+      await page.locator('nav[aria-label="Arbetssteg"] button[data-step="5"]').click();
       await expect(page.getByTestId('sheet-preview-canvas')).toBeVisible();
 
-      // 5. Step 5 Leverera
-      await page.locator('nav[aria-label="Arbetssteg"] button[data-step="5"]').click();
+      // 5. Step 6 Leverera
+      await page.locator('nav[aria-label="Arbetssteg"] button[data-step="6"]').click();
       await expect(page.getByTestId('step5-readiness-card')).toBeVisible();
       await expect(page.getByTestId('step5-readiness-badge')).toContainText('Redo för leverans');
       await expect(page.getByTestId('step5-readiness-card')).toContainText('0 fel');
@@ -313,12 +313,13 @@ test.describe('F7 Offline Edge E2E', () => {
 
       await page2.getByTestId('restore-draft-btn').click();
       await expect(page2.getByTestId('map-canvas')).toBeVisible();
+      await page2.getByTestId('step2-tab-objekt').click();
       await expect(page2.getByTestId('meta-plannamn-input')).toHaveValue('Kv. F7-Krasch');
       await expect(page2.getByTestId('meta-diarienummer-input')).toHaveValue('Dnr 2026-00099');
       await expect(page2.locator('[data-testid="admin-provisions-section"] ul li')).toHaveCount(1);
 
-      // Step 3 Granska validates restored plan cleanly
-      await page2.locator('nav[aria-label="Arbetssteg"] button[data-step="3"]').click();
+      // Step 4 Granska validates restored plan cleanly
+      await page2.locator('nav[aria-label="Arbetssteg"] button[data-step="4"]').click();
       const traffic = page2.locator('[data-testid="validation-traffic-light"]');
       await expect(traffic).toBeVisible();
       await expect(traffic).toHaveAttribute('data-status', 'green');

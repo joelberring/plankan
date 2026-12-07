@@ -29,6 +29,7 @@ import {
   type SheetLayoutConfig,
   type ValidationReport,
 } from '../../engine';
+import type { LabelPositionOverrides } from '../../render/mapView';
 import type { SolstudieOverridesRecord } from '../../io/draftStore';
 import { saveBinaryFile, usesDownloadFallback } from '../../io/files';
 import {
@@ -65,6 +66,7 @@ export interface Step5State {
   readonly solstudieDates: readonly string[];
   readonly solstudieHours: readonly (number | string)[];
   readonly solstudieOverrides: SolstudieOverridesRecord;
+  readonly labelPositions?: LabelPositionOverrides;
   readonly feedback: { kind: 'ok' | 'err'; message: string } | null;
 }
 
@@ -215,7 +217,9 @@ export async function buildDeliveryZipBytes(state: Step5State): Promise<{
   const ngpBytes = encoder.encode(ngpGeoJson);
 
   const model = createSbkSheetModel(project, state.sheetConfig, state.displayOptions);
-  const plankartaPdfBytes = await exportPlankartaPdfBytes(model, project, gkItems);
+  const plankartaPdfBytes = await exportPlankartaPdfBytes(model, project, gkItems, {
+    labelPositions: state.labelPositions,
+  });
 
   const baseEntries: ReadonlyArray<readonly [string, Uint8Array]> = [
     ['detaljplan.gpkg', gpkgBytes],
@@ -557,7 +561,9 @@ export function renderStep5Leverera(
     FileDown,
     async () => {
       const model = createSbkSheetModel(project, state.sheetConfig, state.displayOptions);
-      const bytes = await exportPlankartaPdfBytes(model, project, gkItems);
+      const bytes = await exportPlankartaPdfBytes(model, project, gkItems, {
+        labelPositions: state.labelPositions,
+      });
       const fname = `${baseName}_plankarta.pdf`;
       const saved = await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
       return saved ? withDownloadNote(`Plankarta PDF exporterad: ${fname}`) : 'Export avbröts.';
@@ -576,7 +582,9 @@ export function renderStep5Leverera(
       const pxPerMm = 150.0 / 25.4;
       canvas.width = Math.max(1, Math.round(pageWidthMm * pxPerMm));
       canvas.height = Math.max(1, Math.round(pageHeightMm * pxPerMm));
-      renderSheetToCanvas(canvas, model, project, gkItems, pxPerMm);
+      renderSheetToCanvas(canvas, model, project, gkItems, pxPerMm, {
+        labelPositions: state.labelPositions,
+      });
       const bytes = dataUrlToBytes(canvas.toDataURL('image/png'));
       const fname = `${baseName}_plankarta.png`;
       const saved = await saveBinaryFile(bytes, fname, 'PNG-bild', '.png');

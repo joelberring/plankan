@@ -6,7 +6,7 @@ import { expect, type Page } from '@playwright/test';
  */
 export async function createNewPlan(
   page: Page,
-  opts: { kommunkod?: string; crs?: string } = {},
+  opts: { kommunkod?: string; crs?: string; goToRita?: boolean } = {},
 ): Promise<void> {
   await page.locator('[data-testid="new-plan-btn"]').first().click();
   const dialog = page.locator('[data-testid="kommun-dialog"]');
@@ -16,4 +16,8 @@ export async function createNewPlan(
   await page.locator('[data-testid="new-plan-crs-select"]').selectOption(opts.crs ?? 'EPSG:3011');
   await page.locator('[data-testid="kommun-confirm-btn"]').click();
   await expect(dialog).toHaveCount(0);
+  await expect(page.locator('[data-testid="legend-catalog-browser"]')).toBeVisible();
+  if (opts.goToRita !== false) {
+    await page.locator('[data-testid="legend-go-to-draw-btn"]').click();
+  }
 }

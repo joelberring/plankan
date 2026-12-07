@@ -8,6 +8,7 @@ import {
   Layers,
   Magnet,
   Maximize2,
+  Pencil,
   Redo2,
   Save,
   SlidersHorizontal,
@@ -36,6 +37,7 @@ import { CanvasBackend } from '../../render/canvasBackend';
 import { GrundkartaBitmapCache } from '../../render/grundkartaCache';
 import {
   chooseMapFitScale,
+  computePlacedPlanLabels,
   computePlanBounds,
   computeRobustGrundkartaBounds,
   MAP_SCALE_CHOICES,
@@ -46,9 +48,17 @@ import {
   type CadOverlayInput,
   type CadOverlayVertexHandle,
   type GrundkartaLayerRenderItem,
+  type LabelPositionOverrides,
   type MapViewport,
+  type PlacedPlanLabel,
 } from '../../render/mapView';
 import { I18N_SV } from '../i18n-sv';
+import { renderBoundarySwatchSvg, renderLegendSwatchSvg } from '../legend/legendSwatch';
+import {
+  buildFeaturePropsFromLegendItem,
+  countLegendItemUsage,
+  type PlanLegendItem,
+} from '../legend/planLegend';
 import {
   createDefaultPlanLayerVisibility,
   renderGrundkartaLayerPanel,
@@ -92,6 +102,9 @@ export interface Step2State {
   readonly grundkartaLayerStates?: GrundkartaLayerState[];
   readonly collapsedGkGroups?: Set<string>;
   readonly collapsedPanelSections?: Set<string>;
+  readonly planLegend?: readonly PlanLegendItem[];
+  readonly activeLegendItemId?: string | null;
+  readonly labelPositions?: LabelPositionOverrides;
   readonly viewCenter: { e: number; n: number };
   readonly viewOrigin: { e: number; n: number };
   readonly scaleDenominator: number;
@@ -116,6 +129,10 @@ export interface Step2Callbacks {
   readonly onCursorMoved: (n: number, e: number) => void;
   readonly getLatestLayers: () => PlanLayersMap;
   readonly onGrundkartaLayersChanged?: () => void;
+  readonly onSelectLegendItem?: (id: string | null) => void;
+  readonly onAddStarterLegend?: () => void;
+  readonly onOpenTeckenforklaring?: () => void;
+  readonly onLabelPositionsChanged?: (next: LabelPositionOverrides) => void;
 }
 
 function collectUnboundBoundaryEdges(
@@ -1249,6 +1266,32 @@ export function renderStep2Rita(
       return;
     }
 
+    if (tool === 'move_label') {
+      toolOptionsBar.hidden = false;
+      const lbl = document.createElement('span');
+      lbl.className = 'pv-num-lbl';
+      const customCount = Object.keys(localLabelPositions).length;
+      lbl.textContent =
+        customCount > 0
+          ? `${customCount} flyttad${customCount === 1 ? ' text' : 'e texter'} — dra text för att flytta, dubbelklicka för att återställa`
+          : 'Dra valfri beteckning (B, GATA, h₁) på kartan för att flytta den manuellt.';
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.className = 'pv-btn pv-btn-sm';
+      resetBtn.setAttribute('data-testid', 'reset-label-positions-btn');
+      resetBtn.textContent = 'Återställ alla texter';
+      resetBtn.disabled = customCount === 0;
+      resetBtn.addEventListener('click', () => {
+        localLabelPositions = {};
+        callbacks.onLabelPositionsChanged?.({});
+        lastToolOptionsKey = '';
+        syncToolOptionsBar();
+        scheduleDraw();
+      });
+      toolOptionsBar.append(lbl, resetBtn);
+      return;
+    }
+
     if (tool === 'arc_3pt') {
       toolOptionsBar.hidden = false;
       const modeLbl = document.createElement('span');
@@ -1349,6 +1392,12 @@ export function renderStep2Rita(
     toolOptionsBar.hidden = true;
   };
 
+  // Active symbol banner from Teckenförklaring
+  const activeLegendBanner = document.createElement('div');
+  activeLegendBanner.className = 'pv-active-legend-banner';
+  activeLegendBanner.setAttribute('data-testid', 'active-legend-banner');
+  activeLegendBanner.hidden = true;
+
   // Viewport + Canvas
   const viewportEl = document.createElement('div');
   viewportEl.className = 'pv-map-viewport pv-cad-viewport';
@@ -1405,7 +1454,7 @@ export function renderStep2Rita(
     scheduleDraw();
   });
 
-  mapCard.append(toolbar, toolOptionsBar, viewportEl, statusBar, numBar.element);
+  mapCard.append(toolbar, toolOptionsBar, activeLegendBanner, viewportEl, statusBar, numBar.element);
   stageEl.appendChild(mapCard);
 
   // Pan/zoom + drawing coordinate helpers
@@ -1418,6 +1467,20 @@ export function renderStep2Rita(
   let zoomDebounceTimer: number | null = null;
   const gkCache = new GrundkartaBitmapCache();
   let spacePanning = false;
+  let localLabelPositions: LabelPositionOverrides = { ...(state.labelPositions ?? {}) };
+  let lastPlacedLabels: PlacedPlanLabel[] = [];
+  let hoveredLabelKey: string | null = null;
+  let activeLabelDrag: {
+    key: string;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    offsetE: number;
+    offsetN: number;
+    moved: boolean;
+    downWorld: Coord2D;
+    downMods: { ctrl: boolean; shift: boolean; alt: boolean; pointerType: 'mouse' | 'touch' | 'pen' };
+  } | null = null;
   let panState: {
     pointerId: number;
     startX: number;
@@ -1532,6 +1595,7 @@ export function renderStep2Rita(
         showGrundkartaLabels: true,
         skipBackground: true,
         skipGrundkarta: true,
+        labelPositions: localLabelPositions,
         cadOverlay: buildOverlayFromController(
           controller,
           state.highlightPoint,
@@ -1540,7 +1604,47 @@ export function renderStep2Rita(
       },
       vp,
     );
+    lastPlacedLabels = planLayerVis.plan_labels
+      ? computePlacedPlanLabels(
+          {
+            planLayers: effectivePlanLayers,
+            profileId: state.profileId ?? NEUTRAL_PROFILE_ID,
+            labelPositions: localLabelPositions,
+          },
+          vp,
+        )
+      : [];
+    canvas.dataset.customLabelsCount = String(Object.keys(localLabelPositions).length);
+    canvas.dataset.placedLabels = JSON.stringify(
+      lastPlacedLabels.map((l) => ({
+        key: l.key,
+        text: l.text,
+        worldE: Math.round(l.worldE * 100) / 100,
+        worldN: Math.round(l.worldN * 100) / 100,
+        isCustom: l.isCustom,
+      })),
+    );
     drawCadEnhancements(ctx, canvas, vp, dpr, controller);
+
+    const showAllLabelHandles = controller.getTool() === 'move_label';
+    if (showAllLabelHandles || hoveredLabelKey || activeLabelDrag) {
+      const pxPerMmCur = CSS_PX_PER_MM * dpr;
+      ctx.save();
+      for (const lbl of lastPlacedLabels) {
+        const isActive = activeLabelDrag?.key === lbl.key || hoveredLabelKey === lbl.key;
+        if (!showAllLabelHandles && !isActive) continue;
+        const pad = 1.2;
+        const rx = (lbl.box.minX - pad) * pxPerMmCur;
+        const ry = (lbl.box.minY - pad) * pxPerMmCur;
+        const rw = (lbl.box.maxX - lbl.box.minX + pad * 2) * pxPerMmCur;
+        const rh = (lbl.box.maxY - lbl.box.minY + pad * 2) * pxPerMmCur;
+        ctx.strokeStyle = isActive ? '#9a4a2c' : lbl.isCustom ? '#d9924a' : '#684231';
+        ctx.lineWidth = (isActive ? 2 : 1.2) * dpr;
+        ctx.setLineDash(isActive ? [] : [4 * dpr, 3 * dpr]);
+        ctx.strokeRect(rx, ry, rw, rh);
+      }
+      ctx.restore();
+    }
   };
 
   const scheduleDraw = (): void => {
@@ -1552,8 +1656,95 @@ export function renderStep2Rita(
   };
 
   let localMetadata: PlanMetadata | null = state.metadata ? { ...state.metadata } : null;
-  let activePanelTab: 'objekt' | 'lager' = 'objekt';
+  let activePanelTab: 'teckenforklaring' | 'objekt' | 'lager' = 'teckenforklaring';
+  let activeLegendId: string | null = state.activeLegendItemId ?? null;
   const planLayerVis: PlanLayerVisibility = createDefaultPlanLayerVisibility();
+
+  const findActiveLegendItem = (): PlanLegendItem | null => {
+    if (!activeLegendId || !state.planLegend) return null;
+    return state.planLegend.find((i) => i.id === activeLegendId) ?? null;
+  };
+
+  const syncActiveLegendBanner = (): void => {
+    const item = findActiveLegendItem();
+    const t = controller.getTool();
+    const isDrawingForLegend =
+      t === 'fill_over' ||
+      t === 'rect_3click' ||
+      t === 'magic_fill' ||
+      t === 'egenskapslinje' ||
+      t === 'egenskapspunkt';
+    if (!item || !isDrawingForLegend) {
+      activeLegendBanner.hidden = true;
+      activeLegendBanner.replaceChildren();
+      return;
+    }
+    activeLegendBanner.hidden = false;
+    activeLegendBanner.replaceChildren();
+    const sw = renderLegendSwatchSvg(item, state.profileId ?? NEUTRAL_PROFILE_ID);
+    const txtWrap = document.createElement('div');
+    txtWrap.className = 'pv-active-legend-text';
+    const strong = document.createElement('strong');
+    strong.textContent = item.beteckning ? `${item.beteckning} — ` : '';
+    const desc = document.createElement('span');
+    desc.textContent = item.formulering;
+    const hint = document.createElement('span');
+    hint.className = 'pv-muted';
+    hint.textContent =
+      item.targetLayer === 'egenskapspunkt'
+        ? ' · Klicka på kartan för att placera punkt'
+        : item.targetLayer === 'egenskapslinje'
+          ? ' · Klicka hörn för att rita linje (Enter slutför)'
+          : ' · Klicka hörn runt område (sluta vid startpunkt eller tryck Enter)';
+    txtWrap.append(strong, desc, hint);
+    const clrBtn = document.createElement('button');
+    clrBtn.type = 'button';
+    clrBtn.className = 'pv-btn pv-btn-sm';
+    clrBtn.textContent = 'Avbryt';
+    clrBtn.addEventListener('click', () => {
+      activeLegendId = null;
+      callbacks.onSelectLegendItem?.(null);
+      controller.setTool('select');
+      syncActiveLegendBanner();
+      syncPanel();
+    });
+    activeLegendBanner.append(sw, txtWrap, clrBtn);
+  };
+
+  const activateLegendItem = (item: PlanLegendItem): void => {
+    activeLegendId = item.id;
+    callbacks.onSelectLegendItem?.(item.id);
+    const props = buildFeaturePropsFromLegendItem(item);
+    if (item.targetLayer === 'anvandningsomrade') {
+      controller.setTargetFillLayer('anvandningsomrade');
+      controller.setRectTargetLayer('anvandningsomrade');
+      controller.setFillProperties(props);
+      controller.setFillOverClipsSameLayer(true);
+      controller.setTool('fill_over');
+    } else if (item.targetLayer === 'egenskapsomrade') {
+      controller.setTargetFillLayer('egenskapsomrade');
+      controller.setRectTargetLayer('egenskapsomrade');
+      controller.setFillProperties(props);
+      controller.setFillOverClipsSameLayer(false);
+      controller.setTool('fill_over');
+    } else if (item.targetLayer === 'egenskapslinje') {
+      controller.setLineProperties(props);
+      controller.setTool('egenskapslinje');
+    } else if (item.targetLayer === 'egenskapspunkt') {
+      controller.setTargetPointLayer('egenskapspunkt');
+      controller.setPointProperties(props);
+      controller.setTool('egenskapspunkt');
+    } else if (item.targetLayer === 'administrativ_bestammelse') {
+      controller.recordMutation(`Lägg till ${item.beteckning || 'administrativ bestämmelse'}`, () => {
+        controller.graph.addAdminFeature(props, null);
+        return true;
+      });
+      callbacks.onGraphMutated();
+      return;
+    }
+    syncActiveLegendBanner();
+    syncPanel();
+  };
 
   const computePlanLayerCounts = (): PlanLayerCounts => ({
     planomrade: planLayers.planomrade.length,
@@ -1571,13 +1762,31 @@ export function renderStep2Rita(
     workflowTip.className = 'pv-workflow-tip';
     workflowTip.setAttribute('data-testid', 'step2-workflow-tip');
     workflowTip.textContent =
-      '1. Rita plangräns → 2. Rita gränser/rektanglar → 3. Fyll yta & välj bestämmelse';
+      '1. Rita plangräns → 2. Klicka på en symbol i teckenförklaringen för att rita';
     panelEl.appendChild(workflowTip);
 
     const tabBar = document.createElement('div');
     tabBar.className = 'pv-panel-tabs';
     tabBar.setAttribute('role', 'tablist');
-    tabBar.setAttribute('aria-label', 'Egenskaper och lager');
+    tabBar.setAttribute('aria-label', 'Teckenförklaring, objekt och lager');
+
+    const legendTab = document.createElement('button');
+    legendTab.type = 'button';
+    legendTab.setAttribute('role', 'tab');
+    legendTab.setAttribute('aria-selected', String(activePanelTab === 'teckenforklaring'));
+    legendTab.setAttribute('data-testid', 'step2-tab-teckenforklaring');
+    legendTab.className =
+      activePanelTab === 'teckenforklaring' ? 'pv-panel-tab is-active' : 'pv-panel-tab';
+    const legCount = state.planLegend?.length ?? 0;
+    legendTab.append(
+      makeIcon(Pencil, 14),
+      document.createTextNode(`Teckenförklaring (${legCount})`),
+    );
+    legendTab.addEventListener('click', () => {
+      if (activePanelTab === 'teckenforklaring') return;
+      activePanelTab = 'teckenforklaring';
+      syncPanel();
+    });
 
     const objTab = document.createElement('button');
     objTab.type = 'button';
@@ -1585,7 +1794,7 @@ export function renderStep2Rita(
     objTab.setAttribute('aria-selected', String(activePanelTab === 'objekt'));
     objTab.setAttribute('data-testid', 'step2-tab-objekt');
     objTab.className = activePanelTab === 'objekt' ? 'pv-panel-tab is-active' : 'pv-panel-tab';
-    objTab.append(makeIcon(SlidersHorizontal, 14), document.createTextNode('Objekt & Katalog'));
+    objTab.append(makeIcon(SlidersHorizontal, 14), document.createTextNode('Objekt'));
     objTab.addEventListener('click', () => {
       if (activePanelTab === 'objekt') return;
       activePanelTab = 'objekt';
@@ -1609,14 +1818,221 @@ export function renderStep2Rita(
       syncPanel();
     });
 
-    tabBar.append(objTab, layerTab);
+    tabBar.append(legendTab, objTab, layerTab);
     panelEl.appendChild(tabBar);
 
     const tabBody = document.createElement('div');
     tabBody.className = 'pv-panel-tab-body';
     panelEl.appendChild(tabBody);
 
-    if (activePanelTab === 'objekt') {
+    if (activePanelTab === 'teckenforklaring') {
+      const paletteRoot = document.createElement('div');
+      paletteRoot.className = 'pv-rita-legend';
+      paletteRoot.setAttribute('data-testid', 'rita-legend-palette');
+
+      // Card 1: Boundaries
+      const boundaryCard = document.createElement('section');
+      boundaryCard.className = 'pv-card';
+      const boundaryTitle = document.createElement('h3');
+      boundaryTitle.className = 'pv-card-title';
+      boundaryTitle.textContent = 'Gränsbeteckningar (klicka för att rita)';
+      boundaryCard.appendChild(boundaryTitle);
+
+      const boundaryList = document.createElement('div');
+      boundaryList.className = 'pv-rita-legend-list';
+      const curTool = controller.getTool();
+      for (const [bTool, bLbl] of [
+        ['planomradesgrans', 'Plangräns / Planområde'],
+        ['anvandningsgrans', 'Användningsgräns'],
+        ['egenskapsgrans', 'Egenskapsgräns'],
+      ] as const) {
+        const bBtn = document.createElement('button');
+        bBtn.type = 'button';
+        bBtn.className =
+          curTool === bTool && !activeLegendId
+            ? 'pv-rita-legend-item is-active'
+            : 'pv-rita-legend-item';
+        bBtn.setAttribute('data-testid', `rita-legend-boundary-${bTool}`);
+        bBtn.append(renderBoundarySwatchSvg(bTool));
+        const txt = document.createElement('span');
+        txt.className = 'pv-rita-legend-item-label';
+        txt.textContent = bLbl;
+        bBtn.appendChild(txt);
+        bBtn.addEventListener('click', () => {
+          activeLegendId = null;
+          callbacks.onSelectLegendItem?.(null);
+          controller.setTool(bTool);
+          syncActiveLegendBanner();
+          syncPanel();
+        });
+        boundaryList.appendChild(bBtn);
+      }
+      boundaryCard.appendChild(boundaryList);
+      paletteRoot.appendChild(boundaryCard);
+
+      // Card 2: Planens teckenförklaring (clickable symbols to draw)
+      const provCard = document.createElement('section');
+      provCard.className = 'pv-card';
+      const provTitle = document.createElement('h3');
+      provTitle.className = 'pv-card-title';
+      provTitle.textContent = 'Planens bestämmelser — klicka för att rita';
+      provCard.appendChild(provTitle);
+
+      const legendItems = state.planLegend ?? [];
+      if (legendItems.length === 0) {
+        const hint = document.createElement('p');
+        hint.className = 'pv-muted';
+        hint.textContent =
+          'Ingen bestämmelse i teckenförklaringen ännu. Gå till fliken Teckenförklaring eller lägg till standarduppsättning.';
+        provCard.appendChild(hint);
+        const quickRow = document.createElement('div');
+        quickRow.className = 'pv-btn-row pv-mt-sm';
+        if (callbacks.onOpenTeckenforklaring) {
+          const openBtn = document.createElement('button');
+          openBtn.type = 'button';
+          openBtn.className = 'pv-btn pv-btn-primary pv-btn-sm';
+          openBtn.setAttribute('data-testid', 'rita-open-legend-btn');
+          openBtn.textContent = 'Öppna Teckenförklaring';
+          openBtn.addEventListener('click', () => callbacks.onOpenTeckenforklaring?.());
+          quickRow.appendChild(openBtn);
+        }
+        if (callbacks.onAddStarterLegend) {
+          const defBtn = document.createElement('button');
+          defBtn.type = 'button';
+          defBtn.className = 'pv-btn pv-btn-sm';
+          defBtn.setAttribute('data-testid', 'rita-add-defaults-btn');
+          defBtn.textContent = 'Lägg till vanliga';
+          defBtn.addEventListener('click', () => callbacks.onAddStarterLegend?.());
+          quickRow.appendChild(defBtn);
+        }
+        provCard.appendChild(quickRow);
+      } else {
+        const currentSel = controller.getSelection();
+        const addGroup = (heading: string, items: readonly PlanLegendItem[]): void => {
+          if (items.length === 0) return;
+          const subH = document.createElement('h4');
+          subH.className = 'pv-panel-subheading';
+          subH.textContent = heading;
+          provCard.appendChild(subH);
+
+          const grpList = document.createElement('div');
+          grpList.className = 'pv-rita-legend-list';
+
+          for (const item of items) {
+            const rowWrap = document.createElement('div');
+            rowWrap.className = 'pv-rita-legend-row';
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className =
+              activeLegendId === item.id ? 'pv-rita-legend-item is-active' : 'pv-rita-legend-item';
+            btn.setAttribute('data-testid', `rita-legend-item-${item.id}`);
+            btn.appendChild(
+              renderLegendSwatchSvg(item, state.profileId ?? NEUTRAL_PROFILE_ID),
+            );
+
+            const txtWrap = document.createElement('span');
+            txtWrap.className = 'pv-rita-legend-item-text';
+            const topTxt = document.createElement('strong');
+            topTxt.textContent = item.beteckning || item.kategori;
+            const subTxt = document.createElement('span');
+            subTxt.className = 'pv-rita-legend-item-sub';
+            const used = countLegendItemUsage(item, planLayers);
+            subTxt.textContent = used > 0 ? `${item.formulering} (${used})` : item.formulering;
+            txtWrap.append(topTxt, subTxt);
+
+            btn.appendChild(txtWrap);
+            btn.addEventListener('click', () => activateLegendItem(item));
+            rowWrap.appendChild(btn);
+
+            if (currentSel) {
+              const selFace =
+                currentSel.kind === 'face' ? controller.graph.faces.get(currentSel.id) : undefined;
+              const matchesSel =
+                (selFace && selFace.layer === item.targetLayer) ||
+                (currentSel.kind === 'edge' && item.targetLayer === 'egenskapslinje') ||
+                (currentSel.kind === 'point' && item.targetLayer === 'egenskapspunkt');
+              if (matchesSel) {
+                const applyBtn = document.createElement('button');
+                applyBtn.type = 'button';
+                applyBtn.className = 'pv-btn pv-btn-sm pv-rita-apply-btn';
+                applyBtn.textContent = 'Sätt';
+                applyBtn.title = 'Koppla till markerat objekt';
+                applyBtn.addEventListener('click', () => {
+                  const fresh = buildFeaturePropsFromLegendItem(item);
+                  if (currentSel.kind === 'face' && selFace) {
+                    controller.recordMutation(`Koppla ${item.beteckning || item.formulering}`, () =>
+                      controller.graph.updateFaceProperties(selFace.id, fresh),
+                    );
+                    callbacks.onGraphMutated();
+                  } else if (currentSel.kind === 'edge') {
+                    const edge = controller.graph.edges.get(currentSel.id);
+                    if (edge) {
+                      controller.recordMutation(`Koppla ${item.beteckning || item.formulering}`, () => {
+                        edge.properties = { ...edge.properties, ...fresh };
+                        if (!edge.roles.includes('egenskapslinje')) {
+                          edge.roles.push('egenskapslinje');
+                        }
+                        return true;
+                      });
+                      callbacks.onGraphMutated();
+                    }
+                  } else if (currentSel.kind === 'point') {
+                    const pt = controller.graph.points.get(currentSel.id);
+                    if (pt) {
+                      controller.recordMutation('Koppla punktbestämmelse', () => {
+                        pt.properties = { ...pt.properties, ...fresh };
+                        return true;
+                      });
+                      callbacks.onGraphMutated();
+                    }
+                  }
+                });
+                rowWrap.appendChild(applyBtn);
+              }
+            }
+
+            grpList.appendChild(rowWrap);
+          }
+
+          provCard.appendChild(grpList);
+        };
+
+        addGroup(
+          'Användning av mark och vatten',
+          legendItems.filter((i) => i.targetLayer === 'anvandningsomrade'),
+        );
+        addGroup(
+          'Egenskapsbestämmelser',
+          legendItems.filter(
+            (i) =>
+              i.targetLayer === 'egenskapsomrade' ||
+              i.targetLayer === 'egenskapslinje' ||
+              i.targetLayer === 'egenskapspunkt',
+          ),
+        );
+        addGroup(
+          'Administrativa bestämmelser',
+          legendItems.filter((i) => i.targetLayer === 'administrativ_bestammelse'),
+        );
+
+        if (callbacks.onOpenTeckenforklaring) {
+          const editRow = document.createElement('div');
+          editRow.className = 'pv-btn-row pv-mt-md';
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'pv-btn pv-btn-sm';
+          editBtn.setAttribute('data-testid', 'rita-open-legend-btn');
+          editBtn.textContent = '+ Redigera teckenförklaring';
+          editBtn.addEventListener('click', () => callbacks.onOpenTeckenforklaring?.());
+          editRow.appendChild(editBtn);
+          provCard.appendChild(editRow);
+        }
+      }
+
+      paletteRoot.appendChild(provCard);
+      tabBody.appendChild(paletteRoot);
+    } else if (activePanelTab === 'objekt') {
       renderProvisionPanel(
         tabBody,
         controller,
@@ -1768,6 +2184,7 @@ export function renderStep2Rita(
     }
 
     viewportEl.dataset.tool = tool;
+    syncActiveLegendBanner();
     numBar.syncFromController();
   };
 
@@ -1783,13 +2200,42 @@ export function renderStep2Rita(
       lastSyncedRev = rev;
       planLayers = callbacks.onGraphMutated();
     }
+    const curSel = controller.getSelection();
+    if (
+      revChanged &&
+      !activeLegendId &&
+      activePanelTab === 'teckenforklaring' &&
+      curSel?.kind === 'face'
+    ) {
+      const face = controller.graph.faces.get(curSel.id);
+      if (
+        face &&
+        (face.layer === 'anvandningsomrade' || face.layer === 'egenskapsomrade') &&
+        !face.properties['katalog_uuid'] &&
+        !face.properties['beteckning'] &&
+        !face.properties['primar_beteckning']
+      ) {
+        activePanelTab = 'objekt';
+      }
+    }
     if (selChanged || revChanged) {
       lastSelectionSig = selSig;
       syncPanel();
     }
     if (controller.getDraftState().tool !== lastRenderedTool) {
       lastRenderedTool = controller.getDraftState().tool;
+      if (
+        lastRenderedTool !== 'fill_over' &&
+        lastRenderedTool !== 'rect_3click' &&
+        lastRenderedTool !== 'magic_fill' &&
+        lastRenderedTool !== 'egenskapslinje' &&
+        lastRenderedTool !== 'egenskapspunkt'
+      ) {
+        activeLegendId = null;
+        callbacks.onSelectLegendItem?.(null);
+      }
       rebuildRail();
+      syncPanel();
     }
     syncControls();
     scheduleDraw();
@@ -1848,6 +2294,26 @@ export function renderStep2Rita(
     }
   });
 
+  const hitTestPlacedLabel = (clientX: number, clientY: number): PlacedPlanLabel | null => {
+    if (!planLayerVis.plan_labels || lastPlacedLabels.length === 0) return null;
+    const rect = canvas.getBoundingClientRect();
+    const xMm = (clientX - rect.left) / CSS_PX_PER_MM;
+    const yMm = (clientY - rect.top) / CSS_PX_PER_MM;
+    const padMm = 1.8;
+    for (let i = lastPlacedLabels.length - 1; i >= 0; i--) {
+      const lbl = lastPlacedLabels[i];
+      if (
+        xMm >= lbl.box.minX - padMm &&
+        xMm <= lbl.box.maxX + padMm &&
+        yMm >= lbl.box.minY - padMm &&
+        yMm <= lbl.box.maxY + padMm
+      ) {
+        return lbl;
+      }
+    }
+    return null;
+  };
+
   // Pointer interactions on CAD canvas
   canvas.addEventListener('pointerdown', (ev) => {
     if (closeToolWheel) {
@@ -1886,8 +2352,33 @@ export function renderStep2Rita(
 
     if (ev.button !== 0) return;
 
+    const curTool = controller.getTool();
+    if ((curTool === 'select' || curTool === 'move_label') && !ev.altKey) {
+      const hitLbl = hitTestPlacedLabel(ev.clientX, ev.clientY);
+      if (hitLbl) {
+        activeLabelDrag = {
+          key: hitLbl.key,
+          pointerId: ev.pointerId,
+          startX: ev.clientX,
+          startY: ev.clientY,
+          offsetE: hitLbl.worldE - pt[0],
+          offsetN: hitLbl.worldN - pt[1],
+          moved: false,
+          downWorld: pt,
+          downMods: mods,
+        };
+        hoveredLabelKey = hitLbl.key;
+        canvas.setPointerCapture(ev.pointerId);
+        scheduleDraw();
+        return;
+      }
+      if (curTool === 'move_label') {
+        return;
+      }
+    }
+
     // In 'select' tool, Alt+drag clones selected object (Illustrator copy); regular drag pans
-    if (controller.getTool() === 'select' && !ev.altKey) {
+    if (curTool === 'select' && !ev.altKey) {
       panState = {
         pointerId: ev.pointerId,
         startX: ev.clientX,
@@ -1939,6 +2430,28 @@ export function renderStep2Rita(
     const pt = clientToWorld(ev.clientX, ev.clientY);
     callbacks.onCursorMoved(pt[1], pt[0]);
 
+    if (activeLabelDrag && activeLabelDrag.pointerId === ev.pointerId) {
+      const distPx = Math.hypot(
+        ev.clientX - activeLabelDrag.startX,
+        ev.clientY - activeLabelDrag.startY,
+      );
+      if (!activeLabelDrag.moved && distPx > (controller.getTool() === 'move_label' ? 2 : 4)) {
+        activeLabelDrag.moved = true;
+      }
+      if (activeLabelDrag.moved) {
+        localLabelPositions = {
+          ...localLabelPositions,
+          [activeLabelDrag.key]: [
+            pt[0] + activeLabelDrag.offsetE,
+            pt[1] + activeLabelDrag.offsetN,
+          ],
+        };
+        canvas.style.cursor = 'grabbing';
+        scheduleDraw();
+      }
+      return;
+    }
+
     if (panState && panState.pointerId === ev.pointerId) {
       const dxPx = ev.clientX - panState.startX;
       const dyPx = ev.clientY - panState.startY;
@@ -1955,6 +2468,19 @@ export function renderStep2Rita(
         scheduleDraw();
         return;
       }
+    }
+
+    if (controller.getTool() === 'select' || controller.getTool() === 'move_label') {
+      const hoverHit = hitTestPlacedLabel(ev.clientX, ev.clientY);
+      const nextKey = hoverHit?.key ?? null;
+      if (nextKey !== hoveredLabelKey) {
+        hoveredLabelKey = nextKey;
+        canvas.style.cursor = nextKey ? 'move' : '';
+        scheduleDraw();
+      }
+    } else if (hoveredLabelKey) {
+      hoveredLabelKey = null;
+      canvas.style.cursor = '';
     }
 
     const pType =
@@ -2010,6 +2536,28 @@ export function renderStep2Rita(
   });
 
   const endPointer = (ev: PointerEvent, isCancel: boolean): void => {
+    if (activeLabelDrag && activeLabelDrag.pointerId === ev.pointerId) {
+      const drag = activeLabelDrag;
+      activeLabelDrag = null;
+      canvas.style.cursor = hoveredLabelKey ? 'move' : '';
+      if (canvas.hasPointerCapture(ev.pointerId)) {
+        canvas.releasePointerCapture(ev.pointerId);
+      }
+      if (drag.moved && !isCancel) {
+        callbacks.onLabelPositionsChanged?.({ ...localLabelPositions });
+        if (controller.getTool() === 'move_label') {
+          lastToolOptionsKey = '';
+          syncToolOptionsBar();
+        }
+        scheduleDraw();
+      } else if (!isCancel && controller.getTool() === 'select') {
+        controller.pointerDown(drag.downWorld, meterPerPx(), drag.downMods);
+        controller.pointerUp(drag.downWorld, meterPerPx(), drag.downMods);
+        syncPanel();
+      }
+      return;
+    }
+
     if (panState && panState.pointerId === ev.pointerId) {
       const ps = panState;
       panState = null;
@@ -2049,6 +2597,20 @@ export function renderStep2Rita(
   canvas.addEventListener('pointercancel', (ev) => endPointer(ev, true));
 
   canvas.addEventListener('dblclick', (ev) => {
+    if (controller.getTool() === 'select' || controller.getTool() === 'move_label') {
+      const hitLbl = hitTestPlacedLabel(ev.clientX, ev.clientY);
+      if (hitLbl && hitLbl.isCustom) {
+        ev.preventDefault();
+        const next = { ...localLabelPositions };
+        delete next[hitLbl.key];
+        localLabelPositions = next;
+        callbacks.onLabelPositionsChanged?.(next);
+        lastToolOptionsKey = '';
+        syncToolOptionsBar();
+        scheduleDraw();
+        return;
+      }
+    }
     if (controller.getDraftState().draftPoints.length >= 2) {
       ev.preventDefault();
       controller.confirmDraft();

@@ -148,8 +148,8 @@ test('F4 offline Edge E2E: new plan -> draw plangräns -> Fyll yta B & GATA -> h
   await page.screenshot({ path: STEP2_SCREENSHOT_PATH });
   expect(fs.existsSync(STEP2_SCREENSHOT_PATH)).toBe(true);
 
-  // 8. Go to Step 3 (Granska) and verify 0 errors + green traffic light + 1-to-1 sync
-  await page.locator('[data-step="3"]').click();
+  // 8. Go to Step 4 (Granska) and verify 0 errors + green traffic light + 1-to-1 sync
+  await page.locator('[data-step="4"]').click();
   const traffic = page.locator('[data-testid="validation-traffic-light"]');
   await expect(traffic).toBeVisible();
   const issueText = await page.locator('[data-testid="validation-issues-list"]').innerText();
@@ -162,8 +162,8 @@ test('F4 offline Edge E2E: new plan -> draw plangräns -> Fyll yta B & GATA -> h
   await page.screenshot({ path: SCREENSHOT_PATH });
   expect(fs.existsSync(SCREENSHOT_PATH)).toBe(true);
 
-  // 9. Go back to Step 2 and Save .gpkg
-  await page.locator('[data-step="2"]').click();
+  // 9. Go back to Step 3 (Rita plan) and Save .gpkg
+  await page.locator('[data-step="3"]').click();
   await expect(page.locator('[data-testid="save-gpkg-btn"]')).toBeVisible();
   const downloadPromise = page.waitForEvent('download');
   await page.locator('[data-testid="save-gpkg-btn"]').click();
@@ -222,7 +222,7 @@ test('F4 offline Edge E2E: new plan -> draw plangräns -> Fyll yta B & GATA -> h
   await expect(summaryCard).toContainText('Godkänd');
   await expect(summaryCard).toContainText('Synkroniserad (1-till-1) (4/4)');
 
-  await page.locator('[data-step="3"]').click();
+  await page.locator('[data-step="4"]').click();
   const reloadedTraffic = page.locator('[data-testid="validation-traffic-light"]');
   await expect(reloadedTraffic).toHaveAttribute('data-status', 'green');
   await expect(reloadedTraffic).toContainText('Fel: 0');

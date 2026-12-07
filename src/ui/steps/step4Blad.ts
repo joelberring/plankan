@@ -34,6 +34,7 @@ import {
 import {
   getFilteredGkSublayerFeatures,
   type GrundkartaLayerRenderItem,
+  type LabelPositionOverrides,
 } from '../../render/mapView';
 import {
   exportIllustrationsplanPdfBytes,
@@ -68,6 +69,7 @@ export interface Step4State {
   readonly sheetConfig: SheetLayoutConfig;
   readonly displayOptions: SheetDisplayOptions;
   readonly collapsedPanelSections?: Set<string>;
+  readonly labelPositions?: LabelPositionOverrides;
   readonly feedback: { kind: 'ok' | 'err'; message: string } | null;
   readonly activeTab?: Step4TabId;
   readonly illustrationStyleId?: string;
@@ -550,7 +552,9 @@ export function renderStep4Blad(
         previewCanvas.height = Math.round(cssH * dpr);
         previewZoomCtl.setBaseSize(cssW, cssH);
 
-        renderSheetToCanvas(previewCanvas, model, latest.project, gkItems, cssPxPerMm * dpr);
+        renderSheetToCanvas(previewCanvas, model, latest.project, gkItems, cssPxPerMm * dpr, {
+          labelPositions: state.labelPositions,
+        });
       };
 
       let isExporting = false;
@@ -568,7 +572,9 @@ export function renderStep4Blad(
         try {
           const latest = buildPlanProjectForSheet(state.planDoc);
           const model = createSbkSheetModel(latest.project, currentConfig, currentDisplay);
-          const bytes = await exportPlankartaPdfBytes(model, latest.project, gkItems);
+          const bytes = await exportPlankartaPdfBytes(model, latest.project, gkItems, {
+            labelPositions: state.labelPositions,
+          });
           const filename = `${baseName}_${model.pageFormatLabel}_${currentConfig.orientation}.pdf`;
           await saveBinaryFile(bytes, filename, 'PDF-dokument', '.pdf');
           callbacks.onFeedback({

@@ -46,7 +46,7 @@ test.describe('Startvy E2E', () => {
     await expect(page.getByTestId('start-open-gpkg-btn')).toBeVisible();
     await expect(page.getByTestId('start-open-grundkarta-btn')).toBeVisible();
 
-    // Click "Ny plan" from start view -> opens kommun dialog -> confirm -> Step 2 active
+    // Click "Ny plan" from start view -> opens kommun dialog -> confirm -> Step 2 Teckenförklaring active
     await page.getByTestId('start-new-plan-btn').click();
     const kommunDialog = page.getByTestId('kommun-dialog');
     await expect(kommunDialog).toBeVisible();
@@ -54,7 +54,7 @@ test.describe('Startvy E2E', () => {
     await page.getByTestId('new-plan-crs-select').selectOption('EPSG:3011');
     await page.getByTestId('kommun-confirm-btn').click();
     await expect(kommunDialog).toHaveCount(0);
-    await expect(page.getByTestId('cad-tool-rail')).toBeVisible();
+    await expect(page.getByTestId('legend-catalog-browser')).toBeVisible();
 
     // Return to Step 1 Underlag and confirm start-view stays hidden
     await page.locator('nav[aria-label="Arbetssteg"] button[data-step="1"]').click();
@@ -154,7 +154,7 @@ test.describe('Startvy E2E', () => {
     await page.getByTestId('kommun-select').selectOption('0180');
     await page.getByTestId('new-plan-crs-select').selectOption('EPSG:3011');
     await page.getByTestId('kommun-confirm-btn').click();
-    await expect(page.getByTestId('cad-tool-rail')).toBeVisible();
+    await expect(page.getByTestId('legend-catalog-browser')).toBeVisible();
 
     // 2. Return to Step 1 and import fixtures/demo/test_stockholm.dxf
     await page.locator('nav[aria-label="Arbetssteg"] button[data-step="1"]').click();

@@ -13,6 +13,8 @@ export interface PlanDraftRecord {
   sheetConfig?: Record<string, unknown>;
   sheetDisplayOptions?: Record<string, string | boolean | undefined>;
   graphState?: unknown;
+  planLegend?: unknown;
+  labelPositions?: Record<string, readonly [number, number]>;
 }
 
 export interface GrundkartaCacheRecord {

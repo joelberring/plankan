@@ -12,6 +12,7 @@ import type { MapPainter } from '../render/mapPainter';
 import {
   renderMapToPainter,
   type GrundkartaLayerRenderItem,
+  type LabelPositionOverrides,
   type MapViewport,
 } from '../render/mapView';
 import { embedArimoFontSet, PdfBackend, PT_PER_MM } from '../render/pdfBackend';
@@ -24,6 +25,7 @@ export interface SheetRenderOptions {
   readonly showGridLabels?: boolean;
   readonly showPlanLabels?: boolean;
   readonly showGrundkartaLabels?: boolean;
+  readonly labelPositions?: LabelPositionOverrides;
 }
 
 function drawVectorArrowAndNorr(
@@ -917,6 +919,7 @@ export function renderSheetToPainter(
       showGridLabels: options.showGridLabels ?? true,
       showPlanLabels: options.showPlanLabels ?? true,
       showGrundkartaLabels: options.showGrundkartaLabels ?? true,
+      labelPositions: options.labelPositions,
     },
     mapVp,
   );

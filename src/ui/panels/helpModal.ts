@@ -1,7 +1,7 @@
 import { createElement, HelpCircle, X } from 'lucide';
 import { I18N_SV } from '../i18n-sv';
 
-export type HelpStepId = 1 | 2 | 3 | 4 | 5;
+export type HelpStepId = 1 | 2 | 3 | 4 | 5 | 6;
 
 interface StepHelpEntry {
   readonly title: string;
@@ -21,18 +21,27 @@ const STEP_HELP: Record<HelpStepId, StepHelpEntry> = {
     ],
   },
   2: {
-    title: 'Steg 2 — Rita plan',
+    title: 'Steg 2 — Teckenförklaring',
     summary:
-      'Skapa en ny detaljplan eller rita och redigera plangräns, användningsområden, egenskapsytor, bågar, linjer och punkter med exakt CAD-precision.',
+      'Välj planens användnings-, egenskaps- och administrativa bestämmelser ur Boverkets katalog sorterad på kategorier och bygg planens teckenförklaring.',
     bullets: [
-      'Planområdet delas upp utan luckor eller överlapp via gemensamma topologiska kanter.',
-      'Använd OSNAP-panelen (F3), OTRACK-spårpunkter (F11 / T), M2P (Shift+M), Orto (F8) och Polär spårning (F10) för AutoCAD-/Illustrator-precision.',
-      'Mät sträckor och slutna areor med Mätverktyget (M), runda/fasa hörn med Avrunda/Avfasa, slå ihop grannytor och transformera objekt (även Alt-dra kopia).',
-      'Koppla aktiva planbestämmelser från Boverkets Planbestämmelsekatalog (Release 7) och redigera planegenskaper till höger.',
+      'Bläddra eller sök bland 671 aktiva bestämmelser under Användning, Egenskapsbestämmelser (t.ex. Utformning, Skydd mot störningar, Höjd) och Administrativa.',
+      'Bestämmelser med värden (t.ex. nockhöjd h₁) fylls i direkt innan de läggs till i planens teckenförklaring till höger.',
+      'Klicka sedan på «Rita på kartan →» för att rita områden direkt utifrån symbolerna i teckenförklaringen.',
     ],
   },
   3: {
-    title: 'Steg 3 — Granska',
+    title: 'Steg 3 — Rita plan',
+    summary:
+      'Rita plangräns och klicka på en symbol i teckenförklaringen till höger för att rita ytor, linjer eller punkter med exakt CAD-precision.',
+    bullets: [
+      'Under fliken «Teckenförklaring» klickar du på t.ex. B, GATA eller Prickmark och ritar direkt — överlapp klipps bort automatiskt för användningsytor.',
+      'Dra beteckningar (B, GATA, h₁) direkt på kartan eller med verktyget «Flytta text» för manuell placering; dubbelklicka för att återställa.',
+      'Använd OSNAP (F3), OTRACK (F11 / T), Orto (F8) och Polär spårning (F10) för AutoCAD-/Illustrator-precision.',
+    ],
+  },
+  4: {
+    title: 'Steg 4 — Granska',
     summary:
       'Kontrollera planens PBL- och NGP v4.1-krav innan export: täckning utan luckor/överlapp, 1-till-1-tabell, genomförandetid och metadata.',
     bullets: [
@@ -40,8 +49,8 @@ const STEP_HELP: Record<HelpStepId, StepHelpEntry> = {
       'Alla fel (röd ikon) bör vara 0 innan slutlig leverans i NGP v4.1.',
     ],
   },
-  4: {
-    title: 'Steg 4 — Blad (Plankarta, Illustrationsplan, Volymstudie & Solstudie)',
+  5: {
+    title: 'Steg 5 — Blad (Plankarta, Illustrationsplan, Volymstudie & Solstudie)',
     summary:
       'Förhandsgranska, stilsätt och exportera ritningsblad i skala 1:200–1:5000 samt kompletterande underlag.',
     bullets: [
@@ -51,8 +60,8 @@ const STEP_HELP: Record<HelpStepId, StepHelpEntry> = {
       'Solstudie: välj datum, klockslag (svensk tid) och befintliga byggnadshöjder eller rivning och exportera vektor-PDF.',
     ],
   },
-  5: {
-    title: 'Steg 5 — Leverera',
+  6: {
+    title: 'Steg 6 — Leverera',
     summary:
       'Samlad leveransvy för färdig detaljplan: kontrollera beredskap, spara GeoPackage-filer, ritningsblad, NGP v4.1 GeoJSON eller komplett leveranspaket (.zip).',
     bullets: [

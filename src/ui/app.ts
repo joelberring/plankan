@@ -71,10 +71,20 @@ import {
   type VolumeSnapshotOptions,
   type VolumeSnapshotResult,
 } from '../three/volumeScene';
+import { BoverketCatalog } from '../engine';
+import type { LabelPositionOverrides } from '../render/mapView';
 import { getSwedishLayerLabel, I18N_SV } from './i18n-sv';
+import {
+  buildFeaturePropsFromLegendItem,
+  createDefaultStarterLegend,
+  derivePlanLegendFromLayers,
+  legendSignature,
+  type PlanLegendItem,
+} from './legend/planLegend';
 import { renderHelpModal } from './panels/helpModal';
 import type { GrundkartaLayerState } from './panels/layerPanel';
 import { renderStep1Underlag } from './steps/step1Underlag';
+import { renderStep2Teckenforklaring } from './steps/step2Teckenforklaring';
 import { renderStep2Rita } from './steps/step2Rita';
 import { renderStep3Granska } from './steps/step3Granska';
 import {
@@ -129,7 +139,7 @@ interface WindowWithRefHelper extends Window {
   __planverktygetExportDeliveryZip?: () => Promise<Uint8Array>;
 }
 
-export type StepId = 1 | 2 | 3 | 4 | 5;
+export type StepId = 1 | 2 | 3 | 4 | 5 | 6;
 
 export interface AppState {
   activeStep: StepId;
@@ -162,6 +172,9 @@ export interface AppState {
   isPanelCollapsed: boolean;
   isUnderlagDetailCollapsed: boolean;
   collapsedPanelSections: Set<string>;
+  planLegend: PlanLegendItem[];
+  activeLegendItemId: string | null;
+  labelPositions: LabelPositionOverrides;
   pendingDraft: PlanDraftRecord | null;
   feedback: { kind: 'ok' | 'err'; message: string; step?: StepId } | null;
 }
@@ -293,6 +306,9 @@ export class PlanverktygetApp {
       isPanelCollapsed: false,
       isUnderlagDetailCollapsed: false,
       collapsedPanelSections: new Set<string>(),
+      planLegend: [],
+      activeLegendItemId: null,
+      labelPositions: {},
       pendingDraft: null,
       feedback: null,
     };
@@ -378,6 +394,26 @@ export class PlanverktygetApp {
         this.syncControllerToPlanDoc();
       }
 
+      const derivedLegend = derivePlanLegendFromLayers(
+        gpkgLayersToEngineLayers(doc.layers),
+        BoverketCatalog.load(),
+      );
+      if (Array.isArray(draft.planLegend)) {
+        const seenSigs = new Set(derivedLegend.map((i) => legendSignature(i)));
+        for (const raw of draft.planLegend as PlanLegendItem[]) {
+          if (raw && typeof raw === 'object' && typeof raw.beteckning === 'string') {
+            const sig = legendSignature(raw);
+            if (!seenSigs.has(sig)) {
+              seenSigs.add(sig);
+              derivedLegend.push(raw);
+            }
+          }
+        }
+      }
+      this.state.planLegend = derivedLegend;
+      this.state.activeLegendItemId = null;
+      this.state.labelPositions = draft.labelPositions ? { ...draft.labelPositions } : {};
+
       const bounds = computePlanBounds(gpkgLayersToEngineLayers(doc.layers));
       if (bounds) {
         const cx = 0.5 * (bounds[0] + bounds[2]);
@@ -408,7 +444,7 @@ export class PlanverktygetApp {
       const dt = new Date(draft.savedAt);
       this.state.savedAt = Number.isFinite(dt.getTime()) ? formatTimeHHMM(dt) : null;
       if (this.state.activeStep === 1 && this.cadController.graph.faces.size > 0) {
-        this.state.activeStep = 2;
+        this.state.activeStep = 3;
       }
       this.state.feedback = {
         kind: 'ok',
@@ -478,6 +514,8 @@ export class PlanverktygetApp {
         planMeta: { ...(this.state.planMetadata as unknown as Record<string, string | number | null>) },
         sheetConfig: { ...(this.state.sheetConfig as unknown as Record<string, unknown>) },
         sheetDisplayOptions: { ...(this.state.sheetDisplayOptions as Record<string, string | boolean | undefined>) },
+        planLegend: this.state.planLegend,
+        labelPositions: this.state.labelPositions,
       });
       if (ok) {
         this.updateStatusSaved(formatTimeHHMM(new Date()));
@@ -505,7 +543,7 @@ export class PlanverktygetApp {
         buildingHeightById: { ...(saved.buildingHeightById ?? {}) },
         demolishedBuildingIds: [...(saved.demolishedBuildingIds ?? [])],
       };
-      if (this.state.activeStep === 4 && this.state.step4Tab === 'solstudie') {
+      if (this.state.activeStep === 5 && this.state.step4Tab === 'solstudie') {
         this.render();
       }
     } catch {
@@ -813,12 +851,15 @@ export class PlanverktygetApp {
     this.state.planDoc = createEmptyPlanGpkg(choice.crs);
     this.state.planFileName = 'ny_detaljplan.gpkg';
     this.state.focusedIssue = null;
+    this.state.planLegend = [];
+    this.state.activeLegendItemId = null;
+    this.state.labelPositions = {};
     this.cadController = new DrawController(new PlanarGraph(), this.collectGrundkartaFeatures());
     this.state.pendingDraft = null;
     this.state.activeStep = 2;
     this.state.feedback = {
       kind: 'ok',
-      message: 'Ny tom detaljplan skapad. Börja med att rita plangräns eller använd Rektangel / Fyll yta.',
+      message: 'Ny tom detaljplan skapad. Välj bestämmelser till teckenförklaringen och klicka sedan «Rita på kartan».',
       step: 2,
     };
     this.scheduleDraftSave();
@@ -840,6 +881,12 @@ export class PlanverktygetApp {
           planGpkgBytes: bytes,
           fileName: outName,
           savedAt: new Date().toISOString(),
+          crs: this.state.crs,
+          planMeta: { ...(this.state.planMetadata as unknown as Record<string, string | number | null>) },
+          sheetConfig: { ...(this.state.sheetConfig as unknown as Record<string, unknown>) },
+          sheetDisplayOptions: { ...(this.state.sheetDisplayOptions as Record<string, string | boolean | undefined>) },
+          planLegend: this.state.planLegend,
+          labelPositions: this.state.labelPositions,
         });
         this.render();
       }
@@ -1487,6 +1534,12 @@ export class PlanverktygetApp {
               this.state.cursorCoord = { n: cy, e: cx };
             }
             this.rebuildControllerFromPlanDoc(doc);
+            this.state.planLegend = derivePlanLegendFromLayers(
+              gpkgLayersToEngineLayers(doc.layers),
+              BoverketCatalog.load(),
+            );
+            this.state.activeLegendItemId = null;
+            this.state.labelPositions = {};
             const loadedKod = this.state.planMetadata?.kommunkod ?? null;
             this.state.sheetConfig = {
               ...this.state.sheetConfig,
@@ -1509,6 +1562,8 @@ export class PlanverktygetApp {
               planMeta: { ...(this.state.planMetadata as unknown as Record<string, string | number | null>) },
               sheetConfig: { ...(this.state.sheetConfig as unknown as Record<string, unknown>) },
               sheetDisplayOptions: { ...(this.state.sheetDisplayOptions as Record<string, string | boolean | undefined>) },
+              planLegend: this.state.planLegend,
+              labelPositions: this.state.labelPositions,
             });
             this.render();
           },
@@ -1523,6 +1578,8 @@ export class PlanverktygetApp {
               planMeta: { ...(this.state.planMetadata as unknown as Record<string, string | number | null>) },
               sheetConfig: { ...(this.state.sheetConfig as unknown as Record<string, unknown>) },
               sheetDisplayOptions: { ...(this.state.sheetDisplayOptions as Record<string, string | boolean | undefined>) },
+              planLegend: this.state.planLegend,
+              labelPositions: this.state.labelPositions,
             });
             this.render();
           },
@@ -1601,6 +1658,76 @@ export class PlanverktygetApp {
         },
       );
     } else if (this.state.activeStep === 2) {
+      const planLayers = this.state.planDoc
+        ? gpkgLayersToEngineLayers(this.state.planDoc.layers)
+        : emptyPlanLayersMap();
+      this.cleanupActiveStep = renderStep2Teckenforklaring(
+        railEl,
+        stageEl,
+        panelEl,
+        {
+          planLegend: this.state.planLegend,
+          planLayers,
+          profileId: this.state.sheetConfig.profileId,
+          hasPlan: this.state.planDoc !== null,
+          feedback: this.feedbackForStep(2),
+        },
+        {
+          onAddLegendItem: (item) => {
+            this.state.planLegend = [...this.state.planLegend, item];
+            if (item.isPlanWide && item.targetLayer === 'administrativ_bestammelse') {
+              const props = buildFeaturePropsFromLegendItem(item);
+              this.cadController.recordMutation(`Lägg till ${item.beteckning || 'administrativ bestämmelse'}`, () => {
+                this.cadController.graph.addAdminFeature(props, null);
+                return true;
+              });
+              this.syncControllerToPlanDoc();
+            }
+            this.scheduleDraftSave();
+            this.render();
+          },
+          onRemoveLegendItem: (id) => {
+            const removed = this.state.planLegend.find((i) => i.id === id);
+            this.state.planLegend = this.state.planLegend.filter((i) => i.id !== id);
+            if (this.state.activeLegendItemId === id) {
+              this.state.activeLegendItemId = null;
+            }
+            if (removed?.isPlanWide) {
+              for (const af of Array.from(this.cadController.graph.adminFeatures.values())) {
+                if (
+                  af.geometry === null &&
+                  String(af.properties['katalog_uuid'] ?? '') === removed.katalogUuid &&
+                  String(af.properties['formulering'] ?? '') === removed.formulering
+                ) {
+                  this.cadController.graph.deleteAdminFeature(af.id);
+                }
+              }
+              this.syncControllerToPlanDoc();
+            }
+            this.scheduleDraftSave();
+            this.render();
+          },
+          onAddStarterLegend: () => {
+            const starters = createDefaultStarterLegend(BoverketCatalog.load());
+            const existing = new Set(this.state.planLegend.map((i) => legendSignature(i)));
+            const added = starters.filter((s) => !existing.has(legendSignature(s)));
+            if (added.length > 0) {
+              this.state.planLegend = [...this.state.planLegend, ...added];
+              this.scheduleDraftSave();
+            }
+            this.render();
+          },
+          onGoToRita: () => {
+            this.state.activeStep = 3;
+            this.render();
+          },
+          onCreateNewPlan: () => {
+            this.state.kommunDialog = { mode: 'new' };
+            this.render();
+          },
+        },
+      );
+    } else if (this.state.activeStep === 3) {
       if (this.gkSnapDirty) {
         this.gkSnapDirty = false;
         this.cadController.setGrundkartaFeatures(this.collectGrundkartaFeatures());
@@ -1621,6 +1748,9 @@ export class PlanverktygetApp {
           grundkartaLayerStates: this.state.grundkartaLayers,
           collapsedGkGroups: this.state.collapsedGkGroups,
           collapsedPanelSections: this.state.collapsedPanelSections,
+          planLegend: this.state.planLegend,
+          activeLegendItemId: this.state.activeLegendItemId,
+          labelPositions: this.state.labelPositions,
           viewCenter: this.state.viewCenter,
           viewOrigin: this.state.viewOrigin,
           scaleDenominator: this.state.scaleDenominator,
@@ -1641,13 +1771,19 @@ export class PlanverktygetApp {
                         : 'info',
                 }
               : null,
-          feedback: this.feedbackForStep(2),
+          feedback: this.feedbackForStep(3),
           isModalOpen: () => this.state.isOmModalOpen || this.state.isHelpModalOpen,
         },
         {
           onGraphMutated: () => {
             this.state.focusedIssue = null;
             const layers = this.syncControllerToPlanDoc();
+            const derived = derivePlanLegendFromLayers(layers, BoverketCatalog.load());
+            const existingSigs = new Set(this.state.planLegend.map((i) => legendSignature(i)));
+            const newlyDrawn = derived.filter((d) => !existingSigs.has(legendSignature(d)));
+            if (newlyDrawn.length > 0) {
+              this.state.planLegend = [...this.state.planLegend, ...newlyDrawn];
+            }
             this.scheduleDraftSave();
             return layers;
           },
@@ -1680,9 +1816,30 @@ export class PlanverktygetApp {
             this.state.planDoc
               ? gpkgLayersToEngineLayers(this.state.planDoc.layers)
               : emptyPlanLayersMap(),
+          onSelectLegendItem: (id) => {
+            this.state.activeLegendItemId = id;
+          },
+          onAddStarterLegend: () => {
+            const starters = createDefaultStarterLegend(BoverketCatalog.load());
+            const existing = new Set(this.state.planLegend.map((i) => legendSignature(i)));
+            const added = starters.filter((s) => !existing.has(legendSignature(s)));
+            if (added.length > 0) {
+              this.state.planLegend = [...this.state.planLegend, ...added];
+              this.scheduleDraftSave();
+            }
+            this.render();
+          },
+          onOpenTeckenforklaring: () => {
+            this.state.activeStep = 2;
+            this.render();
+          },
+          onLabelPositionsChanged: (next) => {
+            this.state.labelPositions = { ...next };
+            this.scheduleDraftSave();
+          },
         },
       );
-    } else if (this.state.activeStep === 3) {
+    } else if (this.state.activeStep === 4) {
       const planLayers = this.state.planDoc
         ? gpkgLayersToEngineLayers(this.state.planDoc.layers)
         : emptyPlanLayersMap();
@@ -1704,6 +1861,7 @@ export class PlanverktygetApp {
           viewOrigin: this.state.viewOrigin,
           scaleDenominator: this.state.scaleDenominator,
           focusedIssue: this.state.focusedIssue,
+          labelPositions: this.state.labelPositions,
         },
         {
           onFocusIssue: (issue) => {
@@ -1716,11 +1874,11 @@ export class PlanverktygetApp {
           onOpenInEditor: (issue) => {
             this.state.focusedIssue = issue;
             this.selectIssueObjectInController(issue);
-            this.state.activeStep = 2;
+            this.state.activeStep = 3;
             this.render();
           },
           onGoToBlad: () => {
-            this.state.activeStep = 4;
+            this.state.activeStep = 5;
             this.render();
           },
           onRevalidate: () => {
@@ -1728,7 +1886,7 @@ export class PlanverktygetApp {
           },
         },
       );
-    } else if (this.state.activeStep === 4) {
+    } else if (this.state.activeStep === 5) {
       this.cleanupActiveStep = renderStep4Blad(
         railEl,
         stageEl,
@@ -1741,7 +1899,8 @@ export class PlanverktygetApp {
           sheetConfig: this.state.sheetConfig,
           displayOptions: this.state.sheetDisplayOptions,
           collapsedPanelSections: this.state.collapsedPanelSections,
-          feedback: this.feedbackForStep(4),
+          labelPositions: this.state.labelPositions,
+          feedback: this.feedbackForStep(5),
           activeTab: this.state.step4Tab,
           illustrationStyleId: this.state.illustrationStyleId,
           volumeStyleId: this.state.volumeStyleId,
@@ -1767,7 +1926,7 @@ export class PlanverktygetApp {
             this.scheduleDraftSave();
           },
           onFeedback: (feedback) => {
-            this.state.feedback = feedback ? { ...feedback, step: 4 } : null;
+            this.state.feedback = feedback ? { ...feedback, step: 5 } : null;
             this.render();
           },
           onTabChanged: (tab) => {
@@ -1798,7 +1957,7 @@ export class PlanverktygetApp {
           },
         },
       );
-    } else if (this.state.activeStep === 5) {
+    } else if (this.state.activeStep === 6) {
       this.cleanupActiveStep = renderStep5Leverera(
         railEl,
         stageEl,
@@ -1817,15 +1976,16 @@ export class PlanverktygetApp {
           solstudieDates: this.state.solstudieDates,
           solstudieHours: this.state.solstudieHours,
           solstudieOverrides: this.state.solstudieOverrides,
-          feedback: this.feedbackForStep(5),
+          labelPositions: this.state.labelPositions,
+          feedback: this.feedbackForStep(6),
         },
         {
           onGoToGranska: () => {
-            this.state.activeStep = 3;
+            this.state.activeStep = 4;
             this.render();
           },
           onFeedback: (feedback) => {
-            this.state.feedback = feedback ? { ...feedback, step: 5 } : null;
+            this.state.feedback = feedback ? { ...feedback, step: 6 } : null;
             this.render();
           },
           onPlanSaved: (fileName, savedBytes) => {
@@ -1839,6 +1999,8 @@ export class PlanverktygetApp {
               planMeta: { ...(this.state.planMetadata as unknown as Record<string, string | number | null>) },
               sheetConfig: { ...(this.state.sheetConfig as unknown as Record<string, unknown>) },
               sheetDisplayOptions: { ...(this.state.sheetDisplayOptions as Record<string, string | boolean | undefined>) },
+              planLegend: this.state.planLegend,
+              labelPositions: this.state.labelPositions,
             });
           },
         },

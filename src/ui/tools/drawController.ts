@@ -89,6 +89,7 @@ export type CadTool =
   | 'chamfer'
   | 'split_edge'
   | 'transform'
+  | 'move_label'
   | 'measure'
   | 'delete';
 
@@ -118,6 +119,7 @@ export const CAD_TOOL_LABELS_SV: Readonly<Record<CadTool, string>> = {
   chamfer: 'Avfasa',
   split_edge: 'Dela linje',
   transform: 'Flytta / Kopiera / Rotera / Spegla',
+  move_label: 'Flytta text',
   measure: 'Mät',
   delete: 'Ta bort',
 };
@@ -145,6 +147,8 @@ export const CAD_TOOL_HINTS_SV: Readonly<Record<CadTool, string>> = {
   chamfer: 'Avfasa: Klicka två mötande kanter för att fasa av hörnet med valt avstånd D (m).',
   split_edge: 'Dela linje: Klicka på en kantlinje där den ska delas i två separata segment.',
   transform: 'Transformera: Klicka ett objekt, välj Flytta/Kopiera/Rotera/Spegla ovan och följ anvisningen.',
+  move_label:
+    'Flytta text: Dra en beteckning på kartan för att flytta den manuellt. Dubbelklicka på en flyttad text för att återställa.',
   measure: 'Mät (M): Klicka 2+ punkter för sträcka, total längd, bäring och sluten area (ändrar inte planen).',
   delete: 'Ta bort: Klicka på en yta, linje eller punkt som ska tas bort (Ångra med Ctrl+Z).',
 };
@@ -268,6 +272,7 @@ export class DrawController {
   private defaultFillProps: FeatureProperties = {};
   private defaultLineProps: FeatureProperties = {};
   private defaultPointProps: FeatureProperties = {};
+  private fillOverClipsSameLayer = true;
 
   private draftPoints: Coord2D[] = [];
   private cursorPoint: Coord2D | null = null;
@@ -378,6 +383,9 @@ export class DrawController {
     const prevSel = this.selection;
     this.cancel();
     this.tool = tool;
+    if (tool === 'fill_over') {
+      this.fillOverClipsSameLayer = true;
+    }
     this.statusMessage = null;
     if (
       tool === 'transform' &&
@@ -663,12 +671,29 @@ export class DrawController {
     this.defaultFillProps = { ...props };
   }
 
+  public setFillOverClipsSameLayer(clips: boolean): void {
+    this.fillOverClipsSameLayer = clips;
+  }
+
   public setLineProperties(props: FeatureProperties): void {
     this.defaultLineProps = { ...props };
   }
 
   public setPointProperties(props: FeatureProperties): void {
     this.defaultPointProps = { ...props };
+  }
+
+  private freshFeatureProps(template: FeatureProperties): FeatureProperties {
+    if (Object.keys(template).length === 0) return {};
+    const out: FeatureProperties = { ...template };
+    if ('objekt_uuid' in out || Object.keys(out).length > 0) {
+      const uid =
+        typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function'
+          ? globalThis.crypto.randomUUID()
+          : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`;
+      (out as Record<string, unknown>).objekt_uuid = uid;
+    }
+    return out;
   }
 
   public getSelection(): CadSelection | null {
@@ -1428,7 +1453,7 @@ export class DrawController {
           this.targetPointLayer,
           pt[0],
           pt[1],
-          this.defaultPointProps,
+          this.freshFeatureProps(this.defaultPointProps),
         );
         this.selection = { kind: 'point', id };
         this.statusMessage = { kind: 'info', text: 'Egenskapspunkt placerad.' };
@@ -1523,7 +1548,7 @@ export class DrawController {
             this.rectTargetLayer,
             rect,
             [],
-            this.defaultFillProps,
+            this.freshFeatureProps(this.defaultFillProps),
             ROLE_BY_FACE_LAYER[this.rectTargetLayer],
           );
           this.selection = { kind: 'face', id: fid };
@@ -2156,7 +2181,7 @@ export class DrawController {
         this.graph,
         pt,
         this.targetFillLayer,
-        properties,
+        this.freshFeatureProps(properties),
         tol,
         true,
       );
@@ -2258,7 +2283,7 @@ export class DrawController {
               this.rectTargetLayer,
               rect,
               [],
-              this.defaultFillProps,
+              this.freshFeatureProps(this.defaultFillProps),
               ROLE_BY_FACE_LAYER[this.rectTargetLayer],
             );
             this.selection = { kind: 'face', id: fid };
@@ -2277,7 +2302,7 @@ export class DrawController {
           this.targetPointLayer,
           parsed.point[0],
           parsed.point[1],
-          this.defaultPointProps,
+          this.freshFeatureProps(this.defaultPointProps),
         );
         this.selection = { kind: 'point', id };
         return true;
@@ -2349,7 +2374,7 @@ export class DrawController {
       const pts = [...this.draftPoints];
       this.draftPoints = [];
       const role: BoundaryRole = this.tool;
-      const props = this.tool === 'egenskapslinje' ? this.defaultLineProps : {};
+      const props = this.tool === 'egenskapslinje' ? this.freshFeatureProps(this.defaultLineProps) : {};
       const toolLabel = CAD_TOOL_LABELS_SV[this.tool];
       return this.recordMutation(`Rita ${toolLabel}`, () => {
         const ids = this.graph.addEdge(pts, [role], props, {
@@ -2416,12 +2441,26 @@ export class DrawController {
       const pts = [...this.draftPoints];
       this.draftPoints = [];
       return this.recordMutation('Fyll över', () => {
+        const props = this.freshFeatureProps(this.defaultFillProps);
+        if (!this.fillOverClipsSameLayer) {
+          const closed = ensureClosedRing(pts);
+          const fid = this.graph.addFace(
+            this.targetFillLayer,
+            closed,
+            [],
+            props,
+            ROLE_BY_FACE_LAYER[this.targetFillLayer],
+          );
+          this.selection = { kind: 'face', id: fid };
+          this.statusMessage = { kind: 'info', text: 'Egenskapsyta ritad.' };
+          return true;
+        }
         const fo = fillOverArea(
           this.graph,
           this.targetFillLayer,
           pts,
           [],
-          this.defaultFillProps,
+          props,
         );
         this.selection = { kind: 'face', id: fo.createdFaceId };
         this.statusMessage = { kind: 'info', text: 'Yta ritad (eventuella överlapp klippta).' };

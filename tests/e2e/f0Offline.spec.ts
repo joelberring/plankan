@@ -50,13 +50,14 @@ test('F0 offline single-file HTML in Edge: 0 network calls, Swedish 5-step UI, A
 
   await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
 
-  // Verify all 5 Swedish steps render
+  // Verify all 6 Swedish steps render
   for (const [id, label] of [
     ['1', /1\s*Underlag/],
-    ['2', /2\s*Rita plan/],
-    ['3', /3\s*Granska/],
-    ['4', /4\s*Blad/],
-    ['5', /5\s*Leverera/],
+    ['2', /2\s*Teckenförklaring/],
+    ['3', /3\s*Rita plan/],
+    ['4', /4\s*Granska/],
+    ['5', /5\s*Blad/],
+    ['6', /6\s*Leverera/],
   ] as const) {
     const stepBtn = page.locator(`nav[aria-label="Arbetssteg"] button[data-step="${id}"]`);
     await expect(stepBtn).toBeVisible();

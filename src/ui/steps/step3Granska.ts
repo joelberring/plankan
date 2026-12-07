@@ -24,6 +24,7 @@ import {
   renderMapToPainter,
   type CadOverlayInput,
   type GrundkartaLayerRenderItem,
+  type LabelPositionOverrides,
   type MapViewport,
 } from '../../render/mapView';
 import { getSwedishLayerLabel, I18N_SV } from '../i18n-sv';
@@ -48,6 +49,7 @@ export interface Step3State {
   readonly viewOrigin: { e: number; n: number };
   readonly scaleDenominator: number;
   readonly focusedIssue: ValidationIssue | null;
+  readonly labelPositions?: LabelPositionOverrides;
 }
 
 export interface Step3Callbacks {
@@ -327,6 +329,7 @@ export function renderStep3Granska(
         showGridLabels: false,
         showPlanLabels: true,
         showGrundkartaLabels: false,
+        labelPositions: state.labelPositions,
         cadOverlay: overlayForIssue(state.planLayers, localFocused),
       },
       vp,

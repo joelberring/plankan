@@ -61,8 +61,8 @@ test('F2 offline Edge E2E: Canvas 2D 1:500 render vs reference/provtryck/karta_1
   await gkChooser.setFiles(GRUNDKARTA_GPKG_PATH);
   await expect(page.getByTestId('grundkarta-layers-table')).toBeVisible();
 
-  // Navigate to Step 2 Rita plan (or stay on Step 1 — both render the map canvas)
-  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="2"]').click();
+  // Navigate to Step 3 Rita plan (or stay on Step 1 — both render the map canvas)
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="3"]').click();
 
   const mapCanvas = page.getByTestId('map-canvas');
   await expect(mapCanvas).toBeVisible();
@@ -121,7 +121,8 @@ test('F2 offline Edge E2E: Canvas 2D 1:500 render vs reference/provtryck/karta_1
     `Canvas 1:500 pixelmatch diff ${(diffRatio * 100).toFixed(3)}% exceeds 3.00%`,
   ).toBeLessThan(0.03);
 
-  // Layer visibility toggle check
+  // Layer visibility toggle check (under Lager tab)
+  await page.getByTestId('step2-tab-lager').click();
   const firstLayerToggle = page.getByTestId('layer-panel').locator('input[type="checkbox"]').first();
   await expect(firstLayerToggle).toBeVisible();
   const beforeToggle = await mapCanvas.screenshot();

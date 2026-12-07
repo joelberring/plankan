@@ -29,6 +29,7 @@ import {
   Square,
   Trash2,
   TriangleRight,
+  Type,
 } from 'lucide';
 import { CAD_TOOL_LABELS_SV, type CadTool } from './drawController';
 
@@ -181,6 +182,12 @@ export const CAD_RAIL_TOOLS: readonly RailToolItem[] = [
     label: CAD_TOOL_LABELS_SV.transform,
     help: 'Flytta, kopiera (även Alt-dra), rotera eller spegla markerad geometri',
     iconNode: Move3d,
+  },
+  {
+    id: 'move_label',
+    label: CAD_TOOL_LABELS_SV.move_label,
+    help: 'Dra textetiketter (t.ex. B, GATA, h₁) till ny position — dubbelklicka för att återställa',
+    iconNode: Type,
   },
   {
     id: 'measure',

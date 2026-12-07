@@ -66,8 +66,8 @@ test('F3 offline Edge E2E: B2 landscape PDF 150 dpi rasterization vs reference (
   await gkChooser.setFiles(GRUNDKARTA_GPKG_PATH);
   await expect(page.getByTestId('grundkarta-layers-table')).toBeVisible();
 
-  // Switch to Step 4 Blad
-  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="4"]').click();
+  // Switch to Step 5 Blad
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="5"]').click();
   await expect(page.getByTestId('sheet-preview-canvas')).toBeVisible();
 
   // Select B2 landscape 1:500 and capture UI preview screenshot

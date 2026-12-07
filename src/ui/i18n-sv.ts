@@ -3,10 +3,16 @@ export const I18N_SV = {
   appSubtitle: 'detaljplaner och plankartor',
   steps: [
     { id: 1 as const, num: '1', label: 'Underlag', fullLabel: '1 Underlag' },
-    { id: 2 as const, num: '2', label: 'Rita plan', fullLabel: '2 Rita plan' },
-    { id: 3 as const, num: '3', label: 'Granska', fullLabel: '3 Granska' },
-    { id: 4 as const, num: '4', label: 'Blad', fullLabel: '4 Blad' },
-    { id: 5 as const, num: '5', label: 'Leverera', fullLabel: '5 Leverera' },
+    {
+      id: 2 as const,
+      num: '2',
+      label: 'Teckenförklaring',
+      fullLabel: '2 Teckenförklaring',
+    },
+    { id: 3 as const, num: '3', label: 'Rita plan', fullLabel: '3 Rita plan' },
+    { id: 4 as const, num: '4', label: 'Granska', fullLabel: '4 Granska' },
+    { id: 5 as const, num: '5', label: 'Blad', fullLabel: '5 Blad' },
+    { id: 6 as const, num: '6', label: 'Leverera', fullLabel: '6 Leverera' },
   ],
   status: {
     northPrefix: 'N=',

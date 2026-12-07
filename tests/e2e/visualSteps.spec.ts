@@ -125,8 +125,14 @@ test('Visual regression: Startvy, Steps 1-5 (1440x900) & narrow viewport (1100x8
     .not.toBe('');
   await checkVisualBaseline(page, 'step1_underlag_1440x900', testInfo);
 
-  // 3. Step 2 Rita plan (1440x900)
+  // 2b. Step 2 Teckenförklaring (1440x900)
   await page.locator('nav[aria-label="Arbetssteg"] button[data-step="2"]').click();
+  await expect(page.getByTestId('legend-catalog-browser')).toBeVisible();
+  await expect(page.getByTestId('plan-legend-panel')).toBeVisible();
+  await checkVisualBaseline(page, 'step2_teckenforklaring_1440x900', testInfo);
+
+  // 3. Step 3 Rita plan (1440x900)
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="3"]').click();
   await expect(page.getByTestId('cad-tool-rail')).toBeVisible();
   await expect
     .poll(() =>
@@ -138,26 +144,31 @@ test('Visual regression: Startvy, Steps 1-5 (1440x900) & narrow viewport (1100x8
     .not.toBe('');
   await checkVisualBaseline(page, 'step2_rita_1440x900', testInfo);
 
-  // 4. Step 3 Granska (1440x900)
-  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="3"]').click();
+  // 4. Step 4 Granska (1440x900)
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="4"]').click();
   await expect(page.getByTestId('validation-traffic-light')).toBeVisible();
   await expect(page.getByTestId('granska-map-canvas')).toBeVisible();
   await checkVisualBaseline(page, 'step3_granska_1440x900', testInfo);
 
-  // 5. Step 4 Blad (1440x900)
-  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="4"]').click();
+  // 5. Step 5 Blad (1440x900)
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="5"]').click();
   await expect(page.getByTestId('sheet-preview-canvas')).toBeVisible();
   await checkVisualBaseline(page, 'step4_blad_1440x900', testInfo);
 
-  // 6. Step 5 Leverera (1440x900)
-  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="5"]').click();
+  // 6. Step 6 Leverera (1440x900)
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="6"]').click();
   await expect(page.getByTestId('step5-readiness-card')).toBeVisible();
   await checkVisualBaseline(page, 'step5_leverera_1440x900', testInfo);
 
-  // 7. Narrow viewport (1100x800) on Step 2 Rita plan
-  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="2"]').click();
+  // 7. Narrow viewport (1100x800) on Step 3 Rita plan
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="3"]').click();
   await page.setViewportSize({ width: 1100, height: 800 });
   await expect(page.getByTestId('cad-tool-rail')).toBeVisible();
+  const headerOverflow = await page.evaluate(() => {
+    const h = document.querySelector<HTMLElement>('.pv-header');
+    return h ? h.scrollWidth > h.clientWidth : true;
+  });
+  expect(headerOverflow, 'Header must not overflow horizontally at 1100px').toBe(false);
   await checkVisualBaseline(page, 'narrow_1100x800', testInfo);
 
   expect(failedRequests).toEqual([]);
