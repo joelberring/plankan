@@ -10,7 +10,7 @@ import { createNewPlan } from './helpers/newPlan';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
-const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'planverktyget.html');
+const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'plankan.html');
 const REVIEW_F7_DIR = path.join(ROOT_DIR, 'review', 'F7');
 const LEVERERA_PNG_PATH = path.join(REVIEW_F7_DIR, 'f7_leverera.png');
 const E2E_PDF_PATH = path.join(REVIEW_F7_DIR, 'f7_e2e_plankarta.pdf');
@@ -140,7 +140,7 @@ test.describe('F7 Offline Edge E2E', () => {
   test(
     'full chain empty->draw->Granska->Blad->Leverera (Help modal, Plankarta PDF 150 dpi, GPKG Python validation, NGP v4.1 GeoJSON, Delivery ZIP), < 8 MB & 0 console.log',
     async ({ context, page }, testInfo) => {
-      expect(fs.existsSync(DIST_HTML_PATH), 'dist/planverktyget.html must exist').toBe(true);
+      expect(fs.existsSync(DIST_HTML_PATH), 'dist/plankan.html must exist').toBe(true);
       const stat = fs.statSync(DIST_HTML_PATH);
       expect(stat.size).toBeLessThan(8 * 1024 * 1024);
 
@@ -183,7 +183,7 @@ test.describe('F7 Offline Edge E2E', () => {
       await page.getByTestId('help-btn').click();
       const helpModal = page.getByTestId('help-modal');
       await expect(helpModal).toBeVisible();
-      await expect(helpModal).toContainText('Hjälp — Planverktyget');
+      await expect(helpModal).toContainText('Hjälp — Plankan');
       await helpModal.locator('button', { hasText: 'Stäng' }).click();
       await expect(helpModal).toBeHidden();
 

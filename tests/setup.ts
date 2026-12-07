@@ -13,7 +13,7 @@ export const DEMO_DIR = path.join(FIXTURES_DIR, 'demo');
 export const GOLDEN_DIR = path.join(FIXTURES_DIR, 'golden');
 export const DEMO_GPKG_PATH = path.join(DEMO_DIR, 'demo_kvarter.gpkg');
 export const GRUNDKARTA_GPKG_PATH = path.join(DEMO_DIR, 'grundkarta.gpkg');
-export const DIST_HTML_PATH = path.join(PLANVERKTYGET_ROOT, 'dist', 'planverktyget.html');
+export const DIST_HTML_PATH = path.join(PLANVERKTYGET_ROOT, 'dist', 'plankan.html');
 export const REVIEW_DIR = path.join(PLANVERKTYGET_ROOT, 'review');
 
 export function readFileBytes(filePath: string): Uint8Array {

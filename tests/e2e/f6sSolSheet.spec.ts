@@ -7,7 +7,7 @@ import { rasterizePdfInEdge } from '../helpers/pdfRaster';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
-const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'planverktyget.html');
+const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'plankan.html');
 const DEMO_PLAN_GPKG = path.join(ROOT_DIR, 'fixtures', 'demo', 'demo_kvarter.gpkg');
 const DEMO_GK_GPKG = path.join(ROOT_DIR, 'fixtures', 'demo', 'grundkarta.gpkg');
 const REVIEW_F6S_DIR = path.join(ROOT_DIR, 'review', 'F6S');
@@ -25,7 +25,7 @@ test('F6S offline Edge E2E: Solstudie tab -> solstudie_B2.pdf & solstudie_A3.pdf
   context,
   page,
 }) => {
-  expect(fs.existsSync(DIST_HTML_PATH), 'dist/planverktyget.html must exist').toBe(true);
+  expect(fs.existsSync(DIST_HTML_PATH), 'dist/plankan.html must exist').toBe(true);
 
   await page.setViewportSize({ width: 1440, height: 900 });
 

@@ -1320,6 +1320,7 @@ export class PlanverktygetApp {
     // Main workspace
     const workspace = document.createElement('main');
     workspace.className = 'pv-workspace';
+    workspace.dataset.step = String(this.state.activeStep);
 
     const railEl = document.createElement('aside');
     railEl.className = 'pv-tool-rail';

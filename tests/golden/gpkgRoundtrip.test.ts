@@ -250,8 +250,8 @@ describe('F0 GeoPackage roundtrip & golden verification', () => {
     expect(gkDoc.layerOrder.slice().sort()).toEqual(expectedGkLayers.slice().sort());
   });
 
-  it('verifies built dist/planverktyget.html has zero console.log and zero external http(s) network references', () => {
-    expect(fs.existsSync(DIST_HTML_PATH), 'dist/planverktyget.html must exist').toBe(true);
+  it('verifies built dist/plankan.html has zero console.log and zero external http(s) network references', () => {
+    expect(fs.existsSync(DIST_HTML_PATH), 'dist/plankan.html must exist').toBe(true);
     const html = fs.readFileSync(DIST_HTML_PATH, 'utf8');
     expect(/console\.log\s*\(/.test(html)).toBe(false);
     expect(/<script[^>]+src=["']https?:\/\//i.test(html)).toBe(false);

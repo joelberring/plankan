@@ -1578,7 +1578,6 @@ export function renderStep2Rita(
     const tabBody = document.createElement('div');
     tabBody.style.display = 'flex';
     tabBody.style.flexDirection = 'column';
-    tabBody.style.gap = '10px';
     panelEl.appendChild(tabBody);
 
     if (activePanelTab === 'objekt') {

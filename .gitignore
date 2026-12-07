@@ -8,3 +8,4 @@ review/
 .DS_Store
 tests/e2e-local/
 pw.local.config.ts
+tests/shots.local.spec.ts

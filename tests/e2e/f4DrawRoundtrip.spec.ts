@@ -8,7 +8,7 @@ import { createNewPlan } from './helpers/newPlan';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
-const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'planverktyget.html');
+const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'plankan.html');
 const REVIEW_DIR = path.join(ROOT_DIR, 'review', 'F4');
 const STEP2_SCREENSHOT_PATH = path.join(REVIEW_DIR, 'f4_rita_step2.png');
 const SCREENSHOT_PATH = path.join(REVIEW_DIR, 'f4_rita_och_granska.png');
@@ -46,7 +46,7 @@ test('F4 offline Edge E2E: new plan -> draw plangräns -> Fyll yta B & GATA -> h
   context,
   page,
 }, testInfo) => {
-  expect(fs.existsSync(DIST_HTML_PATH), 'dist/planverktyget.html must exist').toBe(true);
+  expect(fs.existsSync(DIST_HTML_PATH), 'dist/plankan.html must exist').toBe(true);
 
   await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -197,7 +197,7 @@ test('F4 offline Edge E2E: new plan -> draw plangräns -> Fyll yta B & GATA -> h
     1,
   );
 
-  // 11. Reload dist/planverktyget.html offline, reopen the saved .gpkg, and assert everything remains intact
+  // 11. Reload dist/plankan.html offline, reopen the saved .gpkg, and assert everything remains intact
   await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
   await page.evaluate(() => document.fonts.ready);
 

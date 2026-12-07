@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
-const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'planverktyget.html');
+const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'plankan.html');
 const DEMO_GPKG_PATH = path.join(ROOT_DIR, 'fixtures', 'demo', 'demo_kvarter.gpkg');
 const F1_SCREENSHOT_PATH = path.join(ROOT_DIR, 'review', 'F1', 'f1_demo_summary.png');
 
@@ -16,7 +16,7 @@ test('F1 offline Edge E2E: engine summary card shows 671 provisions, Stockholm p
   context,
   page,
 }) => {
-  expect(fs.existsSync(DIST_HTML_PATH), 'dist/planverktyget.html must exist').toBe(true);
+  expect(fs.existsSync(DIST_HTML_PATH), 'dist/plankan.html must exist').toBe(true);
 
   const failedRequests: string[] = [];
   const pageErrors: string[] = [];

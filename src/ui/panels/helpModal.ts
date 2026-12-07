@@ -120,7 +120,7 @@ export function renderHelpModal(
   const title = document.createElement('h2');
   title.id = 'help-modal-title';
   title.className = 'pv-modal-title';
-  title.textContent = 'Hjälp — Planverktyget';
+  title.textContent = 'Hjälp — Plankan';
   titleWrap.append(makeIcon(HelpCircle), title);
 
   const closeIconBtn = document.createElement('button');

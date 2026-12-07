@@ -7,7 +7,7 @@ import { comparePngBuffers, rasterizePdfInEdge, readPdfPageSizeMm } from '../hel
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
-const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'planverktyget.html');
+const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'plankan.html');
 const DEMO_GPKG_PATH = path.join(ROOT_DIR, 'fixtures', 'demo', 'demo_kvarter.gpkg');
 const GRUNDKARTA_GPKG_PATH = path.join(ROOT_DIR, 'fixtures', 'demo', 'grundkarta.gpkg');
 const SBK_GEO_PATH = path.join(ROOT_DIR, 'fixtures', 'golden', 'sbk_geometry.json');
@@ -28,7 +28,7 @@ test('F3 offline Edge E2E: B2 landscape PDF 150 dpi rasterization vs reference (
   context,
   page,
 }) => {
-  expect(fs.existsSync(DIST_HTML_PATH), 'dist/planverktyget.html must exist').toBe(true);
+  expect(fs.existsSync(DIST_HTML_PATH), 'dist/plankan.html must exist').toBe(true);
   expect(
     fs.existsSync(REF_B2_PNG_PATH),
     'reference/provtryck/provtryck_stockholm_stil_B2.png must exist',

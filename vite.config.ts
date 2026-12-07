@@ -18,11 +18,11 @@ function gzBase64Plugin(): Plugin {
 
 function renameSinglefilePlugin(): Plugin {
   return {
-    name: 'rename-planverktyget-html',
+    name: 'rename-plankan-html',
     closeBundle() {
       const distDir = resolve(import.meta.dirname, 'dist');
       const srcHtml = resolve(distDir, 'index.html');
-      const destHtml = resolve(distDir, 'planverktyget.html');
+      const destHtml = resolve(distDir, 'plankan.html');
       if (existsSync(srcHtml)) {
         if (existsSync(destHtml)) {
           rmSync(destHtml);

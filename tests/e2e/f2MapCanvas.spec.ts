@@ -8,7 +8,7 @@ import { PNG } from 'pngjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
-const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'planverktyget.html');
+const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'plankan.html');
 const DEMO_GPKG_PATH = path.join(ROOT_DIR, 'fixtures', 'demo', 'demo_kvarter.gpkg');
 const GRUNDKARTA_GPKG_PATH = path.join(ROOT_DIR, 'fixtures', 'demo', 'grundkarta.gpkg');
 const REF_KARTA_PATH = path.join(ROOT_DIR, 'reference', 'provtryck', 'karta_1_500.png');
@@ -22,11 +22,11 @@ test('F2 offline Edge E2E: Canvas 2D 1:500 render vs reference/provtryck/karta_1
   context,
   page,
 }) => {
-  expect(fs.existsSync(DIST_HTML_PATH), 'dist/planverktyget.html must exist').toBe(true);
+  expect(fs.existsSync(DIST_HTML_PATH), 'dist/plankan.html must exist').toBe(true);
   expect(fs.existsSync(REF_KARTA_PATH), 'reference/provtryck/karta_1_500.png must exist').toBe(true);
 
   const html = fs.readFileSync(DIST_HTML_PATH, 'utf8');
-  expect(/console\.log\s*\(/.test(html), 'dist/planverktyget.html must contain 0 console.log').toBe(false);
+  expect(/console\.log\s*\(/.test(html), 'dist/plankan.html must contain 0 console.log').toBe(false);
 
   const failedRequests: string[] = [];
   const pageErrors: string[] = [];

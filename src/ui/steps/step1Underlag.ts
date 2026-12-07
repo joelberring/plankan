@@ -620,7 +620,11 @@ export function renderStep1Underlag(
   resizeObserver.observe(viewportEl);
   scheduleDraw();
 
-  // Below the map: Plan layer table & F1 Engine Summary Card (for F0/F1 completeness)
+  // Below the map: a band with the layer tables and the engine summary
+  const detailEl = document.createElement('div');
+  detailEl.className = 'pv-stage-detail';
+  detailEl.setAttribute('data-testid', 'underlag-detail');
+  stageEl.appendChild(detailEl);
   if (!state.planDoc) {
     const emptyCard = document.createElement('section');
     emptyCard.className = 'pv-card';
@@ -631,7 +635,7 @@ export function renderStep1Underlag(
     p.className = 'pv-muted';
     p.textContent = I18N_SV.step1.noProjectHint;
     emptyCard.append(h2, p);
-    stageEl.appendChild(emptyCard);
+    detailEl.appendChild(emptyCard);
   } else {
     const summaryCard = document.createElement('section');
     summaryCard.className = 'pv-card';
@@ -706,7 +710,7 @@ export function renderStep1Underlag(
     table.appendChild(tfoot);
 
     summaryCard.appendChild(table);
-    stageEl.appendChild(summaryCard);
+    detailEl.appendChild(summaryCard);
   }
 
   if (state.grundkartaDoc) {
@@ -737,7 +741,7 @@ export function renderStep1Underlag(
     }
     gkTable.appendChild(tbody);
     gkCard.appendChild(gkTable);
-    stageEl.appendChild(gkCard);
+    detailEl.appendChild(gkCard);
   }
 
   if (state.planDoc) {
@@ -824,7 +828,7 @@ export function renderStep1Underlag(
     }
     secTable.appendChild(secBody);
     engineCard.appendChild(secTable);
-    stageEl.appendChild(engineCard);
+    detailEl.appendChild(engineCard);
   }
 
   // Right inspector panel

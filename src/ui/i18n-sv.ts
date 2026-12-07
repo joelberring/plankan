@@ -1,6 +1,6 @@
 export const I18N_SV = {
-  appName: 'Planverktyget',
-  appSubtitle: 'Digital detaljplanekarta',
+  appName: 'Plankan',
+  appSubtitle: 'detaljplaner och plankartor',
   steps: [
     { id: 1 as const, num: '1', label: 'Underlag', fullLabel: '1 Underlag' },
     { id: 2 as const, num: '2', label: 'Rita plan', fullLabel: '2 Rita plan' },
@@ -14,11 +14,11 @@ export const I18N_SV = {
     scalePrefix: 'Skala 1:',
     savedPrefix: 'Sparat ',
     notSaved: 'Ej sparat',
-    aboutButton: 'Om Planverktyget',
+    aboutButton: 'Om Plankan',
     helpButtonAria: 'Hjälp för aktivt steg och snabbtangenter',
   },
   aboutModal: {
-    title: 'Om Planverktyget',
+    title: 'Om Plankan',
     description:
       'Fristående offline-verktyg för digitala detaljplaner och plankartor i kommunens egen stil. Körs helt lokalt i webbläsaren utan nätverkskrav.',
     licenseLabel: 'Licens:',

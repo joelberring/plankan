@@ -8,7 +8,7 @@ import { buildSyntheticDxf } from '../helpers/dxfGenerator';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
-const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'planverktyget.html');
+const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'plankan.html');
 const FIXTURE_DXF_PATH = path.join(ROOT_DIR, 'fixtures', 'demo', 'test_stockholm.dxf');
 const SCREENSHOT_PATH = path.join(ROOT_DIR, 'review', 'F5', 'f5_grundkarta_dxf.png');
 
@@ -28,7 +28,7 @@ test('F5 offline Edge E2E: import test_stockholm.dxf via Blob Web Worker -> laye
   context,
   page,
 }, testInfo) => {
-  expect(fs.existsSync(DIST_HTML_PATH), 'dist/planverktyget.html must exist').toBe(true);
+  expect(fs.existsSync(DIST_HTML_PATH), 'dist/plankan.html must exist').toBe(true);
   expect(fs.existsSync(FIXTURE_DXF_PATH), 'fixtures/demo/test_stockholm.dxf must exist').toBe(
     true,
   );

@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
-const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'planverktyget.html');
+const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'plankan.html');
 const DEMO_GPKG_PATH = path.join(ROOT_DIR, 'fixtures', 'demo', 'demo_kvarter.gpkg');
 const SCREENSHOT_PATH = path.join(ROOT_DIR, 'review', 'F0', 'f0_skeleton.png');
 
@@ -30,7 +30,7 @@ test('F0 offline single-file HTML in Edge: 0 network calls, Swedish 5-step UI, A
   context,
   page,
 }) => {
-  expect(fs.existsSync(DIST_HTML_PATH), 'dist/planverktyget.html must exist').toBe(true);
+  expect(fs.existsSync(DIST_HTML_PATH), 'dist/plankan.html must exist').toBe(true);
   const stat = fs.statSync(DIST_HTML_PATH);
   expect(stat.size, 'Full bundle must be < 8 MB').toBeLessThan(8 * 1024 * 1024);
 
