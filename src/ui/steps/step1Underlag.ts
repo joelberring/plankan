@@ -40,6 +40,7 @@ import {
   type GrundkartaLayerRenderItem,
   type MapViewport,
 } from '../../render/mapView';
+import startImageUrl from '../../assets/plankan-start.webp';
 import { getSwedishLayerLabel, I18N_SV } from '../i18n-sv';
 import {
   renderGrundkartaLayerPanel,
@@ -980,6 +981,60 @@ export function renderStep1Underlag(
 
   actionCard.append(title, intro, btnRow, dxfBox);
   panelEl.appendChild(actionCard);
+
+  // Start view: shown over the empty map until a plan or grundkarta is open
+  if (!state.planDoc && !state.grundkartaDoc) {
+    const start = document.createElement('div');
+    start.className = 'pv-start';
+    start.setAttribute('data-testid', 'start-view');
+
+    const fig = document.createElement('div');
+    fig.className = 'pv-start-bild';
+    const img = document.createElement('img');
+    img.src = startImageUrl;
+    img.alt = I18N_SV.step1.startImageAlt;
+    fig.appendChild(img);
+
+    const body = document.createElement('div');
+    body.className = 'pv-start-text';
+    const h = document.createElement('h1');
+    h.className = 'pv-start-titel';
+    h.textContent = I18N_SV.appName;
+    const tag = document.createElement('p');
+    tag.className = 'pv-start-ingress';
+    tag.textContent = I18N_SV.step1.startTagline;
+
+    const actions = document.createElement('div');
+    actions.className = 'pv-start-val';
+    const proxy = (
+      label: string,
+      icon: Parameters<typeof makeIcon>[0],
+      target: HTMLButtonElement,
+      testId: string,
+      primary = false,
+    ): HTMLButtonElement => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = primary ? 'pv-btn pv-btn-primary' : 'pv-btn';
+      b.setAttribute('data-testid', testId);
+      b.append(makeIcon(icon), document.createTextNode(label));
+      b.addEventListener('click', () => target.click());
+      return b;
+    };
+    actions.append(
+      proxy(I18N_SV.step2.newPlanBtn, FilePlus2, newBtn, 'start-new-plan-btn', true),
+      proxy(I18N_SV.step1.openPlanBtn, FolderOpen, openBtn, 'start-open-gpkg-btn'),
+      proxy(I18N_SV.step1.openGrundkartaBtn, Layers, gkBtn, 'start-open-grundkarta-btn'),
+    );
+
+    const note = document.createElement('p');
+    note.className = 'pv-start-not';
+    note.textContent = I18N_SV.step1.startNote;
+
+    body.append(h, tag, actions, note);
+    start.append(fig, body);
+    stageEl.appendChild(start);
+  }
 
   if (state.feedback) {
     const banner = document.createElement('div');

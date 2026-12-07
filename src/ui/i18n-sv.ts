@@ -40,6 +40,9 @@ export const I18N_SV = {
     openPlanBtn: 'Öppna planprojekt (.gpkg)',
     savePlanBtn: 'Spara .gpkg',
     openGrundkartaBtn: 'Öppna grundkarta (.gpkg / .dxf / .dwg)',
+    startTagline: 'Detaljplaner och plankartor, ritade och granskade på din egen dator.',
+    startNote: 'Allt arbete sker i webbläsaren. Filerna läses och sparas bara lokalt.',
+    startImageAlt: 'Målning i umbra, tegel och ockra',
     noProjectTitle: 'Inget planprojekt öppnat',
     noProjectHint:
       'Välj «Öppna planprojekt (.gpkg)» för att läsa in en detaljplan i GeoPackage 1.3-format.',

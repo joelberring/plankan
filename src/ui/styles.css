@@ -1767,7 +1767,43 @@ select {
   src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
 }
 
-/* Raka hörn, inga skuggor, inga toningar */
+/* =====================================================================
+ * Plankan – formspråk
+ * Ljus i ett mörkt rum: umbra ramar in, arbetsytan är ljusast, panelerna
+ * är varma ljusa fält. Plant, utan skuggor och utan tunna avgränsare.
+ * Ytor skiljs med ton och luft. Linjer bara där de bär information.
+ * ===================================================================== */
+:root {
+  --pk-ljus: #fff8ee;
+  --pk-glod: #f9e9d2;
+  --pk-glod-2: #f4dfc0;
+  --pk-ockraljus: #f2d4a8;
+  --pk-ockraljus-2: #ecc898;
+  --pk-text-2: #5a3a28;
+  --pk-text-3: #6b4a36;
+  --pk-rail-w: 56px;
+  --pk-panel-w: 360px;
+  --pk-strip-h: 52px;
+
+  --bg-app: var(--pk-glod);
+  --bg-surface: var(--pk-ljus);
+  --bg-muted: var(--pk-ockraljus);
+  --bg-header: var(--pk-umbra);
+  --border-subtle: transparent;
+  --border-strong: transparent;
+  --ink-secondary: var(--pk-text-2);
+  --ink-muted: var(--pk-text-3);
+  --accent: var(--pk-tegel);
+  --accent-hover: var(--pk-tegel-mork);
+  --accent-soft: var(--pk-ockraljus);
+  --select-bg: var(--pk-umbra);
+  --select-border: var(--pk-umbra);
+  --select-ink: var(--pk-ljus);
+  --ok-bg: #e3e1c6;
+  --warn-bg: #f6d9a8;
+  --err-bg: #f3cdbd;
+}
+
 *,
 *::before,
 *::after {
@@ -1775,67 +1811,59 @@ select {
   box-shadow: none !important;
   text-shadow: none !important;
 }
-
 body {
   font-family: var(--font-sans);
   font-size: 14px;
+  background: var(--pk-glod);
 }
-
 input[type='checkbox'],
 input[type='radio'],
 input[type='range'] {
-  accent-color: var(--pk-terrakotta);
+  accent-color: var(--pk-tegel);
 }
-
 :focus-visible {
   outline: 2px solid var(--pk-ockra);
   outline-offset: 2px;
 }
 
-/* Sidhuvud: mörkt umbrablock med ordmärke i serif */
+/* ---------- Ram: sidhuvud, list, statusrad ---------- */
 .pv-header {
   height: 56px;
   background: var(--pk-umbra);
-  border-bottom: 0;
-  color: var(--pk-sand);
+  border: 0;
+  color: var(--pk-glod);
 }
 .pv-brand-title {
   font-family: var(--font-serif);
   font-weight: 600;
   font-size: 24px;
   letter-spacing: 0;
-  color: #f6ede3;
+  color: var(--pk-ljus);
 }
 .pv-brand-sub {
   font-size: 12px;
-  color: #c9a98a;
+  color: #d6b896;
 }
-
-/* Stegen: platta flikar, aktiv flik inverterad, stegets färg som markör */
 .pv-steps {
   gap: 0;
   align-self: stretch;
 }
 .pv-step-btn {
   height: 56px;
-  padding: 0 16px;
+  padding: 0 18px;
   border: 0;
-  border-left: 1px solid var(--pk-umbra-2);
   background: transparent;
-  color: #d8c3ad;
+  color: #e3cbb0;
   font-weight: 600;
   font-size: 13px;
   transition: none;
 }
-.pv-step-btn:last-child {
-  border-right: 1px solid var(--pk-umbra-2);
-}
 .pv-step-btn:hover {
   background: var(--pk-umbra-2);
-  color: #f6ede3;
+  color: var(--pk-ljus);
 }
 .pv-step-btn.is-active {
-  background: var(--pk-sand);
+  background: var(--pk-glod);
   color: var(--pk-umbra);
   font-weight: 700;
 }
@@ -1851,118 +1879,168 @@ input[type='range'] {
 .pv-step-btn:nth-child(2) .pv-step-num { background: var(--pk-steg-2); }
 .pv-step-btn:nth-child(3) .pv-step-num { background: var(--pk-steg-3); }
 .pv-step-btn:nth-child(4) .pv-step-num { background: var(--pk-steg-4); }
-.pv-step-btn:nth-child(5) .pv-step-num { background: var(--pk-steg-5); color: #f6ede3; }
-.pv-step-btn.is-active .pv-step-num { background: var(--pk-umbra); color: #f6ede3; }
+.pv-step-btn:nth-child(5) .pv-step-num { background: var(--pk-steg-5); color: var(--pk-ljus); }
 .pv-step-btn:nth-child(1).is-active { box-shadow: inset 0 -4px 0 var(--pk-steg-1) !important; }
 .pv-step-btn:nth-child(2).is-active { box-shadow: inset 0 -4px 0 var(--pk-steg-2) !important; }
 .pv-step-btn:nth-child(3).is-active { box-shadow: inset 0 -4px 0 var(--pk-steg-3) !important; }
 .pv-step-btn:nth-child(4).is-active { box-shadow: inset 0 -4px 0 var(--pk-steg-4) !important; }
 .pv-step-btn:nth-child(5).is-active { box-shadow: inset 0 -4px 0 var(--pk-steg-5) !important; }
-
 .pv-header .pv-btn {
-  background: transparent;
-  border-color: #8c6a54;
-  color: #f6ede3;
+  background: var(--pk-umbra-2);
+  color: var(--pk-ljus);
 }
 .pv-header .pv-btn:hover:not(:disabled) {
+  background: var(--pk-brun);
+}
+
+.pv-statusbar {
+  height: 30px;
+  background: var(--pk-umbra);
+  border: 0;
+  color: #e3cbb0;
+}
+.pv-statusbar .pv-btn {
+  height: 30px;
   background: var(--pk-umbra-2);
+  color: var(--pk-ljus);
 }
 
-/* Ytor */
-.pv-tool-rail,
+.pv-tool-rail {
+  width: var(--pk-rail-w);
+  padding: 10px 0;
+  gap: 2px;
+  background: var(--pk-umbra-2);
+  border: 0;
+  overflow-y: auto;
+}
+.pv-rail-badge,
+.pv-rail-tool {
+  width: 40px;
+  height: 38px;
+  flex-shrink: 0;
+  background: transparent;
+  border: 0;
+  color: #f0dcc4;
+}
+.pv-rail-tool {
+  height: 34px;
+}
+.pv-rail-badge:hover,
+.pv-rail-tool:hover {
+  background: var(--pk-brun);
+  color: var(--pk-ljus);
+}
+.pv-rail-tool.is-active {
+  background: var(--pk-ockra);
+  color: var(--pk-umbra);
+}
+.pv-rail-divider {
+  width: 24px;
+  height: 0;
+  margin: 8px 0;
+  background: transparent;
+}
+.pv-rail-kbd {
+  color: inherit;
+  opacity: 0.7;
+}
+.pv-rail-heading {
+  color: #e3cbb0;
+}
+
+/* Bred lista (Leverera) */
+.pv-tool-rail.pv-tool-rail-wide {
+  width: 232px;
+  padding: 0 0 12px;
+  gap: 0;
+}
+.pv-tool-rail.pv-tool-rail-wide .pv-rail-heading {
+  padding: 24px 20px 12px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.pv-tool-rail.pv-tool-rail-wide .pv-rail-badge {
+  width: 100%;
+  height: 46px;
+  padding: 0 20px;
+  gap: 12px;
+  border: 0;
+  justify-content: flex-start;
+  background: transparent;
+  color: #f0dcc4;
+  font-size: 14px;
+  font-weight: 500;
+}
+.pv-tool-rail.pv-tool-rail-wide .pv-rail-badge:hover {
+  background: var(--pk-brun);
+  color: var(--pk-ljus);
+}
+
+/* ---------- Skalet ---------- */
+.pv-workspace {
+  background: var(--pk-glod);
+}
 .pv-panel {
-  background: var(--pk-sand);
+  width: var(--pk-panel-w);
+  padding: 0 0 28px;
+  gap: 0;
+  background: var(--pk-glod);
+  border: 0;
 }
-.pv-card {
-  background: var(--pk-papper);
-  border: 1px solid var(--pk-linje);
-}
-.pv-card-title,
-.pv-modal-title,
-.pv-help-heading,
-.pv-traffic-title {
-  font-family: var(--font-serif);
-  font-weight: 600;
-  font-size: 19px;
-  letter-spacing: 0;
-}
-.pv-modal-title {
-  font-size: 24px;
+.pv-stage {
+  position: relative;
+  padding: 44px 52px 64px;
+  gap: 0;
+  background: var(--pk-glod-2);
 }
 
-/* Knappar: tunn mörk kant, platt yta; primär = umbrablock */
+/* ---------- Knappar och fält: fyllda block, inga ramar ---------- */
 .pv-btn {
-  height: 36px;
-  border: 1px solid var(--pk-umbra);
-  background: var(--pk-papper);
+  height: 38px;
+  padding: 0 14px;
+  border: 0;
+  background: var(--pk-ockraljus);
   color: var(--pk-umbra);
   font-weight: 600;
 }
 .pv-btn:hover:not(:disabled) {
-  background: var(--pk-sand-mork);
+  background: var(--pk-ockraljus-2);
 }
 .pv-btn:disabled {
   opacity: 1;
-  color: #75604f;
-  border-color: #b9a593;
-  background: var(--pk-sand);
+  background: var(--pk-glod-2);
+  color: #94735c;
 }
 .pv-btn-primary {
-  background: var(--pk-umbra);
-  border-color: var(--pk-umbra);
-  color: #f6ede3;
+  background: var(--pk-tegel);
+  color: var(--pk-ljus);
 }
 .pv-btn-primary:hover:not(:disabled) {
-  background: var(--pk-umbra-2);
-  border-color: var(--pk-umbra-2);
+  background: var(--pk-tegel-mork);
 }
 .pv-btn-primary:disabled {
-  background: #b9a593;
-  border-color: #b9a593;
-  color: var(--pk-papper);
+  background: #d9b79c;
+  color: var(--pk-ljus);
 }
 .pv-btn-sm {
-  height: 28px;
+  height: 30px;
+  padding: 0 10px;
 }
 .pv-btn.is-active,
 .pv-btn.is-toggled,
-.pv-rail-tool.is-active,
-.pv-wheel-slot.is-active,
-.pv-catalog-row.is-chosen,
-.pv-issue-item.is-selected {
-  background: var(--select-bg);
-  border-color: var(--select-border);
-  color: var(--select-ink);
-}
-
-/* Flikar i Blad och paneler: platta, aktiv inverterad */
-.pv-blad-tab,
-.pv-panel-tab {
-  border: 1px solid var(--pk-umbra);
-  background: var(--pk-papper);
-  color: var(--pk-umbra);
-  font-weight: 600;
-}
-.pv-blad-tab + .pv-blad-tab,
-.pv-panel-tab + .pv-panel-tab {
-  margin-left: -1px;
-}
-.pv-blad-tabs {
-  gap: 0;
-}
-.pv-blad-tab.is-active,
-.pv-panel-tab.is-active {
+.pv-wheel-slot.is-active {
   background: var(--pk-umbra);
-  border-color: var(--pk-umbra);
-  color: #f6ede3;
+  color: var(--pk-ljus);
 }
-
-/* Fält */
 .pv-select,
 .pv-input,
-.pv-num-input {
-  border: 1px solid #8c6a54;
-  background: var(--pk-papper);
+.pv-num-input,
+textarea {
+  border: 0;
+  background: var(--pk-ljus);
   color: var(--pk-umbra);
 }
 .pv-field label,
@@ -1971,212 +2049,96 @@ input[type='range'] {
   font-weight: 600;
   color: var(--ink-secondary);
 }
-
-/* Tal och koordinater i mono */
 .pv-status-item,
 .pv-mono,
 .pv-num-input,
 .pv-kbd,
 .pv-rail-kbd,
 .pv-table td.is-num,
-.pv-layer-count {
+.pv-layer-count,
+.pv-sheet-meta {
   font-family: var(--font-mono);
 }
 
-/* Meddelanden */
+/* Flikar: kant i kant, aktiv i umbra */
+.pv-blad-tabs,
+.pv-panel-tabs,
+.pv-filter-row {
+  gap: 0;
+  border: 0;
+}
+.pv-blad-tab,
+.pv-panel-tab {
+  border: 0;
+  background: var(--pk-ockraljus);
+  color: var(--pk-umbra);
+  font-weight: 600;
+}
+.pv-blad-tab:hover,
+.pv-panel-tab:hover {
+  background: var(--pk-ockraljus-2);
+}
+.pv-blad-tab.is-active,
+.pv-panel-tab.is-active,
+.pv-filter-row > .pv-btn.is-toggled {
+  background: var(--pk-umbra);
+  color: var(--pk-ljus);
+}
+
+/* ---------- Meddelanden: färgfält med kraftig markör ---------- */
 .pv-banner {
-  border-width: 0 0 0 4px;
-  border-style: solid;
+  border: 0;
+  border-left: 4px solid transparent;
 }
 .pv-banner-ok {
   background: var(--ok-bg);
   color: var(--ok-ink);
-  border-color: var(--pk-oliv);
+  border-left-color: var(--pk-oliv);
 }
 .pv-banner-err {
   background: var(--err-bg);
   color: var(--err-ink);
-  border-color: var(--pk-tegel);
+  border-left-color: var(--pk-tegel);
 }
-.pv-workflow-tip {
-  background: var(--warn-bg);
-  border-color: var(--pk-ockra);
-  color: var(--pk-umbra);
-}
+.pv-workflow-tip,
 .pv-draft-banner {
   background: var(--warn-bg);
-}
-
-/* Granskning: trafikljus i målningens färger */
-.pv-traffic-light.is-green { background: var(--ok-bg); border-color: var(--pk-oliv); color: var(--ok-ink); }
-.pv-traffic-light.is-amber { background: var(--warn-bg); border-color: var(--pk-ockra); color: var(--warn-ink); }
-.pv-traffic-light.is-red { background: var(--err-bg); border-color: var(--pk-tegel); color: var(--err-ink); }
-.pv-issue-item.is-error { border-left-color: var(--pk-tegel); }
-.pv-issue-item.is-warning { border-left-color: var(--pk-ockra); }
-.pv-issue-item.is-info { border-left-color: var(--pk-oliv); }
-.pv-pill-ok { background: var(--ok-bg); color: var(--ok-ink); }
-.pv-pill-err { background: var(--err-bg); color: var(--err-ink); }
-
-/* Statusrad */
-.pv-statusbar {
-  height: 32px;
-  background: var(--pk-sand-mork);
-  border-top: 1px solid var(--pk-linje);
-  color: var(--ink-secondary);
-}
-
-/* Dialoger: platt ark med mörk kant över en umbraton */
-.pv-modal-backdrop {
-  background: rgba(43, 26, 18, 0.55);
-}
-.pv-modal {
-  border: 1px solid var(--pk-umbra);
-  background: var(--pk-papper);
-  padding: 24px;
-}
-.pv-modal-header {
-  border-bottom: 4px solid var(--pk-ockra);
-  padding-bottom: 10px;
-}
-
-/* Arket i Blad ligger på en varm grå skiva */
-.pv-sheet-viewport {
-  background: var(--pk-sand-mork);
-}
-.pv-map-viewport,
-.pv-cad-viewport,
-.pv-granska-map-viewport {
-  border: 1px solid var(--pk-linje);
-}
-
-/* Verktygslisten */
-.pv-rail-badge,
-.pv-rail-tool {
-  border: 1px solid transparent;
   color: var(--pk-umbra);
-}
-.pv-rail-badge:hover,
-.pv-rail-tool:hover {
-  background: var(--pk-sand-mork);
-  border-color: var(--pk-linje);
-}
-.pv-rail-heading {
-  font-weight: 600;
-  color: var(--ink-secondary);
+  border: 0;
+  border-left: 4px solid var(--pk-ockra);
 }
 .pv-non-binding-stamp {
   border-left-color: var(--pk-tegel);
 }
 
-/* ==========================================================================
- * Plankan – struktur.
- * Som Floden: ett skal i full höjd. Kartan fyller mitten utan ram, verktygen
- * ligger i raka listor ovanför och nedanför. Sidopanelerna är staplade
- * sektioner som skiljs med en linje, inte kort med ram. Knappar och fält är
- * fullbreda och 40–44 px höga. Rubriker i paneler är små och dämpade; serif
- * används bara för sidrubriker, dialoger och ordmärket.
- * ========================================================================== */
-:root {
-  --pk-linje-stark: #8c6a54;
-  --pk-rail-w: 56px;
-  --pk-panel-w: 360px;
-  --pk-strip-h: 48px;
-}
-
-/* Skalet */
-.pv-workspace {
-  background: var(--pk-sand);
-}
-.pv-tool-rail {
-  width: var(--pk-rail-w);
-  padding: 8px 0;
-  gap: 2px;
-  background: var(--pk-papper);
-  border-right: 1px solid var(--pk-linje-stark);
-  overflow-y: auto;
-}
-.pv-panel {
-  width: var(--pk-panel-w);
-  padding: 0;
-  gap: 0;
-  background: var(--pk-papper);
-  border-left: 1px solid var(--pk-linje-stark);
-}
-.pv-stage {
-  padding: 40px 48px 56px;
-  gap: 0;
-  background: var(--pk-sand);
-}
-
-/* Listen till vänster: kvadratiska ikonknappar, aktiv inverterad */
-.pv-rail-badge,
-.pv-rail-tool {
-  width: 40px;
-  height: 40px;
-  flex-shrink: 0;
-  background: transparent;
-  border: 1px solid transparent;
-}
-.pv-rail-badge:hover,
-.pv-rail-tool:hover {
-  background: var(--pk-sand-mork);
-  border-color: transparent;
-}
-.pv-rail-tool.is-active {
-  background: var(--pk-umbra);
-  border-color: var(--pk-umbra);
-  color: var(--pk-papper);
-}
-.pv-rail-divider {
-  width: 32px;
-  margin: 6px 0;
-  height: 1px;
-  background: var(--pk-linje);
-}
-.pv-rail-kbd {
-  color: inherit;
-  opacity: 0.75;
-}
-
-/* Bred lista (Leverera): rader, inte knappar */
-.pv-tool-rail.pv-tool-rail-wide {
-  width: 232px;
-  padding: 0;
-  gap: 0;
-}
-.pv-tool-rail.pv-tool-rail-wide .pv-rail-heading {
-  padding: 22px 20px 10px;
-  margin: 0;
-  font-size: 12px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  border-bottom: 1px solid var(--pk-linje-stark);
-}
-.pv-tool-rail.pv-tool-rail-wide .pv-rail-badge {
-  width: 100%;
-  height: 48px;
-  padding: 0 20px;
-  gap: 12px;
+/* ---------- Tabeller: zebra i stället för linjer ---------- */
+.pv-table th,
+.pv-table td {
   border: 0;
-  border-bottom: 1px solid var(--pk-linje);
-  background: transparent;
-  font-size: 14px;
-  font-weight: 500;
+  padding: 7px 8px;
 }
-.pv-tool-rail.pv-tool-rail-wide .pv-rail-badge:hover {
-  background: var(--pk-sand);
+.pv-table th {
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 700;
+}
+.pv-table tbody tr:nth-child(odd) td {
+  background: rgba(242, 212, 168, 0.45);
+}
+.pv-table tfoot td {
+  font-weight: 700;
 }
 
-/* Kartsteg (Underlag, Rita, Blad): kartan fyller arbetsytan */
+/* ---------- Kartsteg: kartan fyller arbetsytan ---------- */
 .pv-workspace[data-step='1'] .pv-stage,
 .pv-workspace[data-step='2'] .pv-stage,
 .pv-workspace[data-step='4'] .pv-stage {
   padding: 0;
   overflow: hidden;
-  background: #ffffff;
+  background: var(--pk-ljus);
 }
-.pv-map-card,
-.pv-workspace .pv-stage > .pv-map-card {
+.pv-map-card {
   flex: 1 1 auto;
   min-height: 0;
   padding: 0;
@@ -2192,16 +2154,17 @@ input[type='range'] {
   height: auto;
   min-height: 240px;
   border: 0;
+  background: #ffffff;
 }
 
-/* Verktygsrad: en platt list över kartan, grupper skiljs med linje */
+/* Verktygsraden: ett ockraljust band */
 .pv-map-toolbar {
   min-height: var(--pk-strip-h);
-  padding: 6px 12px;
-  gap: 6px 16px;
+  padding: 8px 12px;
+  gap: 8px 18px;
   justify-content: flex-start;
-  background: var(--pk-papper);
-  border-bottom: 1px solid var(--pk-linje-stark);
+  background: var(--pk-ockraljus);
+  border: 0;
   flex-shrink: 0;
 }
 .pv-map-toolbar > .pv-map-toolbar-group:last-child:not(:first-child) {
@@ -2210,13 +2173,13 @@ input[type='range'] {
 .pv-map-toolbar-group {
   gap: 0;
   flex-wrap: wrap;
-  row-gap: 6px;
+  row-gap: 8px;
 }
 .pv-map-toolbar-group > strong {
   font-family: var(--font-serif);
-  font-size: 18px;
+  font-size: 19px;
   font-weight: 600;
-  margin-right: 14px;
+  margin-right: 16px;
 }
 .pv-map-toolbar-group > label,
 .pv-map-toolbar-group > .pv-muted {
@@ -2227,55 +2190,73 @@ input[type='range'] {
 }
 .pv-map-toolbar .pv-btn,
 .pv-map-toolbar .pv-select {
-  height: 34px;
+  height: 36px;
   font-size: 13px;
+}
+.pv-map-toolbar .pv-btn {
+  background: var(--pk-glod);
+}
+.pv-map-toolbar .pv-btn:hover:not(:disabled) {
+  background: var(--pk-ljus);
+}
+.pv-map-toolbar .pv-btn.is-toggled {
+  background: var(--pk-umbra);
+  color: var(--pk-ljus);
+}
+.pv-map-toolbar .pv-btn-primary {
+  background: var(--pk-tegel);
+  color: var(--pk-ljus);
+}
+.pv-map-toolbar .pv-btn-primary:hover:not(:disabled) {
+  background: var(--pk-tegel-mork);
 }
 .pv-map-toolbar .pv-select {
   max-width: 220px;
+  background: var(--pk-ljus);
 }
 .pv-map-toolbar-group > .pv-btn + .pv-btn,
 .pv-map-toolbar-group > .pv-btn + .pv-select,
 .pv-map-toolbar-group > .pv-select + .pv-btn,
 .pv-map-toolbar-group > .pv-select + .pv-select,
+.pv-osnap-wrap > .pv-btn + .pv-btn,
+.pv-polar-wrap > * + * {
+  margin-left: 2px;
+}
 .pv-map-toolbar-group > * + .pv-osnap-wrap,
 .pv-map-toolbar-group > .pv-osnap-wrap + *,
 .pv-map-toolbar-group > * + .pv-polar-wrap,
 .pv-map-toolbar-group > .pv-polar-wrap + * {
-  margin-left: -1px;
+  margin-left: 2px;
 }
 .pv-osnap-wrap,
 .pv-polar-wrap {
   gap: 0;
 }
-.pv-osnap-wrap > .pv-btn + .pv-btn,
-.pv-polar-wrap > * + * {
-  margin-left: -1px;
-}
 .pv-polar-wrap .pv-select-sm {
-  height: 34px;
+  height: 36px;
 }
-.pv-map-toolbar .pv-btn.is-toggled {
-  position: relative;
-  z-index: 1;
+.pv-osnap-popover {
+  background: var(--pk-ljus);
+  border: 0;
+  outline: 4px solid var(--pk-umbra);
 }
 .pv-sheet-meta {
-  font-family: var(--font-mono);
   font-size: 12px;
   color: var(--ink-secondary);
 }
 
 /* Listerna under kartan i Rita */
 .pv-cad-tool-options {
-  min-height: 40px;
+  min-height: 42px;
   padding: 4px 12px;
-  background: var(--pk-sand);
-  border-bottom: 1px solid var(--pk-linje);
+  background: var(--pk-glod);
+  border: 0;
 }
 .pv-cad-status-bar {
   min-height: 36px;
   padding: 0 12px;
-  background: var(--pk-sand);
-  border-top: 1px solid var(--pk-linje-stark);
+  background: var(--pk-glod);
+  border: 0;
   flex-shrink: 0;
 }
 .pv-cad-status-bar .pv-muted {
@@ -2283,14 +2264,14 @@ input[type='range'] {
 }
 .pv-cad-numeric-bar {
   min-height: var(--pk-strip-h);
-  padding: 6px 12px !important;
+  padding: 8px 12px !important;
   margin: 0 !important;
-  background: var(--pk-papper);
-  border-top: 1px solid var(--pk-linje);
+  background: var(--pk-ockraljus);
+  border: 0 !important;
   flex-shrink: 0;
 }
 
-/* Underlag: lager och kontroller i ett band under kartan */
+/* Underlag: lager och kontroller i ett glödande band under kartan */
 .pv-stage-detail {
   flex: 0 0 auto;
   max-height: 38%;
@@ -2298,53 +2279,53 @@ input[type='range'] {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 0;
-  background: var(--pk-papper);
-  border-top: 1px solid var(--pk-linje-stark);
+  background: var(--pk-glod);
 }
 .pv-stage-detail > .pv-card {
-  padding: 18px 20px 22px;
+  padding: 22px 24px 26px;
   border: 0;
-  border-right: 1px solid var(--pk-linje);
   background: transparent;
   min-width: 0;
+  overflow-x: auto;
 }
-.pv-stage-detail > .pv-card:last-child {
-  border-right: 0;
+.pv-stage-detail > .pv-card:nth-child(even) {
+  background: var(--pk-glod-2);
 }
-.pv-stage-detail .pv-card-title {
-  font-family: var(--font-sans);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ink-secondary);
-  margin: 0 0 10px;
+.pv-stage-detail [data-testid='plan-layers-table'] tr > :nth-child(2) {
+  display: none;
 }
 .pv-stage-detail .pv-table td,
 .pv-stage-detail .pv-table th {
   padding: 5px 6px;
   font-size: 12.5px;
 }
+.pv-stage-detail .pv-table td.pv-mono {
+  font-size: 11px;
+  word-break: break-all;
+}
+.pv-stage-detail .pv-table td.is-num {
+  white-space: nowrap;
+  padding-left: 10px;
+}
 
-/* Panelen: staplade sektioner med linje emellan */
-.pv-panel > .pv-card,
-.pv-panel .pv-card,
-.pv-panel > .pv-panel-section,
-.pv-panel-section {
-  padding: 18px 20px 22px;
-  border: 0;
-  border-bottom: 1px solid var(--pk-linje);
-  background: transparent;
-  margin: 0;
+/* ---------- Rubriker ---------- */
+.pv-card-title,
+.pv-modal-title,
+.pv-help-heading,
+.pv-traffic-title {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  letter-spacing: 0;
 }
-.pv-panel .pv-card .pv-card {
-  padding: 12px 0 0;
-  border-bottom: 0;
-}
+/* Små rubriker i paneler och band: versaler med en ockra fyrkant */
 .pv-panel .pv-card-title,
 .pv-panel .pv-panel-heading,
 .pv-panel h2,
-.pv-panel h3 {
+.pv-panel h3,
+.pv-stage-detail .pv-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-family: var(--font-sans);
   font-size: 12px;
   font-weight: 700;
@@ -2354,6 +2335,26 @@ input[type='range'] {
   margin: 0 0 12px;
   line-height: 1.3;
 }
+.pv-panel .pv-card-title::before,
+.pv-panel .pv-panel-heading::before,
+.pv-stage-detail .pv-card-title::before {
+  content: '';
+  flex: 0 0 8px;
+  height: 8px;
+  background: var(--pk-ockra);
+}
+
+/* ---------- Panelen: sektioner som skiljs med luft ---------- */
+.pv-panel .pv-card,
+.pv-panel-section {
+  padding: 26px 20px 0;
+  border: 0;
+  background: transparent;
+  margin: 0;
+}
+.pv-panel .pv-card .pv-card {
+  padding: 14px 0 0;
+}
 .pv-panel .pv-muted {
   font-size: 13px;
   line-height: 1.5;
@@ -2362,33 +2363,31 @@ input[type='range'] {
 .pv-panel > .pv-workflow-tip,
 .pv-panel > .pv-draft-banner {
   margin: 0;
-  padding: 12px 20px;
-  border-width: 0 0 1px 4px;
-  border-style: solid;
-  border-bottom-color: var(--pk-linje);
+  padding: 14px 20px;
   font-size: 13px;
-}
-.pv-panel > .pv-workflow-tip {
-  border-left-color: var(--pk-ockra);
   line-height: 1.45;
 }
-
-/* Fält och knappar i panelen: fullbreda */
+.pv-panel > p,
+.pv-panel > .pv-muted,
+.pv-panel > .pv-attrib {
+  margin: 16px 20px 0;
+  padding: 0;
+  font-size: 12.5px;
+}
 .pv-panel .pv-select,
 .pv-panel .pv-input {
   width: 100%;
-  height: 40px;
-  padding: 0 10px;
+  height: 42px;
+  padding: 0 12px;
   font-size: 14px;
 }
-.pv-panel input[type='file'].pv-input,
 .pv-panel input[type='file'] {
   height: auto !important;
-  padding: 8px !important;
+  padding: 10px !important;
   width: 100%;
   font-size: 13px;
-  background: var(--pk-papper);
-  border: 1px dashed var(--pk-linje-stark);
+  background: var(--pk-ljus);
+  border: 0;
 }
 .pv-panel .pv-field label,
 .pv-panel label.pv-muted {
@@ -2396,7 +2395,7 @@ input[type='range'] {
   font-size: 12px;
   font-weight: 600;
   color: var(--ink-secondary);
-  margin: 12px 0 5px;
+  margin: 14px 0 6px;
 }
 .pv-panel .pv-form-grid {
   gap: 0 10px;
@@ -2404,7 +2403,7 @@ input[type='range'] {
 .pv-panel .pv-btn-row {
   flex-direction: column;
   align-items: stretch;
-  gap: 0;
+  gap: 2px;
 }
 .pv-panel .pv-btn-row > .pv-btn:not(.pv-btn-sm) {
   width: 100%;
@@ -2413,48 +2412,28 @@ input[type='range'] {
   padding: 0 14px;
   gap: 10px;
 }
-.pv-panel .pv-btn-row > .pv-btn + .pv-btn {
-  margin-top: -1px;
-}
 .pv-panel .pv-btn-row:has(> .pv-btn-sm) {
   flex-direction: row;
   flex-wrap: wrap;
 }
-.pv-panel .pv-btn-row > .pv-btn-sm + .pv-btn-sm {
-  margin-top: 0;
-  margin-left: -1px;
-}
 
-/* Panelflikar: hel bredd, i jämnhöjd med kartans list */
+/* Panelflikar: hel bredd, i jämnhöjd med verktygsraden */
 .pv-panel > .pv-panel-tabs {
-  gap: 0;
   padding: 0;
-  border-bottom: 1px solid var(--pk-linje-stark);
   flex-shrink: 0;
 }
 .pv-panel > .pv-panel-tabs .pv-panel-tab {
   height: var(--pk-strip-h);
-  border: 0;
-  border-right: 1px solid var(--pk-linje);
   margin: 0;
-  background: var(--pk-papper);
   font-size: 13px;
 }
-.pv-panel > .pv-panel-tabs .pv-panel-tab:last-child {
-  border-right: 0;
-}
-.pv-panel > .pv-panel-tabs .pv-panel-tab.is-active {
-  background: var(--pk-umbra);
-  color: var(--pk-papper);
-}
 
-/* Bestämmelsekatalogen: en lista med kod och text, inte knappar */
+/* Bestämmelsekatalogen: en lista, vald rad i umbra */
 .pv-catalog-results {
-  max-height: 300px;
-  gap: 0;
-  margin-top: 10px;
-  border-top: 1px solid var(--pk-linje-stark);
-  border-bottom: 1px solid var(--pk-linje-stark);
+  max-height: 320px;
+  gap: 2px;
+  margin-top: 12px;
+  border: 0;
 }
 .pv-catalog-item {
   display: grid;
@@ -2462,19 +2441,15 @@ input[type='range'] {
   gap: 10px;
   align-items: baseline;
   width: 100%;
-  padding: 9px 4px;
+  padding: 9px 8px;
   text-align: left;
   font: inherit;
   font-size: 13px;
   line-height: 1.4;
   color: var(--pk-umbra);
-  background: transparent;
+  background: var(--pk-ljus);
   border: 0;
-  border-bottom: 1px solid var(--pk-linje);
   cursor: pointer;
-}
-.pv-catalog-item:last-child {
-  border-bottom: 0;
 }
 .pv-catalog-item > strong {
   font-family: var(--font-mono);
@@ -2482,52 +2457,49 @@ input[type='range'] {
   font-size: 13px;
   text-align: center;
   padding: 1px 0;
-  background: var(--pk-sand-mork);
+  background: var(--pk-ockraljus);
 }
 .pv-catalog-item:hover {
-  background: var(--pk-sand);
+  background: #ffffff;
 }
 .pv-catalog-item.is-selected {
-  background: var(--select-bg);
-  box-shadow: inset 4px 0 0 var(--pk-terrakotta) !important;
+  background: var(--pk-umbra);
+  color: var(--pk-ljus);
 }
 .pv-catalog-item.is-selected > strong {
-  background: var(--pk-umbra);
-  color: var(--pk-papper);
+  background: var(--pk-ockra);
+  color: var(--pk-umbra);
 }
 
-/* Lager i panelen */
+/* Lager */
 .pv-layer-group {
-  margin-top: 0;
+  margin-top: 10px;
   padding-top: 0;
-  border-top: 1px solid var(--pk-linje);
+  border: 0;
 }
 .pv-layer-group-btn {
-  padding: 10px 0;
+  padding: 8px 0;
   font-size: 13px;
 }
 .pv-layer-list {
-  gap: 0;
-  margin: 0 0 8px;
+  gap: 2px;
+  margin: 0 0 6px;
 }
 .pv-layer-row {
-  padding: 6px 0 8px;
-  background: transparent;
-  border-bottom: 1px solid var(--pk-linje-svag);
-}
-.pv-layer-row:last-child {
-  border-bottom: 0;
+  padding: 8px 10px 10px;
+  background: var(--pk-ljus);
+  border: 0;
 }
 
-/* Nyckel–värde: rader med tunn linje, tal i mono */
+/* Nyckel–värde i panelen: zebra */
 .pv-panel .pv-kv-grid {
   grid-template-columns: minmax(110px, 42%) 1fr;
   gap: 0;
 }
 .pv-panel .pv-kv-key,
 .pv-panel .pv-kv-val {
-  padding: 7px 0;
-  border-bottom: 1px solid var(--pk-linje-svag);
+  padding: 7px 8px;
+  border: 0;
   font-size: 13px;
 }
 .pv-panel .pv-kv-key {
@@ -2538,12 +2510,33 @@ input[type='range'] {
   font-family: var(--font-mono);
   font-size: 12.5px;
 }
+.pv-panel .pv-kv-key:nth-child(4n + 1),
+.pv-panel .pv-kv-val:nth-child(4n + 2) {
+  background: rgba(242, 212, 168, 0.45);
+}
+.pv-panel .pv-table {
+  table-layout: fixed;
+}
+.pv-panel .pv-table th,
+.pv-panel .pv-table td {
+  padding: 7px 8px;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+.pv-panel .pv-table th {
+  width: 42%;
+  font-size: 13px;
+  font-weight: 500;
+}
+.pv-panel .pv-table tbody tr:nth-child(odd) th {
+  background: rgba(242, 212, 168, 0.45);
+}
 .pv-attrib {
   font-size: 12px;
   color: var(--ink-muted);
 }
 
-/* Sidor utan karta (Granska, Leverera): en textspalt på sand */
+/* ---------- Sidor utan karta (Granska, Leverera) ---------- */
 .pv-workspace[data-step='3'] .pv-stage > .pv-card,
 .pv-step5-stage {
   width: 100%;
@@ -2555,70 +2548,77 @@ input[type='range'] {
   border: 0;
   background: transparent;
 }
-.pv-granska-header {
+.pv-granska-header,
+.pv-step5-ready-header {
   align-items: flex-end;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--pk-umbra);
-  margin-bottom: 0;
+  padding: 0 0 18px;
+  margin: 0;
+  border: 0;
 }
 .pv-granska-header .pv-card-title,
 .pv-step5-ready-header .pv-card-title {
-  font-size: 30px;
+  font-size: 32px;
   line-height: 1.15;
   margin: 0;
 }
 .pv-traffic-light {
-  margin: 24px 0 0;
-  padding: 18px 20px;
+  margin: 8px 0 0;
+  padding: 22px 24px;
   border: 0;
 }
-.pv-traffic-light.is-green { border: 0; }
-.pv-traffic-light.is-amber { border: 0; }
-.pv-traffic-light.is-red { border: 0; }
+.pv-traffic-light.is-green { background: var(--ok-bg); color: var(--ok-ink); border: 0; }
+.pv-traffic-light.is-amber { background: var(--warn-bg); color: var(--warn-ink); border: 0; }
+.pv-traffic-light.is-red { background: var(--err-bg); color: var(--err-ink); border: 0; }
 .pv-traffic-title {
-  font-size: 21px;
+  font-size: 22px;
 }
 .pv-traffic-stats {
   font-family: var(--font-mono);
   font-size: 12px;
 }
 .pv-filter-row {
-  margin: 24px 0 0;
-  gap: 0;
+  margin: 28px 0 0;
 }
 .pv-filter-row > .pv-btn {
   height: 36px;
 }
 .pv-filter-row > .pv-btn + .pv-btn {
-  margin-left: -1px;
-}
-.pv-filter-row > .pv-btn.is-toggled {
-  background: var(--pk-umbra);
-  border-color: var(--pk-umbra);
-  color: var(--pk-papper);
+  margin-left: 2px;
 }
 .pv-issue-list {
-  margin-top: 16px;
-  gap: 0;
-  border-top: 1px solid var(--pk-linje-stark);
+  margin-top: 12px;
+  gap: 2px;
+  border: 0;
 }
 .pv-issue-item {
   border: 0;
-  border-bottom: 1px solid var(--pk-linje);
   border-left: 4px solid transparent;
-  background: transparent;
-  padding: 12px 14px;
+  background: var(--pk-ljus);
+  padding: 14px 16px;
 }
 .pv-issue-item:hover {
-  background: var(--pk-papper);
+  background: #ffffff;
 }
-.pv-issue-list > .pv-banner,
-.pv-issue-list > .pv-muted,
-.pv-workspace[data-step='3'] .pv-banner {
-  border-width: 0;
+.pv-issue-item.is-error { border-left-color: var(--pk-tegel); }
+.pv-issue-item.is-warning { border-left-color: var(--pk-ockra); }
+.pv-issue-item.is-info { border-left-color: var(--pk-oliv); }
+.pv-issue-item.is-selected {
+  background: var(--pk-ockraljus);
+}
+.pv-workspace[data-step='3'] .pv-stage .pv-banner {
+  border: 0;
   background: transparent;
   padding: 14px 0;
   color: var(--ink-secondary);
+}
+.pv-pill-ok { background: var(--ok-bg); color: var(--ok-ink); }
+.pv-pill-err { background: var(--err-bg); color: var(--err-ink); }
+.pv-pill {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 10px;
+  border: 0;
 }
 
 /* Granska: kartläget i panelen går kant i kant */
@@ -2626,12 +2626,12 @@ input[type='range'] {
   padding: 0;
 }
 .pv-workspace[data-step='3'] .pv-panel > .pv-card:first-child > .pv-card-title {
-  padding: 18px 20px 0;
+  padding: 26px 20px 0;
 }
 .pv-granska-map-viewport {
   height: 280px;
   border: 0;
-  border-top: 1px solid var(--pk-linje);
+  background: #ffffff;
 }
 
 /* Leverera */
@@ -2640,35 +2640,27 @@ input[type='range'] {
   padding: 0;
 }
 .pv-step5-stage > .pv-banner {
-  margin-bottom: 24px;
-}
-.pv-step5-ready-header {
-  align-items: flex-end;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--pk-umbra);
+  margin-bottom: 28px;
 }
 .pv-step5-checks {
-  margin-top: 0;
-  gap: 0 32px;
+  margin-top: 6px;
+  gap: 2px 2px;
 }
 .pv-step5-check-row {
-  padding: 12px 0;
-  border-bottom: 1px solid var(--pk-linje);
+  padding: 12px 14px;
+  border: 0;
+  background: var(--pk-ljus);
 }
 .pv-step5-grid {
-  margin-top: 40px;
-  gap: 40px 40px;
-}
-.pv-step5-grid > .pv-card {
-  border-top: 1px solid var(--pk-umbra) !important;
-  padding-top: 16px !important;
+  margin-top: 44px;
+  gap: 44px 44px;
 }
 .pv-step5-grid .pv-card-title {
-  font-size: 21px;
+  font-size: 22px;
   margin-bottom: 6px;
 }
 .pv-step5-actions {
-  gap: 0;
+  gap: 2px;
   margin-top: 16px;
 }
 .pv-step5-actions .pv-btn {
@@ -2677,155 +2669,102 @@ input[type='range'] {
   padding: 0 14px;
   gap: 10px;
 }
-.pv-step5-actions .pv-btn + .pv-btn {
-  margin-top: -1px;
-}
-.pv-pill {
-  font-family: var(--font-sans);
-  font-size: 12px;
-  font-weight: 600;
-  padding: 5px 10px;
-}
 
-/* Blad: flikrad som list, arket på en varm skiva */
+/* ---------- Blad ---------- */
 .pv-workspace[data-step='4'] .pv-stage > .pv-banner {
   margin: 0;
   padding: 10px 16px;
   flex-shrink: 0;
 }
 .pv-workspace[data-step='4'] .pv-blad-tabs {
-  gap: 0;
   margin: 0;
   padding: 0;
-  background: var(--pk-papper);
-  border-bottom: 1px solid var(--pk-linje);
+  background: var(--pk-ockraljus);
   flex-shrink: 0;
 }
 .pv-workspace[data-step='4'] .pv-blad-tab {
   height: var(--pk-strip-h);
-  padding: 0 20px;
-  border: 0;
-  border-right: 1px solid var(--pk-linje);
+  padding: 0 22px;
   margin: 0;
   background: transparent;
 }
+.pv-workspace[data-step='4'] .pv-blad-tab:hover {
+  background: var(--pk-ockraljus-2);
+}
 .pv-workspace[data-step='4'] .pv-blad-tab.is-active {
   background: var(--pk-umbra);
-  color: var(--pk-papper);
+  color: var(--pk-ljus);
+}
+.pv-workspace[data-step='4'] .pv-map-card > .pv-map-toolbar {
+  background: var(--pk-glod);
 }
 .pv-workspace[data-step='4'] .pv-stage > .pv-card:not(.pv-map-card) {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
-  padding: 18px 20px;
+  padding: 20px 24px;
   border: 0;
-  background: var(--pk-sand);
+  background: var(--pk-glod);
 }
 .pv-sheet-viewport {
   flex: 1 1 auto;
   min-height: 0;
   max-height: none;
-  padding: 24px;
+  padding: 28px;
   border: 0;
-  background: var(--pk-sand-mork);
+  background: var(--pk-glod-2);
 }
 .pv-sheet-viewport canvas {
   max-width: 100%;
   height: auto !important;
   background: #ffffff;
-  outline: 1px solid var(--pk-linje-stark);
 }
 .pv-3d-viewport {
   flex: 1 1 auto;
   height: auto;
   border: 0;
+  background: var(--pk-glod-2);
 }
 .pv-map-card > .pv-attrib {
   margin: 0;
   padding: 8px 16px;
-  background: var(--pk-papper);
-  border-top: 1px solid var(--pk-linje);
+  background: var(--pk-glod);
   flex-shrink: 0;
 }
 
-/* Dialog: rubrik i serif, fullbreda fält */
+/* ---------- Dialoger ---------- */
+.pv-modal-backdrop {
+  background: rgba(43, 26, 18, 0.62);
+}
 .pv-modal {
   max-width: 560px;
   padding: 0;
   gap: 0;
+  border: 0;
+  background: var(--pk-glod);
 }
 .pv-modal-header {
-  padding: 22px 28px 14px;
+  padding: 24px 28px 18px;
   margin: 0;
+  border: 0;
+  background: var(--pk-umbra);
+  color: var(--pk-ljus);
+}
+.pv-modal-header .pv-modal-title {
+  font-size: 26px;
+  color: var(--pk-ljus);
+}
+.pv-modal-header .pv-btn {
+  background: var(--pk-umbra-2);
+  color: var(--pk-ljus);
 }
 .pv-modal-body {
-  padding: 18px 28px 8px;
+  padding: 22px 28px 8px;
   gap: 4px;
-}
-.pv-modal-footer {
-  padding: 16px 28px 22px;
-  gap: 0;
-}
-.pv-modal-footer > .pv-btn {
-  height: 44px;
-  padding: 0 20px;
-}
-.pv-modal-footer > .pv-btn + .pv-btn {
-  margin-left: -1px;
-}
-.pv-modal .pv-select,
-.pv-modal .pv-input {
-  width: 100%;
-  height: 42px;
-}
-
-.pv-rail-tool {
-  height: 34px;
-}
-.pv-stage-detail > .pv-card {
-  overflow-x: auto;
-}
-.pv-stage-detail [data-testid='plan-layers-table'] tr > :nth-child(2) {
-  display: none;
-}
-.pv-stage-detail .pv-table th {
-  background: transparent;
-  border-bottom: 1px solid var(--pk-linje-stark);
-}
-.pv-stage-detail .pv-table tfoot td {
-  border-bottom: 0;
-  border-top: 1px solid var(--pk-linje-stark);
-}
-
-/* Lösa stycken och tabeller direkt i panelen */
-.pv-panel > p,
-.pv-panel > .pv-muted,
-.pv-panel > .pv-attrib {
-  margin: 14px 20px 0;
-  padding: 0;
-  font-size: 12.5px;
-}
-.pv-panel .pv-table {
-  table-layout: fixed;
-}
-.pv-panel .pv-table th,
-.pv-panel .pv-table td {
-  padding: 7px 0;
-  background: transparent;
-  overflow-wrap: anywhere;
-  vertical-align: top;
-  border-bottom: 1px solid var(--pk-linje-svag);
-}
-.pv-panel .pv-table th {
-  width: 42%;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ink-secondary);
-  padding-right: 10px;
 }
 .pv-modal-body label {
   display: block;
-  margin: 14px 0 5px;
+  margin: 14px 0 6px;
   font-size: 12px;
   font-weight: 600;
   color: var(--ink-secondary);
@@ -2833,11 +2772,82 @@ input[type='range'] {
 .pv-modal-body > p:first-child {
   margin-top: 0;
 }
-.pv-stage-detail .pv-table td.pv-mono {
-  font-size: 11px;
-  word-break: break-all;
+.pv-modal-footer {
+  padding: 18px 28px 26px;
+  gap: 2px;
 }
-.pv-stage-detail .pv-table td.is-num {
-  white-space: nowrap;
-  padding-left: 10px;
+.pv-modal-footer > .pv-btn {
+  height: 44px;
+  padding: 0 22px;
+}
+.pv-modal .pv-select,
+.pv-modal .pv-input {
+  width: 100%;
+  height: 44px;
+  padding: 0 12px;
+}
+
+/* ---------- Startvy: tavlan och tre val ---------- */
+.pv-start {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: minmax(280px, 44%) 1fr;
+  background: var(--pk-umbra);
+}
+.pv-start-bild {
+  position: relative;
+  overflow: hidden;
+  min-height: 0;
+}
+.pv-start-bild img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 60% 45%;
+}
+.pv-start-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 48px 64px;
+  background: var(--pk-glod);
+  min-width: 0;
+}
+.pv-start-titel {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 600;
+  font-size: 64px;
+  line-height: 1;
+  color: var(--pk-umbra);
+}
+.pv-start-ingress {
+  margin: 18px 0 0;
+  max-width: 30ch;
+  font-size: 19px;
+  line-height: 1.45;
+  color: var(--pk-text-2);
+}
+.pv-start-val {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 36px;
+  max-width: 380px;
+}
+.pv-start-val .pv-btn {
+  height: 50px;
+  padding: 0 18px;
+  gap: 12px;
+  justify-content: flex-start;
+  font-size: 15px;
+}
+.pv-start-not {
+  margin: 28px 0 0;
+  max-width: 40ch;
+  font-size: 12.5px;
+  color: var(--pk-text-3);
 }
