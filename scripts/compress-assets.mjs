@@ -25,7 +25,6 @@ const tasks = [
   ['scripts/vendor/arimo/Arimo-Regular.ttf', 'src/assets/fonts/Arimo-Regular.ttf.gz'],
   ['scripts/vendor/arimo/Arimo-Bold.ttf', 'src/assets/fonts/Arimo-Bold.ttf.gz'],
   ['scripts/vendor/arimo/Arimo-Italic.ttf', 'src/assets/fonts/Arimo-Italic.ttf.gz'],
-  ['scripts/vendor/arimo/Arimo-BoldItalic.ttf', 'src/assets/fonts/Arimo-BoldItalic.ttf.gz'],
 ];
 
 const results = tasks.map(([src, dest]) => compressFile(src, dest));
