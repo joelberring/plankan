@@ -91,6 +91,7 @@ export interface Step2State {
   readonly grundkartaLayers: readonly GrundkartaLayerRenderItem[];
   readonly grundkartaLayerStates?: GrundkartaLayerState[];
   readonly collapsedGkGroups?: Set<string>;
+  readonly collapsedPanelSections?: Set<string>;
   readonly viewCenter: { e: number; n: number };
   readonly viewOrigin: { e: number; n: number };
   readonly scaleDenominator: number;
@@ -1616,19 +1617,25 @@ export function renderStep2Rita(
     panelEl.appendChild(tabBody);
 
     if (activePanelTab === 'objekt') {
-      renderProvisionPanel(tabBody, controller, localMetadata, {
-        onGraphMutated: () => {
-          planLayers = callbacks.onGraphMutated();
-          lastSyncedRev = controller.getGraphRevision();
-          scheduleDraw();
+      renderProvisionPanel(
+        tabBody,
+        controller,
+        localMetadata,
+        {
+          onGraphMutated: () => {
+            planLayers = callbacks.onGraphMutated();
+            lastSyncedRev = controller.getGraphRevision();
+            scheduleDraw();
+          },
+          onMetadataChanged: (patch) => {
+            if (localMetadata) {
+              localMetadata = { ...localMetadata, ...patch };
+            }
+            callbacks.onMetadataChanged(patch);
+          },
         },
-        onMetadataChanged: (patch) => {
-          if (localMetadata) {
-            localMetadata = { ...localMetadata, ...patch };
-          }
-          callbacks.onMetadataChanged(patch);
-        },
-      });
+        state.collapsedPanelSections,
+      );
       if (state.grundkartaLayerStates && state.grundkartaLayerStates.length > 0) {
         const gkPanelCard = document.createElement('section');
         gkPanelCard.className = 'pv-card';
@@ -1645,6 +1652,10 @@ export function renderStep2Rita(
               scheduleDraw();
               callbacks.onGrundkartaLayersChanged?.();
             },
+            {
+              collapsedSections: state.collapsedPanelSections,
+              sectionId: 'step2:gk',
+            },
           );
         };
         rerenderGk();
@@ -1655,10 +1666,19 @@ export function renderStep2Rita(
       planLayersCard.className = 'pv-card';
       planLayersCard.setAttribute('data-testid', 'plan-layer-panel');
       const rerenderPlanLayers = (): void => {
-        renderPlanLayerPanel(planLayersCard, planLayerVis, computePlanLayerCounts(), () => {
-          rerenderPlanLayers();
-          scheduleDraw();
-        });
+        renderPlanLayerPanel(
+          planLayersCard,
+          planLayerVis,
+          computePlanLayerCounts(),
+          () => {
+            rerenderPlanLayers();
+            scheduleDraw();
+          },
+          {
+            collapsedSections: state.collapsedPanelSections,
+            sectionId: 'step2:planlayers',
+          },
+        );
       };
       rerenderPlanLayers();
       tabBody.appendChild(planLayersCard);
@@ -1678,6 +1698,10 @@ export function renderStep2Rita(
             gkCache.invalidate();
             scheduleDraw();
             callbacks.onGrundkartaLayersChanged?.();
+          },
+          {
+            collapsedSections: state.collapsedPanelSections,
+            sectionId: 'step2:gk',
           },
         );
       };

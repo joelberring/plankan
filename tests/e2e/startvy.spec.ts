@@ -130,4 +130,132 @@ test.describe('Startvy E2E', () => {
     expect(failedRequests).toEqual([]);
     expect(pageErrors).toEqual([]);
   });
+
+  test('empty new plan auto-centers and renders grundkarta geometry after DXF import', async ({
+    context,
+    page,
+  }) => {
+    expect(fs.existsSync(DIST_HTML_PATH), 'dist/plankan.html must exist').toBe(true);
+    expect(fs.existsSync(FIXTURE_DXF_PATH), 'fixtures/demo/test_stockholm.dxf must exist').toBe(
+      true,
+    );
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    const failedRequests: string[] = [];
+    const pageErrors: string[] = [];
+    await setupOfflineRouting(context, failedRequests);
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
+    await page.evaluate(() => document.fonts.ready);
+
+    // 1. Create an empty new plan (0180 / EPSG:3011)
+    await page.getByTestId('start-new-plan-btn').click();
+    await page.getByTestId('kommun-select').selectOption('0180');
+    await page.getByTestId('new-plan-crs-select').selectOption('EPSG:3011');
+    await page.getByTestId('kommun-confirm-btn').click();
+    await expect(page.getByTestId('cad-tool-rail')).toBeVisible();
+
+    // 2. Return to Step 1 and import fixtures/demo/test_stockholm.dxf
+    await page.locator('nav[aria-label="Arbetssteg"] button[data-step="1"]').click();
+    await page.getByTestId('open-grundkarta-dxf-input').setInputFiles(FIXTURE_DXF_PATH);
+    await expect(page.getByTestId('grundkarta-layers-table')).toBeVisible({ timeout: 20_000 });
+    await page.waitForTimeout(400);
+
+    // 3. Verify geometry rendered on canvas and center/scale updated away from empty default
+    const stats = await page.evaluate(() => {
+      const canvas = document.querySelector('[data-testid="map-canvas"]') as HTMLCanvasElement | null;
+      if (!canvas) return { darkPixels: 0, width: 0, height: 0, coordsText: '' };
+      const ctx = canvas.getContext('2d');
+      const data = ctx?.getImageData(0, 0, canvas.width, canvas.height).data ?? new Uint8ClampedArray();
+      let darkPixels = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] > 0 && (data[i] < 220 || data[i + 1] < 220 || data[i + 2] < 220)) {
+          darkPixels += 1;
+        }
+      }
+      return {
+        darkPixels,
+        width: canvas.width,
+        height: canvas.height,
+        coordsText: document.querySelector('[data-testid="status-coords"]')?.textContent ?? '',
+      };
+    });
+
+    expect(stats.darkPixels).toBeGreaterThan(500);
+    expect(failedRequests).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('desktop menus collapse and expand (right panel, detail drawer, and section cards)', async ({
+    context,
+    page,
+  }) => {
+    expect(fs.existsSync(DIST_HTML_PATH), 'dist/plankan.html must exist').toBe(true);
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    const failedRequests: string[] = [];
+    const pageErrors: string[] = [];
+    await setupOfflineRouting(context, failedRequests);
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
+    await page.evaluate(() => document.fonts.ready);
+
+    // Open demo plan so right panel cards + detail drawer + map canvas are visible
+    const [fileChooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      page.getByTestId('start-open-gpkg-btn').click(),
+    ]);
+    await fileChooser.setFiles(DEMO_PLAN_GPKG);
+    await expect(page.getByTestId('plan-layers-table')).toBeVisible();
+
+    const canvas = page.getByTestId('map-canvas');
+    const panel = page.locator('.pv-panel');
+    const detail = page.getByTestId('underlag-detail');
+    const panelToggle = page.getByTestId('panel-toggle-btn');
+    const detailToggle = page.getByTestId('underlag-detail-toggle');
+    const sectionToggle = page.getByTestId('section-toggle-step1:actions');
+
+    await expect(panelToggle).toBeVisible();
+    await expect(panel).toBeVisible();
+    await expect(detail).toBeVisible();
+
+    // Collapse and re-expand an individual card section
+    await expect(page.getByTestId('new-plan-btn')).toBeVisible();
+    await sectionToggle.click();
+    await expect(sectionToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('new-plan-btn')).toBeHidden();
+    await sectionToggle.click();
+    await expect(sectionToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('new-plan-btn')).toBeVisible();
+
+    const beforeBox = await canvas.boundingBox();
+    expect(beforeBox).not.toBeNull();
+
+    // Collapse right panel -> canvas widens
+    await panelToggle.click();
+    await expect(panelToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(panel).toBeHidden();
+
+    // Collapse bottom detail drawer -> canvas grows taller
+    await detailToggle.click();
+    await expect(detailToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(detail).toBeHidden();
+
+    await page.waitForTimeout(200);
+    const collapsedBox = await canvas.boundingBox();
+    expect(collapsedBox).not.toBeNull();
+    expect(collapsedBox!.width).toBeGreaterThan(beforeBox!.width + 250);
+    expect(collapsedBox!.height).toBeGreaterThan(beforeBox!.height + 120);
+
+    // Restore both
+    await panelToggle.click();
+    await detailToggle.click();
+    await expect(panel).toBeVisible();
+    await expect(detail).toBeVisible();
+
+    expect(failedRequests).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
 });

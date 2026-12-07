@@ -67,6 +67,7 @@ export interface Step4State {
   readonly grundkartaLayers: readonly GrundkartaLayerState[];
   readonly sheetConfig: SheetLayoutConfig;
   readonly displayOptions: SheetDisplayOptions;
+  readonly collapsedPanelSections?: Set<string>;
   readonly feedback: { kind: 'ok' | 'err'; message: string } | null;
   readonly activeTab?: Step4TabId;
   readonly illustrationStyleId?: string;
@@ -641,7 +642,12 @@ export function renderStep4Blad(
 
       renderTitleblockPanel(
         panelEl,
-        { config: currentConfig, metadata, displayOptions: currentDisplay },
+        {
+          config: currentConfig,
+          metadata,
+          displayOptions: currentDisplay,
+          collapsedSections: state.collapsedPanelSections,
+        },
         {
           onConfigChanged: (next) => {
             currentConfig = next;

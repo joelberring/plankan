@@ -9,11 +9,13 @@ import {
   type SheetLayoutConfig,
 } from '../../engine';
 import { I18N_SV } from '../i18n-sv';
+import { makeCollapsibleCard } from './collapsible';
 
 export interface TitleblockPanelState {
   readonly config: SheetLayoutConfig;
   readonly metadata: PlanMetadata | null;
   readonly displayOptions: SheetDisplayOptions;
+  readonly collapsedSections?: Set<string>;
 }
 
 export interface TitleblockPanelCallbacks {
@@ -32,12 +34,14 @@ export function renderTitleblockPanel(
 ): void {
   let currentConfig: SheetLayoutConfig = { ...state.config };
 
-  const sheetCard = document.createElement('section');
-  sheetCard.className = 'pv-card';
   const sheetTitle = document.createElement('h3');
   sheetTitle.className = 'pv-card-title';
   sheetTitle.textContent = I18N_SV.step4.sheetSettingsHeading;
-  sheetCard.appendChild(sheetTitle);
+  const { card: sheetCard, body: sheetBody } = makeCollapsibleCard(
+    sheetTitle,
+    'step4:sheet',
+    state.collapsedSections,
+  );
 
   const sheetForm = document.createElement('div');
   sheetForm.className = 'pv-form-grid';
@@ -199,15 +203,17 @@ export function renderTitleblockPanel(
   profField.append(profLbl, profSel);
   sheetForm.appendChild(profField);
 
-  sheetCard.appendChild(sheetForm);
+  sheetBody.appendChild(sheetForm);
 
   // Titleblock metadata card
-  const tbCard = document.createElement('section');
-  tbCard.className = 'pv-card';
   const tbTitle = document.createElement('h3');
   tbTitle.className = 'pv-card-title';
   tbTitle.textContent = I18N_SV.step4.titleblockHeading;
-  tbCard.appendChild(tbTitle);
+  const { card: tbCard, body: tbBody } = makeCollapsibleCard(
+    tbTitle,
+    'step4:tb',
+    state.collapsedSections,
+  );
 
   const tbForm = document.createElement('div');
   tbForm.className = 'pv-form-grid';
@@ -311,6 +317,6 @@ export function renderTitleblockPanel(
     (v) => callbacks.onDisplayOptionsChanged({ datum_handling: v }),
   );
 
-  tbCard.appendChild(tbForm);
+  tbBody.appendChild(tbForm);
   container.replaceChildren(sheetCard, tbCard);
 }

@@ -1,3 +1,5 @@
+import { attachCollapsibleHeading } from './collapsible';
+
 /*
  * Källa: github.com/joelberring/floden @ 4c4778ebe97e4e0052ade31077d1f537d281d73a (GPL-3.0),
  * webb/src/karta/lager.ts och webb/src/karta/lagerpanel.ts (anpassad för Planverktygets grundkarta).
@@ -100,6 +102,7 @@ export function renderPlanLayerPanel(
   visibility: PlanLayerVisibility,
   counts: PlanLayerCounts,
   onChange: () => void,
+  options?: { readonly collapsedSections?: Set<string>; readonly sectionId?: string },
 ): void {
   container.replaceChildren();
 
@@ -136,6 +139,9 @@ export function renderPlanLayerPanel(
   quickActions.append(allOnBtn, allOffBtn);
   headerRow.append(heading, quickActions);
   container.appendChild(headerRow);
+
+  const body = document.createElement('div');
+  body.className = 'pv-card-body';
 
   const list = document.createElement('ul');
   list.className = 'pv-layer-list';
@@ -181,7 +187,15 @@ export function renderPlanLayerPanel(
     list.appendChild(li);
   }
 
-  container.appendChild(list);
+  body.appendChild(list);
+  attachCollapsibleHeading(
+    heading,
+    body,
+    options?.sectionId ?? 'step2:planlayers',
+    options?.collapsedSections,
+    container,
+  );
+  container.appendChild(body);
 }
 
 const GROUP_LABELS: ReadonlyArray<{
@@ -233,6 +247,7 @@ export function renderGrundkartaLayerPanel(
   layers: GrundkartaLayerState[],
   collapsedGroups: Set<string>,
   onChange: () => void,
+  options?: { readonly collapsedSections?: Set<string>; readonly sectionId?: string },
 ): void {
   container.replaceChildren();
 
@@ -268,11 +283,22 @@ export function renderGrundkartaLayerPanel(
   headerRow.append(heading, quickActions);
   container.appendChild(headerRow);
 
+  const body = document.createElement('div');
+  body.className = 'pv-card-body';
+  attachCollapsibleHeading(
+    heading,
+    body,
+    options?.sectionId ?? 'gk',
+    options?.collapsedSections,
+    container,
+  );
+
   if (layers.length === 0) {
     const empty = document.createElement('p');
     empty.className = 'pv-muted';
     empty.textContent = 'Ingen grundkarta öppnad ännu.';
-    container.appendChild(empty);
+    body.appendChild(empty);
+    container.appendChild(body);
     return;
   }
 
@@ -302,7 +328,7 @@ export function renderGrundkartaLayerPanel(
     toggleBtn.addEventListener('click', () => {
       if (collapsedGroups.has(grp.id)) collapsedGroups.delete(grp.id);
       else collapsedGroups.add(grp.id);
-      renderGrundkartaLayerPanel(container, layers, collapsedGroups, onChange);
+      renderGrundkartaLayerPanel(container, layers, collapsedGroups, onChange, options);
     });
     section.appendChild(toggleBtn);
 
@@ -363,6 +389,8 @@ export function renderGrundkartaLayerPanel(
       section.appendChild(list);
     }
 
-    container.appendChild(section);
+    body.appendChild(section);
   }
+
+  container.appendChild(body);
 }

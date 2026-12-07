@@ -45,6 +45,7 @@ import {
 } from '../../render/mapView';
 import startImageUrl from '../../assets/plankan-start.webp';
 import { getSwedishLayerLabel, I18N_SV } from '../i18n-sv';
+import { makeCollapsibleCard } from '../panels/collapsible';
 import {
   renderGrundkartaLayerPanel,
   type GrundkartaLayerState,
@@ -64,11 +65,14 @@ export interface Step1State {
   crs: string;
   profileId?: string;
   autoFitGrundkarta?: boolean;
+  isDetailCollapsed?: boolean;
+  collapsedPanelSections?: Set<string>;
   feedback: { kind: 'ok' | 'err'; message: string } | null;
 }
 
 export interface Step1Callbacks {
   onAutoFitApplied?: () => void;
+  onToggleDetailCollapsed?: (collapsed: boolean) => void;
   onCreateNewPlan: () => void;
   onPlanLoaded: (doc: GpkgDocument, fileName: string, rawBytes: Uint8Array) => void;
   onPlanSaved: (fileName: string, savedBytes: Uint8Array) => void;
@@ -493,7 +497,7 @@ export function renderStep1Underlag(
     if (pendingAutoFit) {
       pendingAutoFit = false;
       callbacks.onAutoFitApplied?.();
-      if (!state.planDoc && cachedGkRenderItems.length > 0) {
+      if (!computePlanBounds(planLayers) && cachedGkRenderItems.length > 0) {
         const robust = computeRobustGrundkartaBounds(cachedGkRenderItems);
         if (robust) {
           const [minX, minY, maxX, maxY] = robust.bounds;
@@ -702,11 +706,58 @@ export function renderStep1Underlag(
   resizeObserver.observe(viewportEl);
   scheduleDraw();
 
-  // Below the map: a band with the layer tables and the engine summary
+  // Below the map: collapsible drawer with the layer tables and the engine summary
+  let isDetailCollapsed = Boolean(state.isDetailCollapsed);
+  const planTotalCount = state.planDoc
+    ? getLayerSummary(state.planDoc).reduce((acc, item) => acc + item.count, 0)
+    : 0;
+  const gkTotalCount = state.grundkartaDoc
+    ? getLayerSummary(state.grundkartaDoc).reduce((acc, item) => acc + item.count, 0)
+    : 0;
+
+  const detailDrawer = document.createElement('div');
+  detailDrawer.className = isDetailCollapsed
+    ? 'pv-detail-drawer is-collapsed'
+    : 'pv-detail-drawer';
+  detailDrawer.setAttribute('data-testid', 'underlag-detail-drawer');
+
+  const detailBar = document.createElement('div');
+  detailBar.className = 'pv-detail-drawer-bar';
+
+  const detailSummary = document.createElement('span');
+  detailSummary.className = 'pv-detail-drawer-summary';
+  const summaryParts: string[] = [];
+  if (state.planDoc) summaryParts.push(`Planobjekt: ${planTotalCount}`);
+  if (state.grundkartaDoc) summaryParts.push(`Grundkarta: ${gkTotalCount} objekt`);
+  detailSummary.textContent =
+    summaryParts.length > 0 ? summaryParts.join(' · ') : 'Lager och motorkontroll';
+
+  const detailToggleBtn = document.createElement('button');
+  detailToggleBtn.type = 'button';
+  detailToggleBtn.className = 'pv-btn pv-btn-sm pv-detail-toggle-btn';
+  detailToggleBtn.setAttribute('data-testid', 'underlag-detail-toggle');
+
+  const syncDetailToggle = (): void => {
+    detailDrawer.classList.toggle('is-collapsed', isDetailCollapsed);
+    detailToggleBtn.setAttribute('aria-expanded', String(!isDetailCollapsed));
+    detailToggleBtn.textContent = isDetailCollapsed ? 'Visa tabeller ▼' : 'Fäll in ▲';
+  };
+  syncDetailToggle();
+
+  detailToggleBtn.addEventListener('click', () => {
+    isDetailCollapsed = !isDetailCollapsed;
+    syncDetailToggle();
+    callbacks.onToggleDetailCollapsed?.(isDetailCollapsed);
+    scheduleDraw();
+  });
+
+  detailBar.append(detailSummary, detailToggleBtn);
+
   const detailEl = document.createElement('div');
   detailEl.className = 'pv-stage-detail';
   detailEl.setAttribute('data-testid', 'underlag-detail');
-  stageEl.appendChild(detailEl);
+  detailDrawer.append(detailBar, detailEl);
+  stageEl.appendChild(detailDrawer);
   if (!state.planDoc) {
     const emptyCard = document.createElement('section');
     emptyCard.className = 'pv-card';
@@ -910,11 +961,14 @@ export function renderStep1Underlag(
   }
 
   // Right inspector panel
-  const actionCard = document.createElement('section');
-  actionCard.className = 'pv-card';
   const title = document.createElement('h2');
   title.className = 'pv-card-title';
   title.textContent = I18N_SV.step1.title;
+  const { card: actionCard, body: actionBody } = makeCollapsibleCard(
+    title,
+    'step1:actions',
+    state.collapsedPanelSections,
+  );
 
   const intro = document.createElement('p');
   intro.className = 'pv-muted';
@@ -1050,7 +1104,7 @@ export function renderStep1Underlag(
 
   dxfBox.append(dxfCrsField, dxfInputField, dxfProgressBar, dxfProgressText);
 
-  actionCard.append(title, intro, btnRow, dxfBox);
+  actionBody.append(intro, btnRow, dxfBox);
   panelEl.appendChild(actionCard);
 
   // Start view: shown over the empty map until a plan or grundkarta is open
@@ -1140,18 +1194,24 @@ export function renderStep1Underlag(
         scheduleDraw();
         callbacks.onGrundkartaLayersChanged();
       },
+      {
+        collapsedSections: state.collapsedPanelSections,
+        sectionId: 'step1:gk',
+      },
     );
   };
   rerenderGkPanel();
   panelEl.appendChild(gkPanelCard);
 
   if (state.planDoc) {
-    const metaCard = document.createElement('section');
-    metaCard.className = 'pv-card';
     const metaTitle = document.createElement('h2');
     metaTitle.className = 'pv-card-title';
     metaTitle.textContent = I18N_SV.step1.metadataHeading;
-    metaCard.appendChild(metaTitle);
+    const { card: metaCard, body: metaBody } = makeCollapsibleCard(
+      metaTitle,
+      'step1:meta',
+      state.collapsedPanelSections,
+    );
 
     const planProps = state.planDoc.layers['planomrade']?.features[0]?.properties ?? {};
     const crs = getDocumentCrsString(state.planDoc);
@@ -1179,7 +1239,7 @@ export function renderStep1Underlag(
       kv.append(kEl, vEl);
     }
 
-    metaCard.appendChild(kv);
+    metaBody.appendChild(kv);
     panelEl.appendChild(metaCard);
   }
 

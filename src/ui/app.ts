@@ -160,6 +160,8 @@ export interface AppState {
   kommunDialog: { readonly mode: 'new' | 'complete' } | null;
   isHelpModalOpen: boolean;
   isPanelCollapsed: boolean;
+  isUnderlagDetailCollapsed: boolean;
+  collapsedPanelSections: Set<string>;
   pendingDraft: PlanDraftRecord | null;
   feedback: { kind: 'ok' | 'err'; message: string; step?: StepId } | null;
 }
@@ -289,6 +291,8 @@ export class PlanverktygetApp {
       kommunDialog: null,
       isHelpModalOpen: false,
       isPanelCollapsed: false,
+      isUnderlagDetailCollapsed: false,
+      collapsedPanelSections: new Set<string>(),
       pendingDraft: null,
       feedback: null,
     };
@@ -1380,19 +1384,23 @@ export class PlanverktygetApp {
     panelToggleBtn.type = 'button';
     panelToggleBtn.className = 'pv-btn pv-btn-sm pv-panel-toggle-btn';
     panelToggleBtn.setAttribute('data-testid', 'panel-toggle-btn');
-    panelToggleBtn.setAttribute('aria-expanded', String(!this.state.isPanelCollapsed));
-    panelToggleBtn.setAttribute(
-      'aria-label',
-      this.state.isPanelCollapsed ? 'Visa sidopanel' : 'Dölj sidopanel',
-    );
-    panelToggleBtn.title = this.state.isPanelCollapsed ? 'Visa sidopanel' : 'Dölj sidopanel';
-    panelToggleBtn.append(
-      makeIcon(this.state.isPanelCollapsed ? PanelRightOpen : PanelRightClose),
-      document.createTextNode(this.state.isPanelCollapsed ? 'Panel' : 'Dölj panel'),
-    );
+    const syncPanelToggleButton = (): void => {
+      panelToggleBtn.setAttribute('aria-expanded', String(!this.state.isPanelCollapsed));
+      panelToggleBtn.setAttribute(
+        'aria-label',
+        this.state.isPanelCollapsed ? 'Visa sidopanel' : 'Dölj sidopanel',
+      );
+      panelToggleBtn.title = this.state.isPanelCollapsed ? 'Visa sidopanel' : 'Dölj sidopanel';
+      panelToggleBtn.replaceChildren(
+        makeIcon(this.state.isPanelCollapsed ? PanelRightOpen : PanelRightClose),
+        document.createTextNode(this.state.isPanelCollapsed ? 'Visa panel' : 'Dölj panel'),
+      );
+    };
+    syncPanelToggleButton();
     panelToggleBtn.addEventListener('click', () => {
       this.state.isPanelCollapsed = !this.state.isPanelCollapsed;
-      this.render();
+      workspace.classList.toggle('is-panel-collapsed', this.state.isPanelCollapsed);
+      syncPanelToggleButton();
     });
 
     const headerHelpBtn = document.createElement('button');
@@ -1447,11 +1455,16 @@ export class PlanverktygetApp {
           crs: this.state.crs,
           profileId: this.state.sheetConfig.profileId,
           autoFitGrundkarta: this.pendingAutoFitGrundkarta,
+          isDetailCollapsed: this.state.isUnderlagDetailCollapsed,
+          collapsedPanelSections: this.state.collapsedPanelSections,
           feedback: this.feedbackForStep(1),
         },
         {
           onAutoFitApplied: () => {
             this.pendingAutoFitGrundkarta = false;
+          },
+          onToggleDetailCollapsed: (collapsed) => {
+            this.state.isUnderlagDetailCollapsed = collapsed;
           },
           onCreateNewPlan: () => {
             this.state.kommunDialog = { mode: 'new' };
@@ -1519,7 +1532,17 @@ export class PlanverktygetApp {
             this.state.grundkartaLayers = this.buildGrundkartaLayerStates(doc);
             this.gkSnapDirty = true;
 
-            if (!this.state.planDoc) {
+            if (
+              this.state.grundkartaLayers.filter((l) => l.tableName === 'gk_ovrigt').length > 8
+            ) {
+              this.state.collapsedGkGroups.add('ovrigt');
+            }
+
+            const hasPlanGeometry =
+              this.state.planDoc !== null &&
+              computePlanBounds(gpkgLayersToEngineLayers(this.state.planDoc.layers)) !== null;
+
+            if (!hasPlanGeometry) {
               const gkItems = buildGrundkartaItemsForSheet(doc, this.state.grundkartaLayers);
               const robust = computeRobustGrundkartaBounds(gkItems);
               if (robust) {
@@ -1597,6 +1620,7 @@ export class PlanverktygetApp {
           grundkartaLayers: gkItems,
           grundkartaLayerStates: this.state.grundkartaLayers,
           collapsedGkGroups: this.state.collapsedGkGroups,
+          collapsedPanelSections: this.state.collapsedPanelSections,
           viewCenter: this.state.viewCenter,
           viewOrigin: this.state.viewOrigin,
           scaleDenominator: this.state.scaleDenominator,
@@ -1716,6 +1740,7 @@ export class PlanverktygetApp {
           grundkartaLayers: this.state.grundkartaLayers,
           sheetConfig: this.state.sheetConfig,
           displayOptions: this.state.sheetDisplayOptions,
+          collapsedPanelSections: this.state.collapsedPanelSections,
           feedback: this.feedbackForStep(4),
           activeTab: this.state.step4Tab,
           illustrationStyleId: this.state.illustrationStyleId,

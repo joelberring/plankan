@@ -9,6 +9,7 @@ import {
   type ProvisionEntry,
 } from '../../engine';
 import type { CadSelection, DrawController } from '../tools/drawController';
+import { makeCollapsibleCard } from './collapsible';
 
 export interface ProvisionPanelCallbacks {
   onGraphMutated: () => void;
@@ -89,6 +90,7 @@ export function renderProvisionPanel(
   controller: DrawController,
   metadata: PlanMetadata | null,
   callbacks: ProvisionPanelCallbacks,
+  collapsedSections?: Set<string>,
 ): void {
   const catalog = BoverketCatalog.load();
   const sel = controller.getSelection();
@@ -106,22 +108,24 @@ export function renderProvisionPanel(
   // -------------------------------------------------------------------------
   // 1. Selected object details
   // -------------------------------------------------------------------------
-  const selCard = document.createElement('section');
-  selCard.className = 'pv-card';
   const selTitle = document.createElement('h3');
   selTitle.className = 'pv-card-title';
   selTitle.textContent = 'Valt objekt & bestämmelse';
-  selCard.appendChild(selTitle);
+  const { card: selCard, body: selBody } = makeCollapsibleCard(
+    selTitle,
+    'step2:sel',
+    collapsedSections,
+  );
 
   const renderSelectionCard = (selection: CadSelection | null): void => {
-    while (selCard.children.length > 1) selCard.lastElementChild?.remove();
+    selBody.replaceChildren();
 
     if (!selection) {
       const p = document.createElement('p');
       p.className = 'pv-muted';
       p.textContent =
         'Markera en yta, egenskapslinje eller punkt på kartan för att koppla eller redigera Boverket-bestämmelser.';
-      selCard.appendChild(p);
+      selBody.appendChild(p);
       return;
     }
 
@@ -155,7 +159,7 @@ export function renderProvisionPanel(
         addKv('Formulering', propText(face.properties, 'formulering'));
         addKv('Symbol', propText(face.properties, 'symbol_typ'));
       }
-      selCard.appendChild(badge);
+      selBody.appendChild(badge);
 
       // Quick presets for anvandningsomrade & egenskapsomrade
       if (face.layer === 'anvandningsomrade') {
@@ -188,7 +192,7 @@ export function renderProvisionPanel(
           });
           presetRow.appendChild(b);
         }
-        selCard.appendChild(presetRow);
+        selBody.appendChild(presetRow);
 
         // Secondary anvandning & vertical bounds
         const secWrap = document.createElement('div');
@@ -276,7 +280,7 @@ export function renderProvisionPanel(
         });
         vertRow.append(minInp, maxInp, applyVertBtn);
         secWrap.appendChild(vertRow);
-        selCard.appendChild(secWrap);
+        selBody.appendChild(secWrap);
       }
 
       if (face.layer === 'egenskapsomrade') {
@@ -295,7 +299,7 @@ export function renderProvisionPanel(
           callbacks.onGraphMutated();
         });
         secCheckWrap.append(cb, document.createTextNode('Sekundär egenskapsgräns (+-kryss)'));
-        selCard.appendChild(secCheckWrap);
+        selBody.appendChild(secCheckWrap);
       }
     } else if (selection.kind === 'edge') {
       const edge = controller.graph.edges.get(selection.id);
@@ -303,14 +307,14 @@ export function renderProvisionPanel(
       const p = document.createElement('p');
       p.className = 'pv-muted';
       p.textContent = `Kant (${edge.roles.join(', ')}): ${propText(edge.properties, 'beteckning') || propText(edge.properties, 'formulering') || 'Ingen bestämmelse kopplad'}`;
-      selCard.appendChild(p);
+      selBody.appendChild(p);
     } else if (selection.kind === 'point') {
       const pt = controller.graph.points.get(selection.id);
       if (!pt) return;
       const p = document.createElement('p');
       p.className = 'pv-muted';
       p.textContent = `Punkt (${pt.layer}): ${propText(pt.properties, 'formulering') || 'Ingen bestämmelse kopplad'}`;
-      selCard.appendChild(p);
+      selBody.appendChild(p);
     }
   };
 
@@ -320,12 +324,14 @@ export function renderProvisionPanel(
   // -------------------------------------------------------------------------
   // 2. Boverket catalog search (671 active provisions) & placeholder form
   // -------------------------------------------------------------------------
-  const catCard = document.createElement('section');
-  catCard.className = 'pv-card';
   const catTitle = document.createElement('h3');
   catTitle.className = 'pv-card-title';
   catTitle.textContent = `Boverkets katalog (${catalog.allEntries().length} aktiva)`;
-  catCard.appendChild(catTitle);
+  const { card: catCard, body: catBody } = makeCollapsibleCard(
+    catTitle,
+    'step2:cat',
+    collapsedSections,
+  );
 
   const searchRow = document.createElement('div');
   searchRow.className = 'pv-form-grid';
@@ -351,16 +357,16 @@ export function renderProvisionPanel(
     typSel.appendChild(o);
   }
   searchRow.append(qInput, typSel);
-  catCard.appendChild(searchRow);
+  catBody.appendChild(searchRow);
 
   const resultsBox = document.createElement('div');
   resultsBox.className = 'pv-catalog-results';
   resultsBox.setAttribute('data-testid', 'catalog-results');
-  catCard.appendChild(resultsBox);
+  catBody.appendChild(resultsBox);
 
   const placeholderBox = document.createElement('div');
   placeholderBox.className = 'pv-form-grid pv-mt-sm';
-  catCard.appendChild(placeholderBox);
+  catBody.appendChild(placeholderBox);
 
   const assignToSelection = (entry: ProvisionEntry, resolved: { beteckning: string; formulering: string }, rawNum: number | null): void => {
     const currentSel = controller.getSelection();
@@ -667,19 +673,21 @@ export function renderProvisionPanel(
   const attrib = document.createElement('p');
   attrib.className = 'pv-attrib pv-mt-sm';
   attrib.textContent = CATALOG_ATTRIBUTION;
-  catCard.appendChild(attrib);
+  catBody.appendChild(attrib);
   root.appendChild(catCard);
 
   // -------------------------------------------------------------------------
   // 3. Planegenskaper (metadata) & Plan-wide administrative provisions
   // -------------------------------------------------------------------------
-  const adminCard = document.createElement('section');
-  adminCard.className = 'pv-card';
-  adminCard.setAttribute('data-testid', 'admin-provisions-section');
   const adminTitle = document.createElement('h3');
   adminTitle.className = 'pv-card-title';
   adminTitle.textContent = 'Planegenskaper & administrativa bestämmelser';
-  adminCard.appendChild(adminTitle);
+  const { card: adminCard, body: adminBody } = makeCollapsibleCard(
+    adminTitle,
+    'step2:admin',
+    collapsedSections,
+    { testId: 'admin-provisions-section' },
+  );
 
   const planMetaGrid = document.createElement('div');
   planMetaGrid.className = 'pv-form-grid pv-mb-sm';
@@ -744,7 +752,7 @@ export function renderProvisionPanel(
       (v) => callbacks.onMetadataChanged({ diarienummer: v }),
     ),
   );
-  adminCard.appendChild(planMetaGrid);
+  adminBody.appendChild(planMetaGrid);
 
   const metaGrid = document.createElement('div');
   metaGrid.className = 'pv-btn-row';
@@ -788,7 +796,7 @@ export function renderProvisionPanel(
   });
   huvField.append(huvLbl, huvSel);
   metaGrid.append(genField, huvField);
-  adminCard.appendChild(metaGrid);
+  adminBody.appendChild(metaGrid);
 
   const addPlanWideBtn = document.createElement('button');
   addPlanWideBtn.type = 'button';
@@ -837,7 +845,7 @@ export function renderProvisionPanel(
     });
     callbacks.onGraphMutated();
   });
-  adminCard.appendChild(addPlanWideBtn);
+  adminBody.appendChild(addPlanWideBtn);
 
   const adminList = document.createElement('ul');
   adminList.className = 'pv-layer-list pv-mt-sm';
@@ -866,7 +874,7 @@ export function renderProvisionPanel(
     li.appendChild(top);
     adminList.appendChild(li);
   }
-  adminCard.appendChild(adminList);
+  adminBody.appendChild(adminList);
   root.appendChild(adminCard);
 
   container.appendChild(root);
