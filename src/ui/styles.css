@@ -1736,35 +1736,35 @@ select {
   font-style: normal;
   font-weight: 600;
   font-display: swap;
-  src: url('@fontsource/newsreader/files/newsreader-latin-600-normal.woff2') format('woff2');
+  src: url('../assets/fonts/ui/newsreader-latin-600-normal.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Public Sans';
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('@fontsource/public-sans/files/public-sans-latin-400-normal.woff2') format('woff2');
+  src: url('../assets/fonts/ui/public-sans-latin-400-normal.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Public Sans';
   font-style: normal;
   font-weight: 600;
   font-display: swap;
-  src: url('@fontsource/public-sans/files/public-sans-latin-600-normal.woff2') format('woff2');
+  src: url('../assets/fonts/ui/public-sans-latin-600-normal.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Public Sans';
   font-style: normal;
   font-weight: 700;
   font-display: swap;
-  src: url('@fontsource/public-sans/files/public-sans-latin-700-normal.woff2') format('woff2');
+  src: url('../assets/fonts/ui/public-sans-latin-700-normal.woff2') format('woff2');
 }
 @font-face {
   font-family: 'IBM Plex Mono';
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
+  src: url('../assets/fonts/ui/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
 }
 
 /* =====================================================================

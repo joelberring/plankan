@@ -1,7 +1,6 @@
 import fontkit, { type Font as FontkitFont } from '@pdf-lib/fontkit';
 import { gunzipSync } from 'fflate';
 import arimoBoldGzBase64 from '../assets/fonts/Arimo-Bold.ttf.gz?base64';
-import arimoBoldItalicGzBase64 from '../assets/fonts/Arimo-BoldItalic.ttf.gz?base64';
 import arimoItalicGzBase64 from '../assets/fonts/Arimo-Italic.ttf.gz?base64';
 import arimoRegularGzBase64 from '../assets/fonts/Arimo-Regular.ttf.gz?base64';
 import {
@@ -13,13 +12,12 @@ import {
 
 const PT_TO_MM = 25.4 / 72.0;
 
-export type ArimoVariant = 'regular' | 'bold' | 'italic' | 'boldItalic';
+export type ArimoVariant = 'regular' | 'bold' | 'italic';
 
 export interface ArimoFontBytes {
   readonly regular: Uint8Array;
   readonly bold: Uint8Array;
   readonly italic: Uint8Array;
-  readonly boldItalic: Uint8Array;
 }
 
 export interface RichTextRun {
@@ -52,7 +50,6 @@ export function getArimoFontBytes(): ArimoFontBytes {
     regular: gunzipSync(decodeBase64(arimoRegularGzBase64)),
     bold: gunzipSync(decodeBase64(arimoBoldGzBase64)),
     italic: gunzipSync(decodeBase64(arimoItalicGzBase64)),
-    boldItalic: gunzipSync(decodeBase64(arimoBoldItalicGzBase64)),
   };
   return cachedFontBytes;
 }
@@ -61,7 +58,6 @@ export function resolveArimoVariant(opts?: {
   readonly bold?: boolean;
   readonly italic?: boolean;
 }): ArimoVariant {
-  if (opts?.bold && opts?.italic) return 'boldItalic';
   if (opts?.bold) return 'bold';
   if (opts?.italic) return 'italic';
   return 'regular';
@@ -116,9 +112,7 @@ export function measureTextMm(
 
   if (typeof familyOrVariant === 'string') {
     const lower = familyOrVariant.toLowerCase();
-    if (lower === 'bolditalic' || (lower.includes('bold') && lower.includes('italic'))) {
-      variant = 'boldItalic';
-    } else if (lower === 'bold' || lower.includes('bold')) {
+    if (lower === 'bold' || lower.includes('bold')) {
       variant = 'bold';
     } else if (lower === 'italic' || lower.includes('italic')) {
       variant = 'italic';
