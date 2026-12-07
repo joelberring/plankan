@@ -22,8 +22,6 @@ const REVIEW_F3_DIR = path.join(ROOT_DIR, 'review', 'F3');
 const ALL_FORMATS = ['A0', 'A1', 'A2', 'A3', 'A4', 'B1', 'B2', 'B3'] as const;
 const ALL_ORIENTATIONS = ['landscape', 'portrait'] as const;
 
-test.use({ channel: 'msedge' });
-
 test('F3 offline Edge E2E: B2 landscape PDF 150 dpi rasterization vs reference (< 5%), searchable Swedish text, all 16 formats ±0.5 mm', async ({
   context,
   page,

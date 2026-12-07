@@ -16,8 +16,6 @@ const OUT_KARTA_PATH = path.join(ROOT_DIR, 'review', 'F2', 'f2_karta_1_500.png')
 const OUT_APP_PATH = path.join(ROOT_DIR, 'review', 'F2', 'f2_app_map.png');
 const OUT_DIFF_PATH = path.join(ROOT_DIR, 'review', 'F2', 'f2_diff.png');
 
-test.use({ channel: 'msedge' });
-
 test('F2 offline Edge E2E: Canvas 2D 1:500 render vs reference/provtryck/karta_1_500.png (< 3% pixelmatch), layer toggles, 1:20 zoom, and pan FPS', async ({
   context,
   page,

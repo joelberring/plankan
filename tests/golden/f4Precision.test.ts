@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pyInspectGpkgBytes } from '../helpers/gpkgPyBridge';
+import { isQgisPythonAvailable, pyInspectGpkgBytes } from '../helpers/gpkgPyBridge';
 import {
   DETALJPLAN_LAYER_ORDER,
   exportGpkg,
@@ -435,7 +435,7 @@ describe('F4 CAD Precision, 9 Snap Modes & Planar Topology', () => {
     }
   });
 
-  it('exports drawn plan to .gpkg and validates lossless float64 coordinates + is_valid=true in python-qgis-ltr.bat', async () => {
+  it.skipIf(!isQgisPythonAvailable())('exports drawn plan to .gpkg and validates lossless float64 coordinates + is_valid=true in python-qgis-ltr.bat', async () => {
     const ctrl = new DrawController();
     const x0 = 142330.125;
     const y0 = 6582345.375;
