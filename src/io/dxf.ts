@@ -23,6 +23,7 @@ import type {
 } from '../engine/types';
 
 export const DEFAULT_ARC_MAX_SAGITTA_M = 0.005;
+const MAX_INSERT_DEPTH = 16;
 
 export type GrundkartaGroupTable =
   | 'gk_befintliga_byggnader'
@@ -105,9 +106,10 @@ export function classifyDxfLayerToGrundkarta(dxfLayer: string): GrundkartaGroupT
   }
 
   if (
-    /fastighetsgrans|fastighet|granslinje|kvarter|registerenhet|enhetsomrade|tomtgrans|tomtmark|parcel/.test(
+    /fastighetsgrans|fastighet|granslinje|kvarter|registerenhet|enhetsomrade|tomtgrans|tomtmark|tomtratt|parcel/.test(
       norm,
-    )
+    ) ||
+    /^tomt/.test(norm)
   ) {
     return 'gk_fastighetsgranser';
   }
@@ -123,7 +125,8 @@ export function classifyDxfLayerToGrundkarta(dxfLayer: string): GrundkartaGroupT
   if (
     /vagmitt|vagutbredning|vagavgransning|gatunamn|gata|vag|infart|refug|gangvag|sparnat|jarnvag|road|street/.test(
       norm,
-    )
+    ) &&
+    !/vaghinder|vagtrumma/.test(norm)
   ) {
     return 'gk_vagmittlinjer';
   }
@@ -820,8 +823,17 @@ function decodeRawEntity(
   inheritedLayer: string | undefined,
   onSkip: () => void,
   depth = 0,
+  visitedBlocks: ReadonlySet<string> = new Set(),
 ): DecodedItem[] {
-  const items = decodeRawEntityPlanar(ent, blocks, sagitta, inheritedLayer, onSkip, depth);
+  const items = decodeRawEntityPlanar(
+    ent,
+    blocks,
+    sagitta,
+    inheritedLayer,
+    onSkip,
+    depth,
+    visitedBlocks,
+  );
   if (!OCS_ENTITY_TYPES.has(ent.type)) return items;
   // 3D polylines and meshes are stored in WCS.
   if (ent.type === 'POLYLINE' && (flagsOfBody(ent.body) & (8 | 16 | 64)) !== 0) return items;
@@ -831,19 +843,38 @@ function decodeRawEntity(
     z: numProp(ent.body, 230) ?? 1,
   });
   if (!ocs) return items;
-  const z = elevationOfBodies(ent.body) ?? 0;
-  return items.map((item) => mapOcsItem(item, (pt) => ocs.toWcs(pt[0], pt[1], z), ocs.tilted ? null : ocs.wcsZ(0, 0, z)));
+  const elevBody =
+    ent.type === 'HATCH'
+      ? (() => {
+          const idx91 = ent.body.findIndex(([c]) => c === 91);
+          return idx91 >= 0 ? ent.body.slice(0, idx91) : ent.body;
+        })()
+      : ent.body;
+  const z = elevationOfBodies(elevBody) ?? 0;
+  return items.map((item) =>
+    mapOcsItem(
+      item,
+      (pt) => ocs.toWcs(pt[0], pt[1], z),
+      ocs.tilted ? null : ocs.wcsZ(0, 0, z),
+      ocs.flipped,
+    ),
+  );
 }
 
 function mapOcsItem(
   item: DecodedItem,
   toWcs: (pt: Coord2D) => Coord2D,
   wcsHeight: number | null,
+  flipped: boolean,
 ): DecodedItem {
   const properties = { ...item.properties };
   if ('elevation' in properties && properties.elevation !== null) properties.elevation = wcsHeight;
   if ('hojd' in properties && properties.hojd !== null) {
     properties.hojd = wcsHeight !== null ? String(wcsHeight) : null;
+  }
+  if (flipped && typeof properties.rotation_deg === 'number') {
+    const rot = Math.round((180 - properties.rotation_deg) * 1e9) / 1e9;
+    properties.rotation_deg = Object.is(rot, -0) ? 0 : rot;
   }
   return { ...item, geometry: transformGeometry(item.geometry, toWcs), properties };
 }
@@ -855,6 +886,7 @@ function decodeRawEntityPlanar(
   inheritedLayer: string | undefined,
   onSkip: () => void,
   depth = 0,
+  visitedBlocks: ReadonlySet<string> = new Set(),
 ): DecodedItem[] {
   const rawLayer = layerOfBody(ent.body);
   const dxfLayer = rawLayer === '0' && inheritedLayer ? inheritedLayer : rawLayer;
@@ -934,6 +966,7 @@ function decodeRawEntityPlanar(
       return [];
     }
     const blockName = body.find(([c]) => c === 2)?.[1] ?? '';
+    const blockKey = blockName.toUpperCase();
     const sx = numProp(body, 41) ?? 1;
     const sy = numProp(body, 42) ?? 1;
     const rotDeg = numProp(body, 50) ?? 0;
@@ -943,8 +976,13 @@ function decodeRawEntityPlanar(
     const colSp = numProp(body, 44) ?? 0;
     const rowSp = numProp(body, 45) ?? 0;
 
-    const block = blocks.get(blockName);
-    if (!block || block.entities.length === 0 || depth >= 8) {
+    const block = blocks.get(blockName) ?? blocks.get(blockKey);
+    if (
+      !block ||
+      block.entities.length === 0 ||
+      depth >= MAX_INSERT_DEPTH ||
+      visitedBlocks.has(blockKey)
+    ) {
       return [
         {
           dxfLayer,
@@ -959,6 +997,9 @@ function decodeRawEntityPlanar(
         },
       ];
     }
+
+    const nextVisited = new Set(visitedBlocks);
+    nextVisited.add(blockKey);
 
     const out: DecodedItem[] = [];
     for (let r = 0; r < rows; r += 1) {
@@ -980,6 +1021,7 @@ function decodeRawEntityPlanar(
             dxfLayer,
             onSkip,
             depth + 1,
+            nextVisited,
           );
           for (const item of decodedChildren) {
             const xGeom = transformGeometry(item.geometry, mapFn);
@@ -988,6 +1030,9 @@ function decodeRawEntityPlanar(
               dxf_layer: item.dxfLayer,
               block_name: blockName,
             };
+            if (typeof props.text_height_m === 'number') {
+              props.text_height_m = props.text_height_m * Math.abs(sy);
+            }
             if (typeof props.rotation_deg === 'number') {
               props.rotation_deg = props.rotation_deg + rotDeg;
             }
@@ -1366,7 +1411,12 @@ export function parseDxfToGrundkarta(
               }
             }
             if (blkName) {
-              blocks.set(blkName, { name: blkName, basePt, entities: blkEntities });
+              const blk = { name: blkName, basePt, entities: blkEntities };
+              blocks.set(blkName, blk);
+              const upper = blkName.toUpperCase();
+              if (!blocks.has(upper)) {
+                blocks.set(upper, blk);
+              }
             }
             reportScanProgress();
           } else {

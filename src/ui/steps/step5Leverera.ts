@@ -27,7 +27,7 @@ import {
   type ValidationReport,
 } from '../../engine';
 import type { SolstudieOverridesRecord } from '../../io/draftStore';
-import { saveBinaryFile } from '../../io/files';
+import { saveBinaryFile, usesDownloadFallback } from '../../io/files';
 import {
   exportGpkg,
   getDocumentCrsString,
@@ -430,6 +430,9 @@ export function renderStep5Leverera(
     }
   };
 
+  const withDownloadNote = (msg: string): string =>
+    `${msg}${usesDownloadFallback() ? ' (sparad i Hämtade filer)' : ''}`;
+
   const makeActionBtn = (
     label: string,
     testId: string,
@@ -477,7 +480,7 @@ export function renderStep5Leverera(
       const fname = `${baseName}.gpkg`;
       const saved = await saveBinaryFile(bytes, fname, 'GeoPackage (.gpkg)', '.gpkg');
       if (saved) callbacks.onPlanSaved?.(fname, bytes);
-      return saved ? `Detaljplan sparad: ${fname}` : 'Sparande avbröts.';
+      return saved ? withDownloadNote(`Detaljplan sparad: ${fname}`) : 'Sparande avbröts.';
     },
   );
 
@@ -493,7 +496,7 @@ export function renderStep5Leverera(
       const bytes = await exportGpkg(state.grundkartaDoc);
       const fname = sanitizeBaseName(state.grundkartaFileName, 'grundkarta') + '.gpkg';
       const saved = await saveBinaryFile(bytes, fname, 'GeoPackage (.gpkg)', '.gpkg');
-      return saved ? `Grundkarta sparad: ${fname}` : 'Sparande avbröts.';
+      return saved ? withDownloadNote(`Grundkarta sparad: ${fname}`) : 'Sparande avbröts.';
     },
   );
   if (!state.grundkartaDoc) exportGkBtn.disabled = true;
@@ -509,7 +512,7 @@ export function renderStep5Leverera(
       const fname = `${baseName}_ngp_v4.geojson`;
       const saved = await saveBinaryFile(bytes, fname, 'NGP v4.1 GeoJSON', '.geojson');
       return saved
-        ? `NGP v4.1 GeoJSON exporterad (${ngp.features.length} objekt): ${fname}`
+        ? withDownloadNote(`NGP v4.1 GeoJSON exporterad (${ngp.features.length} objekt): ${fname}`)
         : 'Export avbröts.';
     },
   );
@@ -523,7 +526,7 @@ export function renderStep5Leverera(
       const { zipBytes } = await buildDeliveryZipBytes(state);
       const fname = `${baseName}_leveranspaket.zip`;
       const saved = await saveBinaryFile(zipBytes, fname, 'ZIP-leveranspaket', '.zip');
-      return saved ? `Leveranspaket skapat: ${fname}` : 'Export avbröts.';
+      return saved ? withDownloadNote(`Leveranspaket skapat: ${fname}`) : 'Export avbröts.';
     },
   );
 
@@ -552,7 +555,7 @@ export function renderStep5Leverera(
       const bytes = await exportPlankartaPdfBytes(model, project, gkItems);
       const fname = `${baseName}_plankarta.pdf`;
       const saved = await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
-      return saved ? `Plankarta PDF exporterad: ${fname}` : 'Export avbröts.';
+      return saved ? withDownloadNote(`Plankarta PDF exporterad: ${fname}`) : 'Export avbröts.';
     },
   );
 
@@ -572,7 +575,7 @@ export function renderStep5Leverera(
       const bytes = dataUrlToBytes(canvas.toDataURL('image/png'));
       const fname = `${baseName}_plankarta.png`;
       const saved = await saveBinaryFile(bytes, fname, 'PNG-bild', '.png');
-      return saved ? `Plankarta PNG exporterad: ${fname}` : 'Export avbröts.';
+      return saved ? withDownloadNote(`Plankarta PNG exporterad: ${fname}`) : 'Export avbröts.';
     },
   );
 
@@ -591,7 +594,7 @@ export function renderStep5Leverera(
       );
       const fname = `${baseName}_illustrationsplan.pdf`;
       const saved = await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
-      return saved ? `Illustrationsplan PDF exporterad: ${fname}` : 'Export avbröts.';
+      return saved ? withDownloadNote(`Illustrationsplan PDF exporterad: ${fname}`) : 'Export avbröts.';
     },
   );
 
@@ -612,7 +615,7 @@ export function renderStep5Leverera(
       const bytes = dataUrlToBytes(res.dataUrl);
       const fname = `${baseName}_illustrationsplan_${state.illustrationStyleId}.png`;
       const saved = await saveBinaryFile(bytes, fname, 'PNG-bild', '.png');
-      return saved ? `Illustrationsplan PNG exporterad: ${fname}` : 'Export avbröts.';
+      return saved ? withDownloadNote(`Illustrationsplan PNG exporterad: ${fname}`) : 'Export avbröts.';
     },
   );
 
@@ -645,7 +648,7 @@ export function renderStep5Leverera(
       const bytes = await exportVolymstudiePdfBytes(project, gkItems, volCfg, state.volumeStyleId);
       const fname = `${baseName}_volymstudie.pdf`;
       const saved = await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
-      return saved ? `Volymstudie PDF exporterad: ${fname}` : 'Export avbröts.';
+      return saved ? withDownloadNote(`Volymstudie PDF exporterad: ${fname}`) : 'Export avbröts.';
     },
   );
 
@@ -663,7 +666,7 @@ export function renderStep5Leverera(
       });
       const fname = `${baseName}_volymstudie_${state.volumeStyleId}.png`;
       const saved = await saveBinaryFile(snap.pngBytes, fname, 'PNG-bild', '.png');
-      return saved ? `Volymstudie 3D PNG exporterad: ${fname}` : 'Export avbröts.';
+      return saved ? withDownloadNote(`Volymstudie 3D PNG exporterad: ${fname}`) : 'Export avbröts.';
     },
   );
 
@@ -684,7 +687,9 @@ export function renderStep5Leverera(
       const enc = new TextEncoder();
       const savedObj = await saveBinaryFile(enc.encode(res.obj), 'volymer.obj', 'Wavefront OBJ', '.obj');
       const savedMtl = await saveBinaryFile(enc.encode(res.mtl), 'volymer.mtl', 'Wavefront MTL', '.mtl');
-      return savedObj || savedMtl ? 'Exporterade volymer.obj och volymer.mtl.' : 'Export avbröts.';
+      return savedObj || savedMtl
+        ? withDownloadNote('Exporterade volymer.obj och volymer.mtl.')
+        : 'Export avbröts.';
     },
   );
 
@@ -706,7 +711,7 @@ export function renderStep5Leverera(
       const bytes = new TextEncoder().encode(JSON.stringify(fc, null, 2));
       const fname = 'byggratt_3d.geojson';
       const saved = await saveBinaryFile(bytes, fname, 'GeoJSON', '.geojson');
-      return saved ? `3D GeoJSON exporterad: ${fname}` : 'Export avbröts.';
+      return saved ? withDownloadNote(`3D GeoJSON exporterad: ${fname}`) : 'Export avbröts.';
     },
   );
 
@@ -728,7 +733,7 @@ export function renderStep5Leverera(
       });
       const fname = `${baseName}_solstudie.pdf`;
       const saved = await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
-      return saved ? `Solstudie PDF exporterad: ${fname}` : 'Export avbröts.';
+      return saved ? withDownloadNote(`Solstudie PDF exporterad: ${fname}`) : 'Export avbröts.';
     },
   );
 
@@ -737,6 +742,13 @@ export function renderStep5Leverera(
 
   cardsGrid.append(cardData, cardSheets, cardStudies);
   stageWrap.appendChild(cardsGrid);
+  if (usesDownloadFallback()) {
+    const dlNote = document.createElement('p');
+    dlNote.className = 'pv-muted';
+    dlNote.textContent =
+      'Direkt filväljare saknas i den här webbläsaren — sparade filer sparas i mappen Hämtade filer.';
+    stageWrap.appendChild(dlNote);
+  }
   stageEl.appendChild(stageWrap);
 
   // Right Panel: Plan metadata & delivery checklist

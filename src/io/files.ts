@@ -31,6 +31,14 @@ function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';
 }
 
+export function usesDownloadFallback(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    (window.location.protocol === 'file:' ||
+      typeof (window as WindowWithFilePickers).showSaveFilePicker !== 'function')
+  );
+}
+
 export async function openBinaryFile(
   acceptExtensions: readonly string[] = ['.gpkg'],
   description = 'GeoPackage-fil',
