@@ -26,7 +26,7 @@ import {
   loadGpkg,
   type GpkgDocument,
 } from '../../io/gpkg';
-import { openBinaryFile, saveBinaryFile } from '../../io/files';
+import { openBinaryFile, saveBinaryFile, usesDownloadFallback } from '../../io/files';
 import {
   isDwgBytesHeader,
   parseDwgToGpkgInWorker,
@@ -143,7 +143,8 @@ export function renderStep1Underlag(
       const saved = await saveBinaryFile(bytes, outName, 'GeoPackage (.gpkg)', '.gpkg');
       if (saved) {
         callbacks.onPlanSaved(outName, bytes);
-        callbacks.onFeedback({ kind: 'ok', message: I18N_SV.step1.saveSuccess });
+        const suffix = usesDownloadFallback() ? ' (sparad i Hämtade filer)' : '';
+        callbacks.onFeedback({ kind: 'ok', message: `${I18N_SV.step1.saveSuccess}${suffix}` });
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -262,7 +263,11 @@ export function renderStep1Underlag(
         : 'grundkarta.gpkg';
       const saved = await saveBinaryFile(bytes, outName, 'Grundkarta (.gpkg)', '.gpkg');
       if (saved) {
-        callbacks.onFeedback({ kind: 'ok', message: 'Grundkarta (.gpkg) sparad separat.' });
+        const suffix = usesDownloadFallback() ? ' (sparad i Hämtade filer)' : '';
+        callbacks.onFeedback({
+          kind: 'ok',
+          message: `Grundkarta (.gpkg) sparad separat.${suffix}`,
+        });
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);

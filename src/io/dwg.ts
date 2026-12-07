@@ -44,7 +44,7 @@ import {
   type LibreDwgEx,
   type DwgBoundaryPathEdge,
 } from '@mlightcad/libredwg-web';
-import { OCS_ENTITY_TYPES, ocsTransform, type ExtrusionLike } from '../engine/ocs';
+import { OCS_ENTITY_TYPES, ocsTransform, type ExtrusionLike, type OcsTransform } from '../engine/ocs';
 import { transformCoord } from '../engine/sweref';
 import type {
   Coord2D,
@@ -155,20 +155,6 @@ function isFinitePoint2D<P extends DwgPoint2D>(pt: P | undefined | null): pt is 
   return pt !== null && pt !== undefined && Number.isFinite(pt.x) && Number.isFinite(pt.y);
 }
 
-function isOcsFlippedX(extrusion: { x?: number; y?: number; z?: number } | undefined): boolean {
-  return (
-    extrusion !== undefined &&
-    Number.isFinite(extrusion.z) &&
-    (extrusion.z ?? 1) < -0.5 &&
-    Math.abs(extrusion.x ?? 0) < 1e-6 &&
-    Math.abs(extrusion.y ?? 0) < 1e-6
-  );
-}
-
-function ocsCoord(x: number, y: number, flipX: boolean): Coord2D {
-  return [flipX ? -x : x, y];
-}
-
 function closeRing(ring: readonly Coord2D[]): Ring2D {
   if (ring.length === 0) return [];
   const first = ring[0];
@@ -213,7 +199,6 @@ function arcPointsRad(
   startRad: number,
   sweepRad: number,
   sagitta: number,
-  flipX = false,
 ): Coord2D[] {
   const steps = arcSteps(sweepRad, radius, sagitta);
   const points: Coord2D[] = [];
@@ -221,7 +206,7 @@ function arcPointsRad(
     const angle = startRad + (sweepRad * at) / steps;
     const x = cx + radius * Math.cos(angle);
     const y = cy + radius * Math.sin(angle);
-    points.push(ocsCoord(x, y, flipX));
+    points.push([x, y]);
   }
   return points;
 }
@@ -391,7 +376,6 @@ function isPolylineBoundaryPath(path: DwgBoundaryPath): path is DwgPolylineBound
 
 function extractHatchAreas(ent: DwgHatchEntity, sagitta: number): Coord2D[][][] {
   const paths = ent.boundaryPaths ?? [];
-  const flipX = isOcsFlippedX(ent.extrusionDirection);
   const rings: Coord2D[][] = [];
 
   for (const bPath of paths) {
@@ -401,11 +385,11 @@ function extractHatchAreas(ent: DwgHatchEntity, sagitta: number): Coord2D[][][] 
       for (const v of bPath.vertices ?? []) {
         if (!isFinitePoint2D(v)) continue;
         verts.push({
-          at: ocsCoord(v.x, v.y, flipX),
+          at: [v.x, v.y],
           bulge: bPath.hasBulge && Number.isFinite(v.bulge) ? v.bulge : 0,
         });
       }
-      if (verts.length >= 3) {
+      if (verts.length >= 2) {
         ring = bulgedPoints(verts, true, sagitta);
       }
     } else {
@@ -424,7 +408,10 @@ function extractHatchAreas(ent: DwgHatchEntity, sagitta: number): Coord2D[][][] 
         if (edge.type === 1) {
           const le = edge as DwgLineEdge;
           if (isFinitePoint2D(le.start) && isFinitePoint2D(le.end)) {
-            addPart([ocsCoord(le.start.x, le.start.y, flipX), ocsCoord(le.end.x, le.end.y, flipX)]);
+            addPart([
+              [le.start.x, le.start.y],
+              [le.end.x, le.end.y],
+            ]);
           }
         } else if (edge.type === 2) {
           const ae = edge as DwgArcEdge;
@@ -439,13 +426,10 @@ function extractHatchAreas(ent: DwgHatchEntity, sagitta: number): Coord2D[][][] 
             const part: Coord2D[] = [];
             for (let s = 0; s <= steps; s += 1) {
               const ang = from + (dir * sweep * s) / steps;
-              part.push(
-                ocsCoord(
-                  ae.center.x + ae.radius * Math.cos(ang),
-                  ae.center.y + ae.radius * Math.sin(ang),
-                  flipX,
-                ),
-              );
+              part.push([
+                ae.center.x + ae.radius * Math.cos(ang),
+                ae.center.y + ae.radius * Math.sin(ang),
+              ]);
             }
             addPart(part);
           }
@@ -456,24 +440,25 @@ function extractHatchAreas(ent: DwgHatchEntity, sagitta: number): Coord2D[][][] 
             const start = Number.isFinite(ee.startAngle) ? ee.startAngle : 0;
             const end = Number.isFinite(ee.endAngle) ? ee.endAngle : TWO_PI;
             const ratio = Number.isFinite(ee.lengthOfMinorAxis) ? ee.lengthOfMinorAxis : 1;
-            const rawPart = ellipsePointsRad(
-              ee.center.x,
-              ee.center.y,
-              ee.end.x,
-              ee.end.y,
-              ratio,
-              start,
-              end,
-              ccw,
-              sagitta,
+            addPart(
+              ellipsePointsRad(
+                ee.center.x,
+                ee.center.y,
+                ee.end.x,
+                ee.end.y,
+                ratio,
+                start,
+                end,
+                ccw,
+                sagitta,
+              ),
             );
-            addPart(flipX ? rawPart.map(([x, y]) => [-x, y] as Coord2D) : rawPart);
           }
         } else if (edge.type === 4) {
           const se = edge as DwgSplineEdge;
           const fitPts = (se.fitDatum ?? [])
             .filter(isFinitePoint2D)
-            .map((p) => ocsCoord(p.x, p.y, flipX));
+            .map((p): Coord2D => [p.x, p.y]);
           if (fitPts.length >= 2) {
             addPart(fitPts);
           } else {
@@ -481,7 +466,7 @@ function extractHatchAreas(ent: DwgHatchEntity, sagitta: number): Coord2D[][][] 
             const weights: number[] = [];
             for (const cp of se.controlPoints ?? []) {
               if (!isFinitePoint2D(cp)) continue;
-              ctrlPts.push(ocsCoord(cp.x, cp.y, flipX));
+              ctrlPts.push([cp.x, cp.y]);
               weights.push(
                 cp.weight !== undefined && Number.isFinite(cp.weight) && cp.weight > 0
                   ? cp.weight
@@ -520,7 +505,7 @@ function extractHatchAreas(ent: DwgHatchEntity, sagitta: number): Coord2D[][][] 
 
 interface OcsCarrier {
   readonly extrusionDirection?: ExtrusionLike;
-  readonly elevation?: number;
+  readonly elevation?: number | { readonly x?: number; readonly y?: number; readonly z?: number };
   readonly center?: { readonly z?: number };
   readonly insertionPoint?: { readonly z?: number };
   readonly startPoint?: { readonly z?: number };
@@ -529,8 +514,14 @@ interface OcsCarrier {
 }
 
 function ocsElevationOfDwg(ent: OcsCarrier): number {
+  const elevVal =
+    typeof ent.elevation === 'number'
+      ? ent.elevation
+      : ent.elevation && typeof ent.elevation === 'object'
+        ? ent.elevation.z
+        : undefined;
   const candidates = [
-    ent.elevation,
+    elevVal,
     ent.center?.z,
     ent.insertionPoint?.z,
     ent.startPoint?.z,
@@ -541,10 +532,30 @@ function ocsElevationOfDwg(ent: OcsCarrier): number {
   return 0;
 }
 
+function mapOcsItemDwg(item: DecodedItem, ocs: OcsTransform, z: number): DecodedItem {
+  const properties = { ...item.properties };
+  if (ocs.tilted) {
+    if ('elevation' in properties) properties.elevation = null;
+    if ('hojd' in properties) properties.hojd = null;
+  } else {
+    const wcsHeight = ocs.wcsZ(0, 0, z);
+    if ('elevation' in properties && properties.elevation !== null) properties.elevation = wcsHeight;
+    if ('hojd' in properties && properties.hojd !== null) properties.hojd = String(wcsHeight);
+  }
+  if (ocs.flipped && typeof properties.rotation_deg === 'number') {
+    properties.rotation_deg = normalizeDeg(180 - properties.rotation_deg);
+  }
+  return {
+    ...item,
+    geometry: transformGeometry(item.geometry, (pt) => ocs.toWcs(pt[0], pt[1], z)),
+    properties,
+  };
+}
+
 /**
- * Decodes one entity; entities in tilted planes (extrusion not parallel to Z) are decoded
- * in their OCS and then mapped to WCS with the arbitrary axis algorithm. Mirrored (0,0,-1)
- * entities are handled per type in decodeDwgEntityPlanar.
+ * Decodes one entity and maps OCS coordinates to WCS when the entity has a non-default
+ * extrusion: mirrored (0,0,-1) or tilted planes. Geometry is built in OCS first and
+ * mapped uniformly via `ocs.toWcs(x, y, z)`.
  */
 function decodeDwgEntity(
   ent: DwgEntity,
@@ -553,26 +564,32 @@ function decodeDwgEntity(
   inheritedLayer: string | undefined,
   onSkip: () => void,
   depth = 0,
+  visitedBlocks: ReadonlySet<string> = new Set(),
 ): DecodedItem[] {
   const carrier = ent as unknown as OcsCarrier;
   const ocs = OCS_ENTITY_TYPES.has(ent.type) ? ocsTransform(carrier.extrusionDirection) : null;
-  if (!ocs || !ocs.tilted) {
-    return decodeDwgEntityPlanar(ent, blocks, sagitta, inheritedLayer, onSkip, depth);
+  if (!ocs) {
+    return decodeDwgEntityPlanar(
+      ent,
+      blocks,
+      sagitta,
+      inheritedLayer,
+      onSkip,
+      depth,
+      visitedBlocks,
+    );
   }
   const planar = { ...ent, extrusionDirection: undefined } as unknown as DwgEntity;
   const z = ocsElevationOfDwg(carrier);
-  return decodeDwgEntityPlanar(planar, blocks, sagitta, inheritedLayer, onSkip, depth).map(
-    (item) => {
-      const properties = { ...item.properties };
-      if ('elevation' in properties) properties.elevation = null;
-      if ('hojd' in properties) properties.hojd = null;
-      return {
-        ...item,
-        geometry: transformGeometry(item.geometry, (pt) => ocs.toWcs(pt[0], pt[1], z)),
-        properties,
-      };
-    },
-  );
+  return decodeDwgEntityPlanar(
+    planar,
+    blocks,
+    sagitta,
+    inheritedLayer,
+    onSkip,
+    depth,
+    visitedBlocks,
+  ).map((item) => mapOcsItemDwg(item, ocs, z));
 }
 
 function decodeDwgEntityPlanar(
@@ -582,6 +599,7 @@ function decodeDwgEntityPlanar(
   inheritedLayer: string | undefined,
   onSkip: () => void,
   depth = 0,
+  visitedBlocks: ReadonlySet<string> = new Set(),
 ): DecodedItem[] {
   const rawLayer = ent.layer && ent.layer.trim() !== '' ? ent.layer : '0';
   const dxfLayer = rawLayer === '0' && inheritedLayer ? inheritedLayer : rawLayer;
@@ -611,7 +629,6 @@ function decodeDwgEntityPlanar(
 
     case 'TEXT': {
       const tEnt = ent as DwgTextEntity;
-      const flipX = isOcsFlippedX(tEnt.extrusionDirection);
       const hasAlign =
         (tEnt.halign !== 0 || tEnt.valign !== 0) &&
         isFinitePoint2D(tEnt.endPoint) &&
@@ -627,7 +644,7 @@ function decodeDwgEntityPlanar(
       return [
         {
           dxfLayer,
-          geometry: { type: 'Point', coordinates: ocsCoord(chosen.x, chosen.y, flipX) },
+          geometry: { type: 'Point', coordinates: [chosen.x, chosen.y] },
           isArea: false,
           properties: {
             dxf_layer: dxfLayer,
@@ -684,9 +701,9 @@ function decodeDwgEntityPlanar(
         onSkip();
         return [];
       }
-      const flipX = isOcsFlippedX(iEnt.extrusionDirection);
-      const insPt = ocsCoord(iEnt.insertionPoint.x, iEnt.insertionPoint.y, flipX);
+      const insPt: Coord2D = [iEnt.insertionPoint.x, iEnt.insertionPoint.y];
       const blockName = iEnt.name ?? '';
+      const blockKey = blockName.toUpperCase();
       const sx = Number.isFinite(iEnt.xScale) && iEnt.xScale !== 0 ? iEnt.xScale : 1;
       const sy = Number.isFinite(iEnt.yScale) && iEnt.yScale !== 0 ? iEnt.yScale : 1;
       const rotRad = Number.isFinite(iEnt.rotation) ? iEnt.rotation : 0;
@@ -696,8 +713,14 @@ function decodeDwgEntityPlanar(
       const colSp = Number.isFinite(iEnt.columnSpacing) ? iEnt.columnSpacing : 0;
       const rowSp = Number.isFinite(iEnt.rowSpacing) ? iEnt.rowSpacing : 0;
 
-      const block = blocks.get(blockName) ?? blocks.get(blockName.toUpperCase());
-      if (!block || !block.entities || block.entities.length === 0 || depth >= MAX_INSERT_DEPTH) {
+      const block = blocks.get(blockName) ?? blocks.get(blockKey);
+      if (
+        !block ||
+        !block.entities ||
+        block.entities.length === 0 ||
+        depth >= MAX_INSERT_DEPTH ||
+        visitedBlocks.has(blockKey)
+      ) {
         return [
           {
             dxfLayer,
@@ -712,6 +735,9 @@ function decodeDwgEntityPlanar(
           },
         ];
       }
+
+      const nextVisited = new Set(visitedBlocks);
+      nextVisited.add(blockKey);
 
       const basePt: Coord2D = [
         Number.isFinite(block.basePoint?.x) ? block.basePoint.x : 0,
@@ -728,7 +754,7 @@ function decodeDwgEntityPlanar(
             insPt[1] + offsetX * Math.sin(rotRad) + offsetY * Math.cos(rotRad),
           ];
           const mapFn = (pt: Coord2D): Coord2D =>
-            transformPt(pt, basePt, cellIns, flipX ? -sx : sx, sy, rotRad);
+            transformPt(pt, basePt, cellIns, sx, sy, rotRad);
 
           for (const child of block.entities) {
             const decodedChildren = decodeDwgEntity(
@@ -738,6 +764,7 @@ function decodeDwgEntityPlanar(
               dxfLayer,
               onSkip,
               depth + 1,
+              nextVisited,
             );
             for (const item of decodedChildren) {
               const xGeom = transformGeometry(item.geometry, mapFn);
@@ -746,6 +773,9 @@ function decodeDwgEntityPlanar(
                 dxf_layer: item.dxfLayer,
                 block_name: blockName,
               };
+              if (typeof props.text_height_m === 'number') {
+                props.text_height_m = props.text_height_m * Math.abs(sy);
+              }
               if (typeof props.rotation_deg === 'number') {
                 props.rotation_deg = normalizeDeg(props.rotation_deg + rotDeg);
               }
@@ -798,7 +828,6 @@ function decodeDwgEntityPlanar(
         onSkip();
         return [];
       }
-      const flipX = isOcsFlippedX(aEnt.extrusionDirection);
       const sweepRad = sweepRadOf(aEnt.startAngle, aEnt.endAngle);
       const pts = arcPointsRad(
         aEnt.center.x,
@@ -807,9 +836,8 @@ function decodeDwgEntityPlanar(
         aEnt.startAngle,
         sweepRad,
         sagitta,
-        flipX,
       );
-      const center = ocsCoord(aEnt.center.x, aEnt.center.y, flipX);
+      const center: Coord2D = [aEnt.center.x, aEnt.center.y];
       const startDeg = normalizeDeg(aEnt.startAngle * RAD_TO_DEG);
       const endDeg = normalizeDeg(aEnt.endAngle * RAD_TO_DEG);
       const arcMeta = JSON.stringify({
@@ -847,9 +875,8 @@ function decodeDwgEntityPlanar(
         onSkip();
         return [];
       }
-      const flipX = isOcsFlippedX(cEnt.extrusionDirection);
-      const center = ocsCoord(cEnt.center.x, cEnt.center.y, flipX);
-      const ring = closeRing(arcPointsRad(center[0], center[1], radius, 0, TWO_PI, sagitta, false));
+      const center: Coord2D = [cEnt.center.x, cEnt.center.y];
+      const ring = closeRing(arcPointsRad(center[0], center[1], radius, 0, TWO_PI, sagitta));
       const circleMeta = JSON.stringify({
         center_x: center[0],
         center_y: center[1],
@@ -930,14 +957,13 @@ function decodeDwgEntityPlanar(
 
     case 'LWPOLYLINE': {
       const lwEnt = ent as DwgLWPolylineEntity;
-      const flipX = isOcsFlippedX(lwEnt.extrusionDirection);
       const closedFlag = (lwEnt.flag & LWPOLYLINE_FLAG_CLOSED) !== 0;
       const verts: { at: Coord2D; bulge: number }[] = [];
       for (const v of lwEnt.vertices ?? []) {
         if (!isFinitePoint2D(v)) continue;
         verts.push({
-          at: ocsCoord(v.x, v.y, flipX),
-          bulge: Number.isFinite(v.bulge) ? (flipX ? -v.bulge : v.bulge) : 0,
+          at: [v.x, v.y],
+          bulge: Number.isFinite(v.bulge) ? v.bulge : 0,
         });
       }
       const points = verts.some((v) => v.bulge !== 0)
@@ -985,7 +1011,6 @@ function decodeDwgEntityPlanar(
         onSkip();
         return [];
       }
-      const flipX = isOcsFlippedX(p2Ent.extrusionDirection);
       const closedFlag = (p2Ent.flag & POLYLINE_FLAG_CLOSED) !== 0;
       const verts: { at: Coord2D; bulge: number }[] = [];
       let firstZ: number | undefined;
@@ -995,8 +1020,8 @@ function decodeDwgEntityPlanar(
           firstZ = v.z;
         }
         verts.push({
-          at: ocsCoord(v.x, v.y, flipX),
-          bulge: Number.isFinite(v.bulge) ? (flipX ? -v.bulge : v.bulge) : 0,
+          at: [v.x, v.y],
+          bulge: Number.isFinite(v.bulge) ? v.bulge : 0,
         });
       }
       const points = verts.some((v) => v.bulge !== 0)
@@ -1119,12 +1144,11 @@ function decodeDwgEntityPlanar(
 
     case 'SOLID': {
       const solEnt = ent as DwgSolidEntity;
-      const flipX = isOcsFlippedX(solEnt.extrusionDirection);
       // AutoCAD SOLID corners are stored in bow-tie order: 1, 2, 4, 3
       const rawCorners = [solEnt.corner1, solEnt.corner2, solEnt.corner4, solEnt.corner3].filter(
         isFinitePoint2D,
       );
-      const pts = dedupeSequential(rawCorners.map((c) => ocsCoord(c.x, c.y, flipX)));
+      const pts = dedupeSequential(rawCorners.map((c): Coord2D => [c.x, c.y]));
       const open = openRing(pts);
       if (open.length < 3) {
         onSkip();

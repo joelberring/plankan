@@ -27,6 +27,10 @@ import {
   getUnpackedLibreDwgWasm,
   getUnpackedWorkerBytes,
   isDwgBytesHeader,
+  parseDwgInWorker,
+  parseDwgToGpkgInWorker,
+  parseDxfInWorker,
+  parseDxfToGpkgInWorker,
 } from '../../src/io/workerRunner';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -455,5 +459,49 @@ describe('F8 Offline Binary DWG Import (GNU LibreDWG WASM)', () => {
     expect(workerText).not.toMatch(/import\.meta/);
     expect(workerText).not.toMatch(/node:fs|node:module/);
     expect(/console\.log\s*\(/.test(workerText)).toBe(false);
+  });
+
+  it('falls back gracefully to main-thread async parsing when new Worker(blobUrl) throws SecurityError', async () => {
+    const dwgBytes = new Uint8Array(fs.readFileSync(FIXTURE_DWG));
+    const dxfBytes = new Uint8Array(fs.readFileSync(FIXTURE_DXF));
+
+    const prevWorker = globalThis.Worker;
+    const prevCreateObjectURL = globalThis.URL.createObjectURL;
+    const prevRevokeObjectURL = globalThis.URL.revokeObjectURL;
+    let revokedCount = 0;
+
+    globalThis.URL.createObjectURL = (() => 'blob:mock-worker') as typeof URL.createObjectURL;
+    globalThis.URL.revokeObjectURL = (() => {
+      revokedCount += 1;
+    }) as typeof URL.revokeObjectURL;
+    globalThis.Worker = class ThrowingWorker {
+      constructor() {
+        throw new Error('SecurityError: Blocked blob worker in file:// mode');
+      }
+    } as unknown as typeof Worker;
+
+    try {
+      const dxfParsed = await parseDxfInWorker(dxfBytes, { sourceCrs: 'EPSG:3011' });
+      expect(dxfParsed.totalFeatures).toBe(13);
+
+      const dxfGpkg = await parseDxfToGpkgInWorker(dxfBytes, { sourceCrs: 'EPSG:3011' });
+      expect(dxfGpkg.stats.totalFeatures).toBe(13);
+      expect(isGrundkartaGpkg(dxfGpkg.doc)).toBe(true);
+      expect(dxfGpkg.gpkgBytes.byteLength).toBeGreaterThan(1000);
+
+      const dwgParsed = await parseDwgInWorker(dwgBytes, { sourceCrs: 'EPSG:3011' });
+      expect(dwgParsed.totalFeatures).toBe(13);
+
+      const dwgGpkg = await parseDwgToGpkgInWorker(dwgBytes, { sourceCrs: 'EPSG:3011' });
+      expect(dwgGpkg.stats.totalFeatures).toBe(13);
+      expect(isGrundkartaGpkg(dwgGpkg.doc)).toBe(true);
+      expect(dwgGpkg.gpkgBytes.byteLength).toBeGreaterThan(1000);
+
+      expect(revokedCount).toBe(4);
+    } finally {
+      globalThis.Worker = prevWorker;
+      globalThis.URL.createObjectURL = prevCreateObjectURL;
+      globalThis.URL.revokeObjectURL = prevRevokeObjectURL;
+    }
   });
 });
