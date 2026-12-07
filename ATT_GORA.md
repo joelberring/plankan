@@ -58,6 +58,16 @@ Skalet, de fem stegen, dialogen för ny plan och startvyn är klara. Kvar:
 - [ ] Prova fler riktiga baskartor lokalt (inte i repot) och skriv upp lager som klassas fel.
 - [ ] Lutande objekt (OCS) är åtgärdade för linjer, bågar, cirklar, text och block. Kontrollera även skraffering (HATCH) och blockreferenser i flera nivåer.
 
+## 7. Mac och Windows
+
+Appen är en HTML-fil och ska fungera likadant i Edge och Chrome på Windows och i Chrome, Edge, Firefox och Safari på Mac. Edge på Windows är huvudmålet (jobbdatorerna).
+
+- [ ] Cmd ska fungera som Ctrl. I Rita läses bara `ev.ctrlKey` (`step2Rita.ts`, `mods.ctrl`), och på Mac blir Ctrl+klick ett högerklick. Använd `ctrlKey || metaKey` för hörnredigering och kortkommandon.
+- [ ] Hjälpen visar «Ctrl+Z» och liknande. Visa ⌘ på Mac.
+- [ ] Styrplatta: hjulhändelsen zoomar 15 % per händelse oavsett `deltaY`. En styrplatta skickar många små händelser, så zoomen rusar. Gör zoomen proportionell mot `deltaY`, låt nypning (`ctrlKey` på hjulhändelsen) zooma och tvåfingersdrag panorera. Samma i Underlag och Blad.
+- [ ] Safari från `file://`: kontrollera att Web Worker från Blob, WASM (sql.js, LibreDWG), utkastlagringen i IndexedDB (`draftStore.ts`) och nedladdning fungerar. Safari saknar `showSaveFilePicker`, så sparning går till Hämtade filer; säg det i gränssnittet.
+- [ ] QGIS-testerna har en fast Windows-sökväg (`C:\Program Files\QGIS 3.28.5\…`). Gör den valbar med en miljövariabel och hitta QGIS.app på Mac.
+
 ## När du är klar med ett block
 
 Kör `pnpm build`, `npx vitest run` och e2e. Uppdatera STATUS.md i arbetsmappen och bocka av här. Claude granskar därefter.
