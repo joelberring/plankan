@@ -1,0 +1,266 @@
+{
+ "raw": null,
+ "font_family": "Arial",
+ "boundary_styles": {
+  "planomrade": {
+   "color": "#000000",
+   "width_mm": 0.7,
+   "halo_color": "#FFFFFF",
+   "halo_width_mm": 0.0,
+   "halo_alpha": 0.0,
+   "pattern": "solid"
+  },
+  "anvandningsgrans": {
+   "color": "#000000",
+   "width_mm": 0.35,
+   "pattern": "dashdot"
+  },
+  "egenskapsgrans": {
+   "color": "#000000",
+   "width_mm": 0.3,
+   "pattern": "dash"
+  },
+  "sekundar_egenskapsgrans": {
+   "color": "#000000",
+   "width_mm": 0.3,
+   "pattern": "dash_plus"
+  },
+  "administrativ_grans": {
+   "color": "#000000",
+   "width_mm": 0.3,
+   "pattern": "dashdotdot"
+  }
+ },
+ "layout_style": {
+  "layout_variant": "stockholm_l_frame",
+  "header_bg": "#FFFFFF",
+  "header_fg": "#000000",
+  "header_border": "#000000",
+  "accent_color": "#000000",
+  "secondary_accent": "#333333",
+  "paper_tint": "#FFFFFF",
+  "border_color": "#000000",
+  "divider_color": "#888888",
+  "titleblock_bg": "#FFFFFF",
+  "title_font_pt": 30.0,
+  "subtitle_font_pt": 8.5,
+  "provisions_font_pt": 8.0,
+  "body_font_pt": 8.0,
+  "border_width_mm": 0.35,
+  "outer_frame_mm": 0.35,
+  "inner_frame_mm": 0.22,
+  "page_margin_mm": 8.0,
+  "grid_spacing_500_m": 50,
+  "grid_spacing_1000_m": 100,
+  "grid_spacing_2000_m": 200,
+  "authority_name": "Stockholms stad",
+  "department_name": "Stadsbyggnadskontoret",
+  "department_label": "Stockholms stadsbyggnadskontor Planavdelningen",
+  "case_prefix": "S-Dp",
+  "default_crs_plan": "EPSG:3011",
+  "title_grid_style": "stockholm_grid",
+  "skede_stamps": [
+   "Samråd",
+   "Granskning",
+   "Godkännande",
+   "Antagande",
+   "Laga kraft"
+  ],
+  "crs_footer": "Koordinatsystem: Sweref 99 18 00 i plan och RH2000 i höjd.",
+  "cartography": "sbk",
+  "decision_body": "SBN",
+  "grundkarta_upprattad_av": "Stadsmätningsavdelningen"
+ },
+ "fill_by_code": {
+  "B": {
+   "boverket_name": "Gul",
+   "hex_fill": "#FFE485",
+   "rgb": [
+    255,
+    228,
+    133
+   ],
+   "opacity": 1.0
+  },
+  "C": {
+   "boverket_name": "Brun",
+   "hex_fill": "#E3D2B0",
+   "rgb": [
+    227,
+    210,
+    176
+   ],
+   "opacity": 1.0
+  },
+  "K": {
+   "boverket_name": "Brun",
+   "hex_fill": "#B2AF93",
+   "rgb": [
+    178,
+    175,
+    147
+   ],
+   "opacity": 1.0
+  },
+  "H": {
+   "boverket_name": "Brun",
+   "hex_fill": "#D9B98C",
+   "rgb": [
+    217,
+    185,
+    140
+   ],
+   "opacity": 1.0
+  },
+  "J": {
+   "boverket_name": "Blågrå",
+   "hex_fill": "#C9B9A6",
+   "rgb": [
+    201,
+    185,
+    166
+   ],
+   "opacity": 1.0
+  },
+  "D": {
+   "boverket_name": "Röd",
+   "hex_fill": "#E8B8A8",
+   "rgb": [
+    232,
+    184,
+    168
+   ],
+   "opacity": 1.0
+  },
+  "S": {
+   "boverket_name": "Röd",
+   "hex_fill": "#E8A6A0",
+   "rgb": [
+    232,
+    166,
+    160
+   ],
+   "opacity": 1.0
+  },
+  "R": {
+   "boverket_name": "Orange",
+   "hex_fill": "#EDB27F",
+   "rgb": [
+    237,
+    178,
+    127
+   ],
+   "opacity": 1.0
+  },
+  "Y": {
+   "boverket_name": "Rosa",
+   "hex_fill": "#EDB27F",
+   "rgb": [
+    237,
+    178,
+    127
+   ],
+   "opacity": 1.0
+  },
+  "P": {
+   "boverket_name": "Grå",
+   "hex_fill": "#FFFFFF",
+   "rgb": [
+    255,
+    255,
+    255
+   ],
+   "opacity": 1.0
+  },
+  "E": {
+   "boverket_name": "Blågrå",
+   "hex_fill": "#C8C8C8",
+   "rgb": [
+    200,
+    200,
+    200
+   ],
+   "opacity": 1.0
+  },
+  "T": {
+   "boverket_name": "Grå",
+   "hex_fill": "#C8C8C8",
+   "rgb": [
+    200,
+    200,
+    200
+   ],
+   "opacity": 1.0
+  },
+  "Z": {
+   "boverket_name": "Beige",
+   "hex_fill": "#D9D9D9",
+   "rgb": [
+    217,
+    217,
+    217
+   ],
+   "opacity": 1.0
+  },
+  "GATA": {
+   "boverket_name": "Ljusgrå",
+   "hex_fill": "#FFFFFF",
+   "rgb": [
+    255,
+    255,
+    255
+   ],
+   "opacity": 1.0
+  },
+  "TORG": {
+   "boverket_name": "Ljusgrå",
+   "hex_fill": "#FFFFFF",
+   "rgb": [
+    255,
+    255,
+    255
+   ],
+   "opacity": 1.0
+  },
+  "PARK": {
+   "boverket_name": "Ljusgrön",
+   "hex_fill": "#D2E8C2",
+   "rgb": [
+    210,
+    232,
+    194
+   ],
+   "opacity": 1.0
+  },
+  "NATUR": {
+   "boverket_name": "Ljusgrön",
+   "hex_fill": "#D2E8C2",
+   "rgb": [
+    210,
+    232,
+    194
+   ],
+   "opacity": 1.0
+  },
+  "W": {
+   "boverket_name": "Blå",
+   "hex_fill": "#C7E3F2",
+   "rgb": [
+    199,
+    227,
+    242
+   ],
+   "opacity": 1.0
+  },
+  "V": {
+   "boverket_name": "Ljusgrå",
+   "hex_fill": "#C7E3F2",
+   "rgb": [
+    199,
+    227,
+    242
+   ],
+   "opacity": 1.0
+  }
+ }
+}

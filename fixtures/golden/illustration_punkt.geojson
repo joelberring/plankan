@@ -1,0 +1,309 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142393.03529849352,
+     6582418.5
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "2cc7c9e0-aded-4807-b6d1-816dd929eeb9",
+    "typ": "trad",
+    "label": "Gårdsträd",
+    "radius_m": 2.2
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142410.6283230979,
+     6582420.0
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "c35b7127-9f8d-43d3-aafb-80d36793828b",
+    "typ": "trad",
+    "label": "Gårdsträd",
+    "radius_m": 2.6
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142445.1,
+     6582443.48
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "5d811b11-91c2-4b97-aa89-f2977adf47ad",
+    "typ": "trad",
+    "label": "Gatuträd",
+    "radius_m": 2.4
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142341.26401037874,
+     6582365.538832998
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "125a6088-6919-40d5-9e56-df3d83fb984c",
+    "typ": "trad",
+    "label": "Träd",
+    "radius_m": 3.4
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142357.14884359075,
+     6582359.155098592
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "d73daf70-1823-4b10-b6f0-04af2dc0ec09",
+    "typ": "trad",
+    "label": "Träd",
+    "radius_m": 2.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142373.03367680273,
+     6582371.571364186
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "e2726d6c-c68b-4b29-9bf6-55566562fe15",
+    "typ": "trad",
+    "label": "Träd",
+    "radius_m": 3.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142388.96522691386,
+     6582360.955050899
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "dcdded0e-0a0f-483d-b1dd-04f75cbcd567",
+    "typ": "trad",
+    "label": "Träd",
+    "radius_m": 3.1
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142404.9001387201,
+     6582367.813320783
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "bdbf30e1-f7c3-4c0b-9d14-5ef9b59f6a4c",
+    "typ": "trad",
+    "label": "Träd",
+    "radius_m": 4.1
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142420.82655395407,
+     6582357.577378441
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "1ea6c246-134e-495b-a516-996b6a6503ee",
+    "typ": "trad",
+    "label": "Träd",
+    "radius_m": 2.7
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142436.74631283758,
+     6582368.577777481
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "03e6a01f-cf79-4767-963c-804ddca2029d",
+    "typ": "trad",
+    "label": "Träd",
+    "radius_m": 3.6
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142460.1,
+     6582444.5064667715
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "6e0ca174-5d7c-49e3-bc28-9411404876f9",
+    "typ": "trad",
+    "label": "Träd",
+    "radius_m": 3.4
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142466.0277081958,
+     6582428.52716044
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "e72dc06c-03ee-4623-baa6-82e1da249f23",
+    "typ": "trad",
+    "label": "Träd",
+    "radius_m": 2.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142460.60901448122,
+     6582412.545617365
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "55f5308d-cf3f-4db4-a4e5-cb2b0a437111",
+    "typ": "trad",
+    "label": "Träd",
+    "radius_m": 3.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142465.8785502113,
+     6582396.557267439
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "fc049a17-b4a0-484f-9961-65cfa557294f",
+    "typ": "trad",
+    "label": "Träd",
+    "radius_m": 3.1
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142460.8,
+     6582380.569417818
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "c7c019a1-480c-4288-90ea-ddc165c4f279",
+    "typ": "trad",
+    "label": "Träd",
+    "radius_m": 4.1
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142466.18250558426,
+     6582364.583796943
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "b8b4bc12-9a91-4994-ae4c-25664e484c4b",
+    "typ": "trad",
+    "label": "Träd",
+    "radius_m": 2.7
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142360.5,
+     6582404.929403013
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "80eef059-2e8e-4986-8e91-4254a4ffb73c",
+    "typ": "entre",
+    "label": "Entré",
+    "radius_m": 1.5
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142401.0,
+     6582443.5
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "71c641a7-7c28-4160-ae8f-17989a445921",
+    "typ": "entre",
+    "label": "Entré",
+    "radius_m": 1.5
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142430.7433538042,
+     6582420.0
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "526a7f35-1358-47e8-872f-1fbc277f649c",
+    "typ": "entre",
+    "label": "Entré",
+    "radius_m": 1.5
+   }
+  }
+ ]
+}

@@ -1,0 +1,1655 @@
+import { createElement, HelpCircle, X } from 'lucide';
+import {
+  build3dEnvelope,
+  DEFAULT_EXISTING_BUILDING_HEIGHT_M,
+  exportDetaljplanNgpV4,
+  extractPlanMetadata,
+  formatera,
+  gpkgLayersToEngineLayers,
+  PlanarGraph,
+  SOL_DATE_PRESETS,
+  SOL_DEFAULT_HOURS,
+  type EngineFeature,
+  type PageFormat,
+  type PageOrientation,
+  type PlanLayersMap,
+  type PlanMetadata,
+  type PropertyScalar,
+  type SheetDisplayOptions,
+  type SheetLayoutConfig,
+  type ValidationIssue,
+} from '../engine';
+import {
+  createEmptyPlanGpkg,
+  exportGpkg,
+  getCachedEngineFeaturesForGpkgLayer,
+  getDocumentCrsString,
+  getLayerSummary,
+  loadGpkg,
+  syncEngineLayersToGpkgDoc,
+  type GpkgDocument,
+} from '../io/gpkg';
+import { saveBinaryFile } from '../io/files';
+import {
+  clearPlanDraft,
+  loadGrundkartaCache,
+  loadPlanDraft,
+  loadSolstudieOverrides,
+  saveGrundkartaCache,
+  savePlanDraft,
+  saveSolstudieOverrides,
+  type PlanDraftRecord,
+  type SolstudieOverridesRecord,
+} from '../io/draftStore';
+import { CanvasBackend } from '../render/canvasBackend';
+import {
+  computePlanBounds,
+  renderMapToPainter,
+  type GrundkartaLayerRenderItem,
+} from '../render/mapView';
+import {
+  exportIllustrationsplanPdfBytes,
+  renderIllustrationsplanPngDataUrl,
+} from '../sheet/illustrationSheet';
+import { createSbkSheetModel } from '../sheet/sheetModel';
+import { exportPlankartaPdfBytes } from '../sheet/sheetPdf';
+import { exportSolstudiePdfBytes } from '../sheet/solSheet';
+import { exportVolymstudiePdfBytes } from '../sheet/volumeSheet';
+import { buildVolumeObjMtl, type ObjMtlResult } from '../three/objExport';
+import {
+  renderVolumeSnapshot,
+  type CameraPresetId,
+  type VolumeSnapshotOptions,
+  type VolumeSnapshotResult,
+} from '../three/volumeScene';
+import { getSwedishLayerLabel, I18N_SV } from './i18n-sv';
+import { renderHelpModal } from './panels/helpModal';
+import type { GrundkartaLayerState } from './panels/layerPanel';
+import { renderStep1Underlag } from './steps/step1Underlag';
+import { renderStep2Rita } from './steps/step2Rita';
+import { renderStep3Granska } from './steps/step3Granska';
+import {
+  buildGrundkartaItemsForSheet,
+  buildPlanProjectForSheet,
+  renderStep4Blad,
+  type Step4TabId,
+} from './steps/step4Blad';
+import { buildDeliveryZipBytes, renderStep5Leverera } from './steps/step5Leverera';
+import { DrawController } from './tools/drawController';
+
+export interface ExportPdfHookOptions {
+  readonly pageFormat?: PageFormat;
+  readonly orientation?: PageOrientation;
+  readonly scale?: number;
+  readonly autoScale?: boolean;
+  readonly columns?: 'auto' | 1 | 2 | 3;
+}
+
+export interface ExportSolstudiePdfHookOptions extends ExportPdfHookOptions {
+  readonly dates?: readonly string[];
+  readonly hours?: readonly (number | string)[];
+  readonly defaultExistingHeightM?: number;
+  readonly buildingHeightById?: Readonly<Record<string, number>>;
+  readonly demolishedBuildingIds?: readonly string[];
+}
+
+interface WindowWithRefHelper extends Window {
+  __planverktygetRenderReference1500?: () => string;
+  __planverktygetExportSheetPdf?: (opts?: ExportPdfHookOptions) => Promise<Uint8Array>;
+  __planverktygetRenderIllustrationPng?: (
+    styleId?: string,
+    opts?: ExportPdfHookOptions,
+  ) => string;
+  __planverktygetExportIllustrationPdf?: (
+    styleId?: string,
+    opts?: ExportPdfHookOptions,
+  ) => Promise<Uint8Array>;
+  __planverktygetRenderVolumeSnapshot?: (
+    styleId?: string,
+    opts?: VolumeSnapshotOptions,
+  ) => VolumeSnapshotResult;
+  __planverktygetExportVolumePdf?: (
+    styleId?: string,
+    opts?: ExportPdfHookOptions,
+  ) => Promise<Uint8Array>;
+  __planverktygetBuildVolumeObjMtl?: (styleId?: string) => ObjMtlResult;
+  __planverktygetExportSolstudiePdf?: (
+    opts?: ExportSolstudiePdfHookOptions,
+  ) => Promise<Uint8Array>;
+  __planverktygetExportNgpV4?: () => string;
+  __planverktygetExportDeliveryZip?: () => Promise<Uint8Array>;
+}
+
+export type StepId = 1 | 2 | 3 | 4 | 5;
+
+export interface AppState {
+  activeStep: StepId;
+  step4Tab: Step4TabId;
+  illustrationStyleId: string;
+  volumeStyleId: string;
+  volumeCameraPreset: CameraPresetId;
+  solstudieDates: string[];
+  solstudieHours: Array<number | string>;
+  solstudieOverrides: SolstudieOverridesRecord;
+  planDoc: GpkgDocument | null;
+  planFileName: string | null;
+  planMetadata: PlanMetadata;
+  grundkartaDoc: GpkgDocument | null;
+  grundkartaFileName: string | null;
+  grundkartaLayers: GrundkartaLayerState[];
+  collapsedGkGroups: Set<string>;
+  viewCenter: { e: number; n: number };
+  viewOrigin: { e: number; n: number };
+  cursorCoord: { n: number; e: number } | null;
+  scaleDenominator: number;
+  crs: string;
+  sheetConfig: SheetLayoutConfig;
+  sheetDisplayOptions: SheetDisplayOptions;
+  focusedIssue: ValidationIssue | null;
+  savedAt: string | null;
+  isOmModalOpen: boolean;
+  isHelpModalOpen: boolean;
+  pendingDraft: PlanDraftRecord | null;
+  feedback: { kind: 'ok' | 'err'; message: string } | null;
+}
+
+function emptyPlanLayersMap(): PlanLayersMap {
+  return {
+    planomrade: [],
+    anvandningsomrade: [],
+    egenskapsomrade: [],
+    egenskapslinje: [],
+    egenskapspunkt: [],
+    administrativ_bestammelse: [],
+    planbestammelser: [],
+    illustration_yta: [],
+    illustration_linje: [],
+    illustration_punkt: [],
+    byggratt_3d: [],
+  };
+}
+
+function createUuid(): string {
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  const hex = (): string => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0');
+  return `${hex()}${hex()}-${hex()}-4${hex().slice(1)}-8${hex().slice(1)}-${hex()}${hex()}${hex()}`;
+}
+
+function createDefaultPlanMetadata(crs = 'EPSG:3011'): PlanMetadata {
+  return {
+    plan_uuid: createUuid(),
+    kommunkod: null,
+    kommunnamn: null,
+    plannamn: 'Ny detaljplan',
+    diarienummer: null,
+    aktbeteckning: null,
+    lagrum: 'PBL (2010:900)',
+    status: 'Påbörjad',
+    skede: 'Samråd',
+    datum_paborjad: null,
+    datum_beslut: null,
+    datum_laga_kraft: null,
+    genomforandetid_ar: 10,
+    huvudmannaskap: 'Kommunalt',
+    crs_plan: crs,
+    crs_hojd: 'RH 2000',
+    grundkarta_datum: null,
+    upprattad_av: null,
+    katalog_release: '7 (20251201)',
+    stadsdel: null,
+    planchef: null,
+    planhandlaggare: null,
+    kartingenjor: null,
+  };
+}
+
+function makeIcon(iconNode: Parameters<typeof createElement>[0]): SVGElement {
+  const el = createElement(iconNode);
+  el.setAttribute('width', '15');
+  el.setAttribute('height', '15');
+  el.setAttribute('aria-hidden', 'true');
+  return el;
+}
+
+function formatTimeHHMM(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export class PlanverktygetApp {
+  private readonly root: HTMLElement;
+  private state: AppState;
+  private cadController: DrawController;
+  private gkSnapDirty = false;
+  private readonly handleKeyDownBound: (ev: KeyboardEvent) => void;
+  private readonly handlePageHideBound: () => void;
+  private cleanupActiveStep: (() => void) | null = null;
+  private coordNEl: HTMLElement | null = null;
+  private coordEEl: HTMLElement | null = null;
+  private scaleEl: HTMLElement | null = null;
+  private savedEl: HTMLElement | null = null;
+  private draftSaveTimer: number | null = null;
+  private draftSavePending = false;
+  private draftSavingInFlight = false;
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+    this.state = {
+      activeStep: 1,
+      step4Tab: 'plankarta',
+      illustrationStyleId: 'arkitekt',
+      volumeStyleId: 'material',
+      volumeCameraPreset: 'sw',
+      solstudieDates: SOL_DATE_PRESETS.filter((p) => p.defaultEnabled).map((p) => p.dateIso),
+      solstudieHours: [...SOL_DEFAULT_HOURS],
+      solstudieOverrides: {
+        defaultExistingHeightM: DEFAULT_EXISTING_BUILDING_HEIGHT_M,
+        buildingHeightById: {},
+        demolishedBuildingIds: [],
+      },
+      planDoc: null,
+      planFileName: null,
+      planMetadata: createDefaultPlanMetadata('EPSG:3011'),
+      grundkartaDoc: null,
+      grundkartaFileName: null,
+      grundkartaLayers: [],
+      collapsedGkGroups: new Set<string>(),
+      viewCenter: { e: 142400.0, n: 6582400.0 },
+      viewOrigin: { e: 142400.0, n: 6582400.0 },
+      cursorCoord: { n: 6582400.0, e: 142400.0 },
+      scaleDenominator: 500,
+      crs: 'EPSG:3011',
+      sheetConfig: {
+        pageFormat: 'B2',
+        orientation: 'landscape',
+        scale: 500,
+        autoScale: true,
+        profileId: 'stockholm_stil',
+        columns: 'auto',
+      },
+      sheetDisplayOptions: {},
+      focusedIssue: null,
+      savedAt: null,
+      isOmModalOpen: false,
+      isHelpModalOpen: false,
+      pendingDraft: null,
+      feedback: null,
+    };
+    this.cadController = new DrawController(new PlanarGraph(), []);
+
+    this.handleKeyDownBound = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        if (this.state.isHelpModalOpen || this.state.isOmModalOpen) {
+          this.state.isHelpModalOpen = false;
+          this.state.isOmModalOpen = false;
+          this.render();
+        }
+      }
+    };
+    this.handlePageHideBound = () => {
+      if (this.draftSavePending && this.state.planDoc) {
+        void this.flushDraftSave();
+      }
+    };
+    window.addEventListener('keydown', this.handleKeyDownBound);
+    window.addEventListener('pagehide', this.handlePageHideBound);
+    window.addEventListener('beforeunload', this.handlePageHideBound);
+    const winHelper = window as WindowWithRefHelper;
+    winHelper.__planverktygetRenderReference1500 = () => this.renderReference1500Png();
+    winHelper.__planverktygetExportSheetPdf = (opts) => this.exportSheetPdfForHook(opts);
+    winHelper.__planverktygetRenderIllustrationPng = (styleId, opts) =>
+      this.renderIllustrationPngForHook(styleId, opts);
+    winHelper.__planverktygetExportIllustrationPdf = (styleId, opts) =>
+      this.exportIllustrationPdfForHook(styleId, opts);
+    winHelper.__planverktygetRenderVolumeSnapshot = (styleId, opts) =>
+      this.renderVolumeSnapshotForHook(styleId, opts);
+    winHelper.__planverktygetExportVolumePdf = (styleId, opts) =>
+      this.exportVolumePdfForHook(styleId, opts);
+    winHelper.__planverktygetBuildVolumeObjMtl = (styleId) =>
+      this.buildVolumeObjMtlForHook(styleId);
+    winHelper.__planverktygetExportSolstudiePdf = (opts) =>
+      this.exportSolstudiePdfForHook(opts);
+    winHelper.__planverktygetExportNgpV4 = () => this.exportNgpV4ForHook();
+    winHelper.__planverktygetExportDeliveryZip = () => this.exportDeliveryZipForHook();
+    void this.restoreSolstudieOverrides();
+    void this.checkInitialDraft();
+    this.render();
+  }
+
+  private async checkInitialDraft(): Promise<void> {
+    try {
+      const draft = await loadPlanDraft();
+      if (!draft || this.state.planDoc) return;
+      this.state.pendingDraft = draft;
+      this.render();
+    } catch {
+      // Ignorera lagringsfel i begränsade webbläsarlägen
+    }
+  }
+
+  private async restorePendingDraft(): Promise<void> {
+    const draft = this.state.pendingDraft;
+    if (!draft) return;
+    try {
+      const doc = await loadGpkg(draft.planGpkgBytes);
+      this.state.planDoc = doc;
+      this.state.planFileName = draft.fileName ?? 'utkast.gpkg';
+      this.state.focusedIssue = null;
+      this.state.pendingDraft = null;
+      const docCrs = draft.crs ?? getDocumentCrsString(doc);
+      if (docCrs) this.state.crs = docCrs;
+
+      if (draft.sheetDisplayOptions) {
+        this.state.sheetDisplayOptions = {
+          ...(draft.sheetDisplayOptions as SheetDisplayOptions),
+        };
+      }
+      if (draft.sheetConfig) {
+        this.state.sheetConfig = {
+          ...this.state.sheetConfig,
+          ...(draft.sheetConfig as Partial<SheetLayoutConfig>),
+        };
+      }
+
+      this.rebuildControllerFromPlanDoc(doc);
+      if (draft.planMeta) {
+        this.applyMetadataPatch(draft.planMeta as Partial<PlanMetadata>);
+        this.syncControllerToPlanDoc();
+      }
+
+      const bounds = computePlanBounds(gpkgLayersToEngineLayers(doc.layers));
+      if (bounds) {
+        const cx = 0.5 * (bounds[0] + bounds[2]);
+        const cy = 0.5 * (bounds[1] + bounds[3]);
+        this.state.viewCenter = { e: cx, n: cy };
+        this.state.viewOrigin = { e: cx, n: cy };
+        this.state.cursorCoord = { n: cy, e: cx };
+      }
+
+      if (!this.state.grundkartaDoc) {
+        const gkCache = await loadGrundkartaCache();
+        if (gkCache) {
+          try {
+            const gkDoc = await loadGpkg(gkCache.grundkartaGpkgBytes);
+            this.state.grundkartaDoc = gkDoc;
+            this.state.grundkartaFileName = gkCache.fileName ?? 'grundkarta.gpkg';
+            const summary = getLayerSummary(gkDoc);
+            this.state.grundkartaLayers = summary.map((item) => ({
+              tableName: item.tableName,
+              label: getSwedishLayerLabel(item.tableName),
+              featureCount: item.count,
+              visible: gkCache.layerVisibility[item.tableName] ?? true,
+              opacity: 1.0,
+            }));
+            this.gkSnapDirty = true;
+          } catch {
+            // Ignorera trasig grundkartecache utan att avbryta planåterställning
+          }
+        }
+      }
+
+      const dt = new Date(draft.savedAt);
+      this.state.savedAt = Number.isFinite(dt.getTime()) ? formatTimeHHMM(dt) : null;
+      if (this.state.activeStep === 1 && this.cadController.graph.faces.size > 0) {
+        this.state.activeStep = 2;
+      }
+      this.state.feedback = {
+        kind: 'ok',
+        message: I18N_SV.draftRecovery.restoredMessage,
+      };
+      this.render();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.state.pendingDraft = null;
+      this.state.feedback = {
+        kind: 'err',
+        message: `${I18N_SV.draftRecovery.restoreErrorPrefix}${msg}`,
+      };
+      this.render();
+    }
+  }
+
+  private async discardPendingDraft(): Promise<void> {
+    this.state.pendingDraft = null;
+    await clearPlanDraft();
+    this.render();
+  }
+
+  private updateStatusSaved(hhmm: string | null): void {
+    this.state.savedAt = hhmm;
+    if (this.savedEl) {
+      this.savedEl.textContent = hhmm
+        ? `${I18N_SV.status.savedPrefix}${hhmm}`
+        : I18N_SV.status.notSaved;
+    }
+  }
+
+  private scheduleDraftSave(): void {
+    if (!this.state.planDoc) return;
+    this.draftSavePending = true;
+    if (this.draftSaveTimer !== null) {
+      window.clearTimeout(this.draftSaveTimer);
+    }
+    this.draftSaveTimer = window.setTimeout(() => {
+      this.draftSaveTimer = null;
+      void this.flushDraftSave();
+    }, 300);
+  }
+
+  private async flushDraftSave(): Promise<void> {
+    if (!this.state.planDoc) return;
+    if (this.draftSaveTimer !== null) {
+      window.clearTimeout(this.draftSaveTimer);
+      this.draftSaveTimer = null;
+    }
+    if (this.draftSavingInFlight) {
+      this.draftSavePending = true;
+      return;
+    }
+    this.draftSavePending = false;
+    this.draftSavingInFlight = true;
+    try {
+      const bytes = await exportGpkg(this.state.planDoc);
+      const savedAtIso = new Date().toISOString();
+      const ok = await savePlanDraft({
+        planGpkgBytes: bytes,
+        fileName: this.state.planFileName,
+        savedAt: savedAtIso,
+        crs: this.state.crs,
+        planMeta: { ...(this.state.planMetadata as unknown as Record<string, string | number | null>) },
+        sheetConfig: { ...(this.state.sheetConfig as unknown as Record<string, unknown>) },
+        sheetDisplayOptions: { ...(this.state.sheetDisplayOptions as Record<string, string | boolean | undefined>) },
+      });
+      if (ok) {
+        this.updateStatusSaved(formatTimeHHMM(new Date()));
+      }
+    } catch {
+      // Ignorera bakgrundslagringsfel tyst
+    } finally {
+      this.draftSavingInFlight = false;
+      if (this.draftSavePending) {
+        this.scheduleDraftSave();
+      }
+    }
+  }
+
+  private async restoreSolstudieOverrides(): Promise<void> {
+    try {
+      const saved = await loadSolstudieOverrides();
+      if (!saved) return;
+      this.state.solstudieOverrides = {
+        defaultExistingHeightM:
+          typeof saved.defaultExistingHeightM === 'number' &&
+          Number.isFinite(saved.defaultExistingHeightM)
+            ? saved.defaultExistingHeightM
+            : DEFAULT_EXISTING_BUILDING_HEIGHT_M,
+        buildingHeightById: { ...(saved.buildingHeightById ?? {}) },
+        demolishedBuildingIds: [...(saved.demolishedBuildingIds ?? [])],
+      };
+      if (this.state.activeStep === 4 && this.state.step4Tab === 'solstudie') {
+        this.render();
+      }
+    } catch {
+      // Ignorera lagringsfel i begränsade webbläsarlägen
+    }
+  }
+
+  private resolveHookSheetConfig(opts?: ExportPdfHookOptions): SheetLayoutConfig {
+    return {
+      ...this.state.sheetConfig,
+      pageFormat: opts?.pageFormat ?? this.state.sheetConfig.pageFormat,
+      orientation: opts?.orientation ?? this.state.sheetConfig.orientation,
+      scale: opts?.scale ?? this.state.sheetConfig.scale,
+      autoScale: opts?.autoScale ?? this.state.sheetConfig.autoScale,
+      columns: opts?.columns ?? this.state.sheetConfig.columns,
+    };
+  }
+
+  private renderIllustrationPngForHook(
+    styleId?: string,
+    opts?: ExportPdfHookOptions,
+  ): string {
+    const cfg = this.resolveHookSheetConfig(opts);
+    const { project } = buildPlanProjectForSheet(this.state.planDoc);
+    const gkItems = buildGrundkartaItemsForSheet(
+      this.state.grundkartaDoc,
+      this.state.grundkartaLayers,
+    );
+    return renderIllustrationsplanPngDataUrl(
+      project,
+      gkItems,
+      cfg,
+      styleId ?? this.state.illustrationStyleId,
+      2.5,
+      this.state.sheetDisplayOptions,
+    ).dataUrl;
+  }
+
+  private async exportIllustrationPdfForHook(
+    styleId?: string,
+    opts?: ExportPdfHookOptions,
+  ): Promise<Uint8Array> {
+    const cfg = this.resolveHookSheetConfig(opts);
+    const { project } = buildPlanProjectForSheet(this.state.planDoc);
+    const gkItems = buildGrundkartaItemsForSheet(
+      this.state.grundkartaDoc,
+      this.state.grundkartaLayers,
+    );
+    return exportIllustrationsplanPdfBytes(
+      project,
+      gkItems,
+      cfg,
+      styleId ?? this.state.illustrationStyleId,
+      this.state.sheetDisplayOptions,
+    );
+  }
+
+  private renderVolumeSnapshotForHook(
+    styleId?: string,
+    opts?: VolumeSnapshotOptions,
+  ): VolumeSnapshotResult {
+    const { project } = buildPlanProjectForSheet(this.state.planDoc);
+    const gkItems = buildGrundkartaItemsForSheet(
+      this.state.grundkartaDoc,
+      this.state.grundkartaLayers,
+    );
+    return renderVolumeSnapshot(
+      {
+        planLayers: project.layers,
+        grundkartaLayers: gkItems,
+        profileId: this.state.sheetConfig.profileId,
+        styleId: styleId ?? this.state.volumeStyleId,
+      },
+      opts,
+    );
+  }
+
+  private async exportVolumePdfForHook(
+    styleId?: string,
+    opts?: ExportPdfHookOptions,
+  ): Promise<Uint8Array> {
+    const cfg = this.resolveHookSheetConfig({
+      pageFormat: opts?.pageFormat ?? 'A3',
+      orientation: opts?.orientation ?? 'landscape',
+      ...opts,
+    });
+    const { project } = buildPlanProjectForSheet(this.state.planDoc);
+    const gkItems = buildGrundkartaItemsForSheet(
+      this.state.grundkartaDoc,
+      this.state.grundkartaLayers,
+    );
+    return exportVolymstudiePdfBytes(
+      project,
+      gkItems,
+      cfg,
+      styleId ?? this.state.volumeStyleId,
+    );
+  }
+
+  private buildVolumeObjMtlForHook(styleId?: string): ObjMtlResult {
+    const { project } = buildPlanProjectForSheet(this.state.planDoc);
+    const feats =
+      project.layers.byggratt_3d.length > 0
+        ? project.layers.byggratt_3d
+        : build3dEnvelope(project.layers).features;
+    return buildVolumeObjMtl(feats, {
+      styleId: styleId ?? this.state.volumeStyleId,
+      profileId: this.state.sheetConfig.profileId,
+    });
+  }
+
+  private async exportSheetPdfForHook(
+    opts?: ExportPdfHookOptions,
+  ): Promise<Uint8Array> {
+    const cfg: SheetLayoutConfig = {
+      ...this.state.sheetConfig,
+      pageFormat: opts?.pageFormat ?? this.state.sheetConfig.pageFormat,
+      orientation: opts?.orientation ?? this.state.sheetConfig.orientation,
+      scale: opts?.scale ?? this.state.sheetConfig.scale,
+      autoScale: opts?.autoScale ?? this.state.sheetConfig.autoScale,
+      columns: opts?.columns ?? this.state.sheetConfig.columns,
+    };
+    const { project } = buildPlanProjectForSheet(this.state.planDoc);
+    const gkItems = buildGrundkartaItemsForSheet(
+      this.state.grundkartaDoc,
+      this.state.grundkartaLayers,
+    );
+    const model = createSbkSheetModel(project, cfg, this.state.sheetDisplayOptions);
+    return exportPlankartaPdfBytes(model, project, gkItems);
+  }
+
+  private exportNgpV4ForHook(): string {
+    const { project, metadata } = buildPlanProjectForSheet(this.state.planDoc);
+    const ngp = exportDetaljplanNgpV4(project.layers, metadata, {
+      sourceCrs: project.crs,
+    });
+    return JSON.stringify(ngp, null, 2);
+  }
+
+  private async exportDeliveryZipForHook(): Promise<Uint8Array> {
+    const res = await buildDeliveryZipBytes({
+      planDoc: this.state.planDoc,
+      planFileName: this.state.planFileName,
+      crs: this.state.crs,
+      grundkartaDoc: this.state.grundkartaDoc,
+      grundkartaFileName: this.state.grundkartaFileName,
+      grundkartaLayers: this.state.grundkartaLayers,
+      sheetConfig: this.state.sheetConfig,
+      displayOptions: this.state.sheetDisplayOptions,
+      illustrationStyleId: this.state.illustrationStyleId,
+      volumeStyleId: this.state.volumeStyleId,
+      solstudieDates: this.state.solstudieDates,
+      solstudieHours: this.state.solstudieHours,
+      solstudieOverrides: this.state.solstudieOverrides,
+      feedback: this.state.feedback,
+    });
+    return res.zipBytes;
+  }
+
+  private async exportSolstudiePdfForHook(
+    opts?: ExportSolstudiePdfHookOptions,
+  ): Promise<Uint8Array> {
+    const cfg = this.resolveHookSheetConfig({
+      pageFormat: opts?.pageFormat ?? 'A3',
+      orientation: opts?.orientation ?? 'landscape',
+      ...opts,
+    });
+    const { project } = buildPlanProjectForSheet(this.state.planDoc);
+    const gkItems = buildGrundkartaItemsForSheet(
+      this.state.grundkartaDoc,
+      this.state.grundkartaLayers,
+    );
+    const baseOv = this.state.solstudieOverrides;
+    return exportSolstudiePdfBytes(project, gkItems, cfg, {
+      dates: opts?.dates ?? this.state.solstudieDates,
+      hours: opts?.hours ?? this.state.solstudieHours,
+      overrides: {
+        defaultExistingHeightM:
+          opts?.defaultExistingHeightM ?? baseOv.defaultExistingHeightM,
+        buildingHeightById:
+          opts?.buildingHeightById ?? baseOv.buildingHeightById,
+        demolishedBuildingIds:
+          opts?.demolishedBuildingIds ?? baseOv.demolishedBuildingIds,
+      },
+    });
+  }
+
+  private collectGrundkartaFeatures(): EngineFeature[] {
+    if (!this.state.grundkartaDoc) return [];
+    const out: EngineFeature[] = [];
+    for (const raw of Object.values(this.state.grundkartaDoc.layers)) {
+      for (const f of getCachedEngineFeaturesForGpkgLayer(raw)) {
+        out.push(f);
+      }
+    }
+    return out;
+  }
+
+  private rebuildControllerFromPlanDoc(doc: GpkgDocument | null): void {
+    const gkFeatures = this.collectGrundkartaFeatures();
+    if (!doc) {
+      this.cadController = new DrawController(new PlanarGraph(), gkFeatures);
+      return;
+    }
+    const layers = gpkgLayersToEngineLayers(doc.layers);
+    const extracted = extractPlanMetadata(layers.planomrade);
+    if (extracted) {
+      this.state.planMetadata = extracted;
+    }
+    const graph = PlanarGraph.buildFromPlanProject({
+      crs: this.state.crs,
+      metadata: this.state.planMetadata,
+      layers,
+    });
+    this.cadController = new DrawController(graph, gkFeatures);
+  }
+
+  private syncControllerToPlanDoc(): PlanLayersMap {
+    const proj = this.cadController.graph.exportToPlanProject(
+      this.state.planMetadata,
+      this.state.crs,
+    );
+    this.state.planDoc = syncEngineLayersToGpkgDoc(
+      this.state.planDoc,
+      proj.layers,
+      this.state.crs,
+    );
+    return proj.layers;
+  }
+
+  private createNewEmptyPlan(): void {
+    const meta = createDefaultPlanMetadata(this.state.crs);
+    this.state.planMetadata = meta;
+    this.state.planDoc = createEmptyPlanGpkg(this.state.crs);
+    this.state.planFileName = 'ny_detaljplan.gpkg';
+    this.state.focusedIssue = null;
+    this.cadController = new DrawController(new PlanarGraph(), this.collectGrundkartaFeatures());
+    this.state.pendingDraft = null;
+    this.state.activeStep = 2;
+    this.state.feedback = {
+      kind: 'ok',
+      message: 'Ny tom detaljplan skapad. Börja med att rita plangräns eller använd Rektangel / Fyll yta.',
+    };
+    this.scheduleDraftSave();
+    this.render();
+  }
+
+  private async saveCurrentPlan(): Promise<void> {
+    if (!this.state.planDoc) return;
+    try {
+      this.syncControllerToPlanDoc();
+      const bytes = await exportGpkg(this.state.planDoc);
+      const outName = this.state.planFileName ?? 'detaljplan.gpkg';
+      const saved = await saveBinaryFile(bytes, outName, 'GeoPackage (.gpkg)', '.gpkg');
+      if (saved) {
+        this.state.planFileName = outName;
+        this.state.savedAt = formatTimeHHMM(new Date());
+        this.state.feedback = { kind: 'ok', message: I18N_SV.step1.saveSuccess };
+        void savePlanDraft({
+          planGpkgBytes: bytes,
+          fileName: outName,
+          savedAt: new Date().toISOString(),
+        });
+        this.render();
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.state.feedback = {
+        kind: 'err',
+        message: `${I18N_SV.step1.saveErrorPrefix}${msg}`,
+      };
+      this.render();
+    }
+  }
+
+  private selectIssueObjectInController(issue: ValidationIssue | null): void {
+    if (!issue) return;
+    if (issue.x !== null && issue.y !== null) {
+      this.state.viewCenter = { e: issue.x, n: issue.y };
+      this.state.scaleDenominator = Math.min(this.state.scaleDenominator, 500);
+      this.state.cursorCoord = { n: issue.y, e: issue.x };
+    }
+    if (issue.objekt_uuid) {
+      for (const f of this.cadController.graph.faces.values()) {
+        const uid = String(f.properties.objekt_uuid ?? f.properties.plan_uuid ?? '');
+        if (uid === issue.objekt_uuid) {
+          this.cadController.setSelection({ kind: 'face', id: f.id });
+          return;
+        }
+      }
+      for (const e of this.cadController.graph.edges.values()) {
+        if (String(e.properties.objekt_uuid ?? '') === issue.objekt_uuid) {
+          this.cadController.setSelection({ kind: 'edge', id: e.id });
+          return;
+        }
+      }
+      for (const pt of this.cadController.graph.points.values()) {
+        if (String(pt.properties.objekt_uuid ?? '') === issue.objekt_uuid) {
+          this.cadController.setSelection({ kind: 'point', id: pt.id });
+          return;
+        }
+      }
+      for (const af of this.cadController.graph.adminFeatures.values()) {
+        if (String(af.properties.objekt_uuid ?? '') === issue.objekt_uuid) {
+          this.cadController.setSelection({ kind: 'admin', id: af.id });
+          return;
+        }
+      }
+    }
+  }
+
+  private applyMetadataPatch(patch: Partial<PlanMetadata>): void {
+    this.state.planMetadata = {
+      ...this.state.planMetadata,
+      ...patch,
+    };
+    for (const face of this.cadController.graph.faces.values()) {
+      if (face.layer === 'planomrade') {
+        for (const [k, v] of Object.entries(patch)) {
+          if (v !== undefined) {
+            face.properties[k] = v as PropertyScalar;
+          }
+        }
+      }
+    }
+    if (!this.state.planDoc) return;
+    const planLayer = this.state.planDoc.layers.planomrade;
+    if (!planLayer || planLayer.features.length === 0) return;
+    const props = planLayer.features[0].properties as Record<string, PropertyScalar>;
+    for (const [k, v] of Object.entries(patch)) {
+      if (v !== undefined) {
+        props[k] = v as PropertyScalar;
+      }
+    }
+  }
+
+  private renderReference1500Png(): string {
+    const pxPerMm = 150.0 / 25.4;
+    const widthPx = 2280;
+    const heightPx = 2430;
+    const canvas = document.createElement('canvas');
+    canvas.width = widthPx;
+    canvas.height = heightPx;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+
+    const emptyLayers: PlanLayersMap = {
+      planomrade: [],
+      anvandningsomrade: [],
+      egenskapsomrade: [],
+      egenskapslinje: [],
+      egenskapspunkt: [],
+      administrativ_bestammelse: [],
+      planbestammelser: [],
+      illustration_yta: [],
+      illustration_linje: [],
+      illustration_punkt: [],
+      byggratt_3d: [],
+    };
+    const planLayers = this.state.planDoc
+      ? gpkgLayersToEngineLayers(this.state.planDoc.layers)
+      : emptyLayers;
+    const bounds = computePlanBounds(planLayers);
+    const baseE = bounds ? 0.5 * (bounds[0] + bounds[2]) : this.state.viewCenter.e;
+    const baseN = bounds ? 0.5 * (bounds[1] + bounds[3]) : this.state.viewCenter.n;
+
+    // Match reference/provtryck/karta_1_500.png (crop x=60..2340, y=60..2490 of B2 150 dpi)
+    const cropCenterXMm = 1200.0 / pxPerMm;
+    const cropCenterYMm = 1275.0 / pxPerMm;
+    const centerE = baseE + (cropCenterXMm - 203.0) * 0.5;
+    const centerN = baseN - (cropCenterYMm - 217.0) * 0.5;
+
+    const gkItems: GrundkartaLayerRenderItem[] = [];
+    if (this.state.grundkartaDoc) {
+      for (const lState of this.state.grundkartaLayers) {
+        const raw = this.state.grundkartaDoc.layers[lState.tableName];
+        if (!raw) continue;
+        gkItems.push({
+          tableName: lState.tableName,
+          visible: lState.visible,
+          opacity: lState.opacity,
+          features: gpkgLayersToEngineLayers({ planomrade: raw }).planomrade,
+        });
+      }
+    }
+
+    const painter = new CanvasBackend(ctx, pxPerMm);
+    renderMapToPainter(
+      painter,
+      {
+        planLayers,
+        grundkartaLayers: gkItems,
+        profileId: 'stockholm_stil',
+        showGrid: true,
+        showGridLabels: false,
+        showPlanLabels: true,
+        showGrundkartaLabels: true,
+      },
+      {
+        boxMm: [0, 0, widthPx / pxPerMm, heightPx / pxPerMm],
+        centerE,
+        centerN,
+        scale: 500,
+        originE: baseE,
+        originN: baseN,
+        fs: 1.0,
+      },
+    );
+    return canvas.toDataURL('image/png');
+  }
+
+  public destroy(): void {
+    if (this.draftSaveTimer !== null) {
+      window.clearTimeout(this.draftSaveTimer);
+      this.draftSaveTimer = null;
+    }
+    if (this.cleanupActiveStep) {
+      this.cleanupActiveStep();
+      this.cleanupActiveStep = null;
+    }
+    window.removeEventListener('keydown', this.handleKeyDownBound);
+    window.removeEventListener('pagehide', this.handlePageHideBound);
+    window.removeEventListener('beforeunload', this.handlePageHideBound);
+  }
+
+  public showFatalError(message: string): void {
+    this.state.feedback = { kind: 'err', message: `${I18N_SV.errorBoundaryTitle}: ${message}` };
+    this.render();
+  }
+
+  private updateStatusCoords(n: number, e: number): void {
+    this.state.cursorCoord = { n, e };
+    if (this.coordNEl) {
+      this.coordNEl.textContent = `${I18N_SV.status.northPrefix}${formatera(n, 1)}`;
+    }
+    if (this.coordEEl) {
+      this.coordEEl.textContent = `${I18N_SV.status.eastPrefix}${formatera(e, 1)}`;
+    }
+  }
+
+  private updateStatusScale(scaleDenominator: number): void {
+    if (this.scaleEl) {
+      this.scaleEl.textContent = `${I18N_SV.status.scalePrefix}${Math.round(scaleDenominator)}`;
+    }
+  }
+
+  private renderPlaceholderStep(
+    railEl: HTMLElement,
+    stageEl: HTMLElement,
+    panelEl: HTMLElement,
+    stepNum: StepId,
+  ): void {
+    railEl.replaceChildren();
+    stageEl.replaceChildren();
+    panelEl.replaceChildren();
+
+    const stepInfo = I18N_SV.steps.find((s) => s.id === stepNum);
+    const card = document.createElement('section');
+    card.className = 'pv-card';
+    const title = document.createElement('h2');
+    title.className = 'pv-card-title';
+    title.textContent = stepInfo
+      ? stepInfo.fullLabel
+      : `${I18N_SV.placeholderStep.headingPrefix}${stepNum}`;
+    const body = document.createElement('p');
+    body.className = 'pv-muted';
+    body.textContent = I18N_SV.placeholderStep.body;
+    card.append(title, body);
+    stageEl.appendChild(card);
+  }
+
+  private renderAboutModal(): HTMLElement {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'pv-modal-backdrop';
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    backdrop.setAttribute('aria-labelledby', 'om-planverktyget-title');
+    backdrop.setAttribute('data-testid', 'om-planverktyget-modal');
+
+    backdrop.addEventListener('click', (ev) => {
+      if (ev.target === backdrop) {
+        this.state.isOmModalOpen = false;
+        this.render();
+      }
+    });
+
+    const modal = document.createElement('div');
+    modal.className = 'pv-modal';
+
+    const header = document.createElement('div');
+    header.className = 'pv-modal-header';
+
+    const title = document.createElement('h2');
+    title.id = 'om-planverktyget-title';
+    title.className = 'pv-modal-title';
+    title.textContent = I18N_SV.aboutModal.title;
+
+    const closeIconBtn = document.createElement('button');
+    closeIconBtn.type = 'button';
+    closeIconBtn.className = 'pv-btn pv-btn-sm';
+    closeIconBtn.setAttribute('aria-label', I18N_SV.aboutModal.close);
+    closeIconBtn.appendChild(makeIcon(X));
+    closeIconBtn.addEventListener('click', () => {
+      this.state.isOmModalOpen = false;
+      this.render();
+    });
+
+    header.append(title, closeIconBtn);
+
+    const body = document.createElement('div');
+    body.className = 'pv-modal-body';
+
+    const desc = document.createElement('p');
+    desc.className = 'pv-muted';
+    desc.textContent = I18N_SV.aboutModal.description;
+
+    const licP = document.createElement('p');
+    licP.style.margin = '0';
+    const licStrong = document.createElement('strong');
+    licStrong.textContent = `${I18N_SV.aboutModal.licenseLabel} `;
+    licP.append(licStrong, document.createTextNode(I18N_SV.aboutModal.licenseValue));
+
+    const srcP = document.createElement('p');
+    srcP.style.margin = '0';
+    const srcStrong = document.createElement('strong');
+    srcStrong.textContent = `${I18N_SV.aboutModal.sourceLabel} `;
+    const srcSpan = document.createElement('span');
+    srcSpan.className = 'pv-link-text';
+    srcSpan.textContent = I18N_SV.aboutModal.sourceUrl;
+    srcP.append(
+      srcStrong,
+      srcSpan,
+      document.createTextNode(
+        ` (${I18N_SV.aboutModal.flodenLabel} ${I18N_SV.aboutModal.flodenUrl} ${I18N_SV.aboutModal.otidLabel} ${I18N_SV.aboutModal.otidUrl})`,
+      ),
+    );
+
+    const catP = document.createElement('p');
+    catP.style.margin = '0';
+    catP.textContent = I18N_SV.aboutModal.catalogAttribution;
+
+    const fontP = document.createElement('p');
+    fontP.className = 'pv-muted';
+    fontP.textContent = I18N_SV.aboutModal.fontNotice;
+
+    body.append(desc, licP, srcP, catP, fontP);
+
+    const footer = document.createElement('div');
+    footer.className = 'pv-modal-footer';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'pv-btn pv-btn-primary';
+    closeBtn.textContent = I18N_SV.aboutModal.close;
+    closeBtn.addEventListener('click', () => {
+      this.state.isOmModalOpen = false;
+      this.render();
+    });
+    footer.appendChild(closeBtn);
+
+    modal.append(header, body, footer);
+    backdrop.appendChild(modal);
+    return backdrop;
+  }
+
+  public render(): void {
+    if (this.cleanupActiveStep) {
+      this.cleanupActiveStep();
+      this.cleanupActiveStep = null;
+    }
+
+    const shell = document.createElement('div');
+    shell.className = 'pv-shell';
+
+    // Top 5-step header bar
+    const header = document.createElement('header');
+    header.className = 'pv-header';
+
+    const brand = document.createElement('div');
+    brand.className = 'pv-brand';
+    const brandTitle = document.createElement('h1');
+    brandTitle.className = 'pv-brand-title';
+    brandTitle.textContent = I18N_SV.appName;
+    const brandSub = document.createElement('span');
+    brandSub.className = 'pv-brand-sub';
+    brandSub.textContent = I18N_SV.appSubtitle;
+    brand.append(brandTitle, brandSub);
+
+    const nav = document.createElement('nav');
+    nav.className = 'pv-steps';
+    nav.setAttribute('aria-label', 'Arbetssteg');
+
+    for (const step of I18N_SV.steps) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className =
+        step.id === this.state.activeStep ? 'pv-step-btn is-active' : 'pv-step-btn';
+      if (step.id === this.state.activeStep) {
+        btn.setAttribute('aria-current', 'step');
+      }
+      btn.setAttribute('data-step', String(step.id));
+
+      const numSpan = document.createElement('span');
+      numSpan.className = 'pv-step-num';
+      numSpan.textContent = step.num;
+
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = step.label;
+
+      btn.append(numSpan, labelSpan);
+      btn.addEventListener('click', () => {
+        this.state.activeStep = step.id;
+        this.render();
+      });
+      nav.appendChild(btn);
+    }
+
+    const headerActions = document.createElement('div');
+    headerActions.className = 'pv-header-actions';
+    const headerHelpBtn = document.createElement('button');
+    headerHelpBtn.type = 'button';
+    headerHelpBtn.className = 'pv-btn pv-btn-sm';
+    headerHelpBtn.setAttribute('data-testid', 'help-btn');
+    headerHelpBtn.setAttribute('aria-label', I18N_SV.status.helpButtonAria);
+    headerHelpBtn.append(makeIcon(HelpCircle), document.createTextNode('?'));
+    headerHelpBtn.addEventListener('click', () => {
+      this.state.isHelpModalOpen = true;
+      this.state.isOmModalOpen = false;
+      this.render();
+    });
+    headerActions.appendChild(headerHelpBtn);
+
+    header.append(brand, nav, headerActions);
+
+    // Main workspace
+    const workspace = document.createElement('main');
+    workspace.className = 'pv-workspace';
+
+    const railEl = document.createElement('aside');
+    railEl.className = 'pv-tool-rail';
+    railEl.setAttribute('aria-label', 'Verktygslist');
+
+    const stageEl = document.createElement('section');
+    stageEl.className = 'pv-stage';
+    stageEl.setAttribute('aria-label', 'Arbetsyta');
+
+    const panelEl = document.createElement('aside');
+    panelEl.className = 'pv-panel';
+    panelEl.setAttribute('aria-label', 'Egenskaper');
+
+    if (this.state.activeStep === 1) {
+      this.cleanupActiveStep = renderStep1Underlag(
+        railEl,
+        stageEl,
+        panelEl,
+        {
+          planDoc: this.state.planDoc,
+          planFileName: this.state.planFileName,
+          grundkartaDoc: this.state.grundkartaDoc,
+          grundkartaFileName: this.state.grundkartaFileName,
+          grundkartaLayers: this.state.grundkartaLayers,
+          collapsedGkGroups: this.state.collapsedGkGroups,
+          viewCenter: this.state.viewCenter,
+          viewOrigin: this.state.viewOrigin,
+          scaleDenominator: this.state.scaleDenominator,
+          crs: this.state.crs,
+          feedback: this.state.feedback,
+        },
+        {
+          onCreateNewPlan: () => {
+            this.createNewEmptyPlan();
+          },
+          onPlanLoaded: (doc, fileName, rawBytes) => {
+            this.state.planDoc = doc;
+            this.state.planFileName = fileName;
+            this.state.focusedIssue = null;
+            this.state.pendingDraft = null;
+            const crs = getDocumentCrsString(doc);
+            if (crs) this.state.crs = crs;
+
+            const bounds = computePlanBounds(gpkgLayersToEngineLayers(doc.layers));
+            if (bounds) {
+              const cx = 0.5 * (bounds[0] + bounds[2]);
+              const cy = 0.5 * (bounds[1] + bounds[3]);
+              this.state.viewCenter = { e: cx, n: cy };
+              this.state.viewOrigin = { e: cx, n: cy };
+              this.state.cursorCoord = { n: cy, e: cx };
+            }
+            this.rebuildControllerFromPlanDoc(doc);
+
+            const now = formatTimeHHMM(new Date());
+            this.state.savedAt = now;
+            this.state.feedback = {
+              kind: 'ok',
+              message: `${I18N_SV.step1.projectLoaded}: ${fileName}`,
+            };
+            void savePlanDraft({
+              planGpkgBytes: rawBytes,
+              fileName,
+              savedAt: new Date().toISOString(),
+              crs: this.state.crs,
+              planMeta: { ...(this.state.planMetadata as unknown as Record<string, string | number | null>) },
+              sheetConfig: { ...(this.state.sheetConfig as unknown as Record<string, unknown>) },
+              sheetDisplayOptions: { ...(this.state.sheetDisplayOptions as Record<string, string | boolean | undefined>) },
+            });
+            this.render();
+          },
+          onPlanSaved: (fileName, savedBytes) => {
+            this.state.planFileName = fileName;
+            this.state.savedAt = formatTimeHHMM(new Date());
+            void savePlanDraft({
+              planGpkgBytes: savedBytes,
+              fileName,
+              savedAt: new Date().toISOString(),
+              crs: this.state.crs,
+              planMeta: { ...(this.state.planMetadata as unknown as Record<string, string | number | null>) },
+              sheetConfig: { ...(this.state.sheetConfig as unknown as Record<string, unknown>) },
+              sheetDisplayOptions: { ...(this.state.sheetDisplayOptions as Record<string, string | boolean | undefined>) },
+            });
+            this.render();
+          },
+          onGrundkartaLoaded: (doc, fileName, rawBytes) => {
+            this.state.grundkartaDoc = doc;
+            this.state.grundkartaFileName = fileName;
+            const summary = getLayerSummary(doc);
+            this.state.grundkartaLayers = summary.map((item) => ({
+              tableName: item.tableName,
+              label: getSwedishLayerLabel(item.tableName),
+              featureCount: item.count,
+              visible: true,
+              opacity: 1.0,
+            }));
+            this.gkSnapDirty = true;
+
+            if (!this.state.planDoc) {
+              let minX = Infinity;
+              let minY = Infinity;
+              let maxX = -Infinity;
+              let maxY = -Infinity;
+              for (const raw of Object.values(doc.layers)) {
+                if (raw.minX !== null && raw.minX < minX) minX = raw.minX;
+                if (raw.minY !== null && raw.minY < minY) minY = raw.minY;
+                if (raw.maxX !== null && raw.maxX > maxX) maxX = raw.maxX;
+                if (raw.maxY !== null && raw.maxY > maxY) maxY = raw.maxY;
+              }
+              if (Number.isFinite(minX) && Number.isFinite(minY)) {
+                const cx = 0.5 * (minX + maxX);
+                const cy = 0.5 * (minY + maxY);
+                this.state.viewCenter = { e: cx, n: cy };
+                this.state.viewOrigin = { e: cx, n: cy };
+                this.state.cursorCoord = { n: cy, e: cx };
+              }
+            }
+
+            this.state.feedback = {
+              kind: 'ok',
+              message: `${I18N_SV.step1.grundkartaLoaded}: ${fileName}`,
+            };
+            void saveGrundkartaCache({
+              grundkartaGpkgBytes: rawBytes,
+              fileName,
+              layerVisibility: Object.fromEntries(
+                this.state.grundkartaLayers.map((l) => [l.tableName, l.visible]),
+              ),
+              savedAt: new Date().toISOString(),
+            });
+            this.render();
+          },
+          onFeedback: (feedback) => {
+            this.state.feedback = feedback;
+            this.render();
+          },
+          onViewChanged: (centerE, centerN, scaleDenominator) => {
+            this.state.viewCenter = { e: centerE, n: centerN };
+            this.state.scaleDenominator = scaleDenominator;
+            this.updateStatusScale(scaleDenominator);
+          },
+          onCrsChanged: (crs) => {
+            this.state.crs = crs;
+            this.applyMetadataPatch({ crs_plan: crs });
+            this.scheduleDraftSave();
+            this.render();
+          },
+          onCursorMoved: (n, e) => {
+            this.updateStatusCoords(n, e);
+          },
+          onGrundkartaLayersChanged: () => {
+            // Layer state mutated in place and canvas redrawn; nothing else required
+          },
+        },
+      );
+    } else if (this.state.activeStep === 2) {
+      if (this.gkSnapDirty) {
+        this.gkSnapDirty = false;
+        this.cadController.setGrundkartaFeatures(this.collectGrundkartaFeatures());
+      }
+      const gkItems = buildGrundkartaItemsForSheet(
+        this.state.grundkartaDoc,
+        this.state.grundkartaLayers,
+      );
+      this.cleanupActiveStep = renderStep2Rita(
+        railEl,
+        stageEl,
+        panelEl,
+        {
+          controller: this.cadController,
+          metadata: this.state.planMetadata,
+          planFileName: this.state.planFileName,
+          grundkartaLayers: gkItems,
+          grundkartaLayerStates: this.state.grundkartaLayers,
+          collapsedGkGroups: this.state.collapsedGkGroups,
+          viewCenter: this.state.viewCenter,
+          viewOrigin: this.state.viewOrigin,
+          scaleDenominator: this.state.scaleDenominator,
+          crs: this.state.crs,
+          highlightPoint:
+            this.state.focusedIssue &&
+            this.state.focusedIssue.x !== null &&
+            this.state.focusedIssue.y !== null
+              ? {
+                  x: this.state.focusedIssue.x,
+                  y: this.state.focusedIssue.y,
+                  severity:
+                    this.state.focusedIssue.severity === 'ERROR'
+                      ? 'error'
+                      : this.state.focusedIssue.severity === 'WARNING'
+                        ? 'warning'
+                        : 'info',
+                }
+              : null,
+          feedback: this.state.feedback,
+          isModalOpen: () => this.state.isOmModalOpen || this.state.isHelpModalOpen,
+        },
+        {
+          onGraphMutated: () => {
+            this.state.focusedIssue = null;
+            const layers = this.syncControllerToPlanDoc();
+            this.scheduleDraftSave();
+            return layers;
+          },
+          onMetadataChanged: (patch) => {
+            this.applyMetadataPatch(patch);
+            this.syncControllerToPlanDoc();
+            this.scheduleDraftSave();
+          },
+          onNewPlan: () => {
+            this.createNewEmptyPlan();
+          },
+          onSavePlan: () => this.saveCurrentPlan(),
+          onCrsChanged: (crs) => {
+            this.state.crs = crs;
+            this.applyMetadataPatch({ crs_plan: crs });
+            this.syncControllerToPlanDoc();
+            this.scheduleDraftSave();
+            this.render();
+          },
+          onViewChanged: (centerE, centerN, scaleDenominator) => {
+            this.state.viewCenter = { e: centerE, n: centerN };
+            this.state.scaleDenominator = scaleDenominator;
+            this.updateStatusScale(scaleDenominator);
+          },
+          onCursorMoved: (n, e) => {
+            this.updateStatusCoords(n, e);
+          },
+          getLatestLayers: () =>
+            this.state.planDoc
+              ? gpkgLayersToEngineLayers(this.state.planDoc.layers)
+              : emptyPlanLayersMap(),
+        },
+      );
+    } else if (this.state.activeStep === 3) {
+      const planLayers = this.state.planDoc
+        ? gpkgLayersToEngineLayers(this.state.planDoc.layers)
+        : emptyPlanLayersMap();
+      const gkItems = buildGrundkartaItemsForSheet(
+        this.state.grundkartaDoc,
+        this.state.grundkartaLayers,
+      );
+      this.cleanupActiveStep = renderStep3Granska(
+        railEl,
+        stageEl,
+        panelEl,
+        {
+          planLayers,
+          grundkartaLayers: gkItems,
+          planFileName: this.state.planFileName,
+          crs: this.state.crs,
+          viewCenter: this.state.viewCenter,
+          viewOrigin: this.state.viewOrigin,
+          scaleDenominator: this.state.scaleDenominator,
+          focusedIssue: this.state.focusedIssue,
+        },
+        {
+          onFocusIssue: (issue) => {
+            this.state.focusedIssue = issue;
+            if (issue.x !== null && issue.y !== null) {
+              this.state.viewCenter = { e: issue.x, n: issue.y };
+              this.updateStatusCoords(issue.y, issue.x);
+            }
+          },
+          onOpenInEditor: (issue) => {
+            this.state.focusedIssue = issue;
+            this.selectIssueObjectInController(issue);
+            this.state.activeStep = 2;
+            this.render();
+          },
+          onGoToBlad: () => {
+            this.state.activeStep = 4;
+            this.render();
+          },
+          onRevalidate: () => {
+            this.render();
+          },
+        },
+      );
+    } else if (this.state.activeStep === 4) {
+      this.cleanupActiveStep = renderStep4Blad(
+        railEl,
+        stageEl,
+        panelEl,
+        {
+          planDoc: this.state.planDoc,
+          planFileName: this.state.planFileName,
+          grundkartaDoc: this.state.grundkartaDoc,
+          grundkartaLayers: this.state.grundkartaLayers,
+          sheetConfig: this.state.sheetConfig,
+          displayOptions: this.state.sheetDisplayOptions,
+          feedback: this.state.feedback,
+          activeTab: this.state.step4Tab,
+          illustrationStyleId: this.state.illustrationStyleId,
+          volumeStyleId: this.state.volumeStyleId,
+          volumeCameraPreset: this.state.volumeCameraPreset,
+          solstudieDates: this.state.solstudieDates,
+          solstudieHours: this.state.solstudieHours,
+          solstudieOverrides: this.state.solstudieOverrides,
+        },
+        {
+          onSheetConfigChanged: (next) => {
+            this.state.sheetConfig = next;
+            this.scheduleDraftSave();
+          },
+          onMetadataChanged: (patch) => {
+            this.applyMetadataPatch(patch);
+            this.scheduleDraftSave();
+          },
+          onDisplayOptionsChanged: (patch) => {
+            this.state.sheetDisplayOptions = {
+              ...this.state.sheetDisplayOptions,
+              ...patch,
+            };
+            this.scheduleDraftSave();
+          },
+          onFeedback: (feedback) => {
+            this.state.feedback = feedback;
+            this.render();
+          },
+          onTabChanged: (tab) => {
+            this.state.step4Tab = tab;
+          },
+          onIllustrationStyleChanged: (sid) => {
+            this.state.illustrationStyleId = sid;
+          },
+          onVolumeStyleChanged: (sid) => {
+            this.state.volumeStyleId = sid;
+          },
+          onVolumeCameraChanged: (preset) => {
+            this.state.volumeCameraPreset = preset;
+          },
+          onSolstudieDatesChanged: (dates) => {
+            this.state.solstudieDates = [...dates];
+          },
+          onSolstudieHoursChanged: (hours) => {
+            this.state.solstudieHours = [...hours];
+          },
+          onSolstudieOverridesChanged: (overrides) => {
+            this.state.solstudieOverrides = {
+              defaultExistingHeightM: overrides.defaultExistingHeightM,
+              buildingHeightById: { ...overrides.buildingHeightById },
+              demolishedBuildingIds: [...overrides.demolishedBuildingIds],
+            };
+            void saveSolstudieOverrides(this.state.solstudieOverrides).catch(() => {});
+          },
+        },
+      );
+    } else if (this.state.activeStep === 5) {
+      this.cleanupActiveStep = renderStep5Leverera(
+        railEl,
+        stageEl,
+        panelEl,
+        {
+          planDoc: this.state.planDoc,
+          planFileName: this.state.planFileName,
+          crs: this.state.crs,
+          grundkartaDoc: this.state.grundkartaDoc,
+          grundkartaFileName: this.state.grundkartaFileName,
+          grundkartaLayers: this.state.grundkartaLayers,
+          sheetConfig: this.state.sheetConfig,
+          displayOptions: this.state.sheetDisplayOptions,
+          illustrationStyleId: this.state.illustrationStyleId,
+          volumeStyleId: this.state.volumeStyleId,
+          solstudieDates: this.state.solstudieDates,
+          solstudieHours: this.state.solstudieHours,
+          solstudieOverrides: this.state.solstudieOverrides,
+          feedback: this.state.feedback,
+        },
+        {
+          onGoToGranska: () => {
+            this.state.activeStep = 3;
+            this.render();
+          },
+          onFeedback: (feedback) => {
+            this.state.feedback = feedback;
+            this.render();
+          },
+          onPlanSaved: (fileName, savedBytes) => {
+            this.state.planFileName = fileName;
+            this.updateStatusSaved(formatTimeHHMM(new Date()));
+            void savePlanDraft({
+              planGpkgBytes: savedBytes,
+              fileName,
+              savedAt: new Date().toISOString(),
+              crs: this.state.crs,
+              planMeta: { ...(this.state.planMetadata as unknown as Record<string, string | number | null>) },
+              sheetConfig: { ...(this.state.sheetConfig as unknown as Record<string, unknown>) },
+              sheetDisplayOptions: { ...(this.state.sheetDisplayOptions as Record<string, string | boolean | undefined>) },
+            });
+          },
+        },
+      );
+    } else {
+      this.renderPlaceholderStep(railEl, stageEl, panelEl, this.state.activeStep);
+    }
+
+    workspace.append(railEl, stageEl, panelEl);
+
+    // Bottom status bar
+    const statusBar = document.createElement('footer');
+    statusBar.className = 'pv-statusbar';
+
+    const statusLeft = document.createElement('div');
+    statusLeft.className = 'pv-status-left';
+
+    const coordN = document.createElement('span');
+    coordN.className = 'pv-status-item';
+    coordN.setAttribute('data-testid', 'status-coord-n');
+    coordN.textContent = this.state.cursorCoord
+      ? `${I18N_SV.status.northPrefix}${formatera(this.state.cursorCoord.n, 1)}`
+      : `${I18N_SV.status.northPrefix}—`;
+    this.coordNEl = coordN;
+
+    const coordE = document.createElement('span');
+    coordE.className = 'pv-status-item';
+    coordE.setAttribute('data-testid', 'status-coord-e');
+    coordE.textContent = this.state.cursorCoord
+      ? `${I18N_SV.status.eastPrefix}${formatera(this.state.cursorCoord.e, 1)}`
+      : `${I18N_SV.status.eastPrefix}—`;
+    this.coordEEl = coordE;
+
+    const scaleEl = document.createElement('span');
+    scaleEl.className = 'pv-status-item';
+    scaleEl.setAttribute('data-testid', 'status-scale');
+    scaleEl.textContent = `${I18N_SV.status.scalePrefix}${Math.round(this.state.scaleDenominator)}`;
+    this.scaleEl = scaleEl;
+
+    const crsEl = document.createElement('span');
+    crsEl.className = 'pv-status-item';
+    crsEl.setAttribute('data-testid', 'status-crs');
+    crsEl.textContent = this.state.crs;
+
+    statusLeft.append(coordN, coordE, scaleEl, crsEl);
+
+    const statusRight = document.createElement('div');
+    statusRight.className = 'pv-status-right';
+
+    const savedEl = document.createElement('span');
+    savedEl.className = 'pv-status-item';
+    savedEl.setAttribute('data-testid', 'status-saved');
+    savedEl.textContent = this.state.savedAt
+      ? `${I18N_SV.status.savedPrefix}${this.state.savedAt}`
+      : I18N_SV.status.notSaved;
+    this.savedEl = savedEl;
+
+    const omBtn = document.createElement('button');
+    omBtn.type = 'button';
+    omBtn.className = 'pv-btn pv-btn-sm';
+    omBtn.setAttribute('data-testid', 'om-planverktyget-btn');
+    omBtn.textContent = I18N_SV.status.aboutButton;
+    omBtn.addEventListener('click', () => {
+      this.state.isOmModalOpen = true;
+      this.state.isHelpModalOpen = false;
+      this.render();
+    });
+
+    statusRight.append(savedEl, omBtn);
+    statusBar.append(statusLeft, statusRight);
+
+    const draftBanner = this.state.pendingDraft ? this.renderDraftRecoveryBanner(this.state.pendingDraft) : null;
+    if (draftBanner) {
+      shell.append(header, draftBanner, workspace, statusBar);
+    } else {
+      shell.append(header, workspace, statusBar);
+    }
+    if (this.state.isOmModalOpen) {
+      shell.appendChild(this.renderAboutModal());
+    }
+    if (this.state.isHelpModalOpen) {
+      shell.appendChild(
+        renderHelpModal(
+          this.state.activeStep,
+          () => {
+            this.state.isHelpModalOpen = false;
+            this.render();
+          },
+          () => {
+            this.state.isHelpModalOpen = false;
+            this.state.isOmModalOpen = true;
+            this.render();
+          },
+        ),
+      );
+    }
+
+    this.root.replaceChildren(shell);
+  }
+
+  private renderDraftRecoveryBanner(draft: PlanDraftRecord): HTMLElement {
+    const banner = document.createElement('div');
+    banner.className = 'pv-draft-banner';
+    banner.setAttribute('role', 'region');
+    banner.setAttribute('aria-label', I18N_SV.draftRecovery.titlePrefix);
+    banner.setAttribute('data-testid', 'draft-recovery-banner');
+
+    const dt = new Date(draft.savedAt);
+    const timeLabel = Number.isFinite(dt.getTime()) ? formatTimeHHMM(dt) : '';
+    const nameLabel = draft.fileName || 'ny_detaljplan.gpkg';
+    const text = document.createElement('span');
+    text.textContent = `${I18N_SV.draftRecovery.titlePrefix}: ${nameLabel}${timeLabel ? ` (sparat ${timeLabel})` : ''}. Vill du återställa arbetet?`;
+
+    const actions = document.createElement('div');
+    actions.className = 'pv-draft-banner-actions';
+
+    const restoreBtn = document.createElement('button');
+    restoreBtn.type = 'button';
+    restoreBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
+    restoreBtn.setAttribute('data-testid', 'restore-draft-btn');
+    restoreBtn.textContent = I18N_SV.draftRecovery.restoreBtn;
+    restoreBtn.addEventListener('click', () => {
+      void this.restorePendingDraft();
+    });
+
+    const discardBtn = document.createElement('button');
+    discardBtn.type = 'button';
+    discardBtn.className = 'pv-btn pv-btn-sm';
+    discardBtn.setAttribute('data-testid', 'discard-draft-btn');
+    discardBtn.textContent = I18N_SV.draftRecovery.discardBtn;
+    discardBtn.addEventListener('click', () => {
+      void this.discardPendingDraft();
+    });
+
+    actions.append(restoreBtn, discardBtn);
+    banner.append(text, actions);
+    return banner;
+  }
+}

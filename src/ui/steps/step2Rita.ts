@@ -1,0 +1,2078 @@
+import {
+  Check,
+  ChevronDown,
+  Compass,
+  createElement,
+  Crosshair,
+  FilePlus2,
+  Layers,
+  Magnet,
+  Maximize2,
+  Redo2,
+  Save,
+  SlidersHorizontal,
+  Undo2,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide';
+import {
+  chooseBestScale,
+  formatera,
+  GRID_STEP_OPTIONS_M,
+  OSNAP_TOGGLE_MODES,
+  POLAR_STEP_OPTIONS,
+  SNAP_MODE_LABELS_SV,
+  STANDARD_SCALES,
+  SWEREF99_ZONER,
+  type BoundaryRole,
+  type Coord2D,
+  type FaceLayerName,
+  type PlanLayersMap,
+  type PlanMetadata,
+  type PolarStepDeg,
+  type SnapMode,
+} from '../../engine';
+import { CanvasBackend } from '../../render/canvasBackend';
+import {
+  computePlanBounds,
+  paperMmToWorld,
+  renderMapToPainter,
+  worldToPaperMm,
+  type CadOverlayBoundaryEdge,
+  type CadOverlayInput,
+  type CadOverlayVertexHandle,
+  type GrundkartaLayerRenderItem,
+  type MapViewport,
+} from '../../render/mapView';
+import { I18N_SV } from '../i18n-sv';
+import {
+  createDefaultPlanLayerVisibility,
+  renderGrundkartaLayerPanel,
+  renderPlanLayerPanel,
+  type GrundkartaLayerState,
+  type PlanLayerCounts,
+  type PlanLayerVisibility,
+} from '../panels/layerPanel';
+import { renderProvisionPanel } from '../panels/provisionPanel';
+import {
+  CAD_TOOL_HINTS_SV,
+  type ArcSubMode,
+  type CadSelection,
+  type DrawController,
+  type TransformSubMode,
+} from '../tools/drawController';
+import { createNumericInputBar } from '../tools/numericInput';
+import { attachCadShortcuts } from '../tools/shortcuts';
+import { renderToolRail } from '../tools/toolRail';
+import { openToolWheel } from '../tools/toolWheel';
+
+const CSS_PX_PER_MM = 96.0 / 25.4;
+
+function makeIcon(iconNode: Parameters<typeof createElement>[0], size = 15): SVGElement {
+  const el = createElement(iconNode);
+  el.setAttribute('width', String(size));
+  el.setAttribute('height', String(size));
+  el.setAttribute('aria-hidden', 'true');
+  return el;
+}
+
+export interface Step2State {
+  readonly controller: DrawController;
+  readonly metadata: PlanMetadata | null;
+  readonly planFileName: string | null;
+  readonly grundkartaLayers: readonly GrundkartaLayerRenderItem[];
+  readonly grundkartaLayerStates?: GrundkartaLayerState[];
+  readonly collapsedGkGroups?: Set<string>;
+  readonly viewCenter: { e: number; n: number };
+  readonly viewOrigin: { e: number; n: number };
+  readonly scaleDenominator: number;
+  readonly crs: string;
+  readonly highlightPoint?: {
+    readonly x: number;
+    readonly y: number;
+    readonly severity?: 'error' | 'warning' | 'info';
+  } | null;
+  readonly feedback: { readonly kind: 'ok' | 'err'; readonly message: string } | null;
+  readonly isModalOpen?: () => boolean;
+}
+
+export interface Step2Callbacks {
+  readonly onGraphMutated: () => PlanLayersMap;
+  readonly onMetadataChanged: (patch: Partial<PlanMetadata>) => void;
+  readonly onNewPlan: () => void;
+  readonly onSavePlan: () => Promise<void>;
+  readonly onCrsChanged: (crs: string) => void;
+  readonly onViewChanged: (centerE: number, centerN: number, scaleDenominator: number) => void;
+  readonly onCursorMoved: (n: number, e: number) => void;
+  readonly getLatestLayers: () => PlanLayersMap;
+  readonly onGrundkartaLayersChanged?: () => void;
+}
+
+function collectUnboundBoundaryEdges(
+  controller: DrawController,
+): CadOverlayBoundaryEdge[] {
+  const faceBoundEdgeIds = new Set<string>();
+  for (const face of controller.graph.faces.values()) {
+    for (const eid of face.edgeIds) faceBoundEdgeIds.add(eid);
+  }
+  const out: CadOverlayBoundaryEdge[] = [];
+  for (const edge of controller.graph.edges.values()) {
+    if (faceBoundEdgeIds.has(edge.id)) continue;
+    const role = edge.roles.find(
+      (r) =>
+        r === 'planomradesgrans' ||
+        r === 'anvandningsgrans' ||
+        r === 'egenskapsgrans' ||
+        r === 'sekundar_egenskapsgrans',
+    );
+    if (!role) continue;
+    const poly = controller.graph.getEdgePolyline(edge.id);
+    if (poly.length >= 2) {
+      out.push({ points: poly, role });
+    }
+  }
+  return out;
+}
+
+function buildOverlayFromController(
+  controller: DrawController,
+  highlightPoint: Step2State['highlightPoint'],
+  showUnboundBoundaries: boolean,
+): CadOverlayInput {
+  const draft = controller.getDraftState();
+  const sel = controller.getSelection();
+
+  const selectedPolygonRings: Coord2D[][] = [];
+  const selectedLines: Coord2D[][] = [];
+  const selectedPoints: Coord2D[] = [];
+  const editableVertices: CadOverlayVertexHandle[] = [];
+
+  if (sel) {
+    if (sel.kind === 'face') {
+      const face = controller.graph.faces.get(sel.id);
+      if (face) {
+        selectedPolygonRings.push(face.outer, ...face.holes);
+        for (const eid of face.edgeIds) {
+          const poly = controller.graph.getEdgePolyline(eid);
+          for (let i = 0; i < poly.length; i++) {
+            editableVertices.push({
+              coord: poly[i],
+              kind: i === 0 || i === poly.length - 1 ? 'node' : 'vertex',
+            });
+          }
+        }
+      }
+    } else if (sel.kind === 'edge') {
+      const poly = controller.graph.getEdgePolyline(sel.id);
+      if (poly.length >= 2) {
+        selectedLines.push(poly);
+        const edgeObj = controller.graph.edges.get(sel.id);
+        const isArcEdge = Boolean(edgeObj?.properties['arc_json']) && poly.length > 12;
+        if (isArcEdge) {
+          editableVertices.push(
+            { coord: poly[0], kind: 'node' },
+            { coord: poly[Math.floor(poly.length / 2)], kind: 'vertex' },
+            { coord: poly[poly.length - 1], kind: 'node' },
+          );
+        } else {
+          for (let i = 0; i < poly.length; i++) {
+            editableVertices.push({
+              coord: poly[i],
+              kind: i === 0 || i === poly.length - 1 ? 'node' : 'vertex',
+            });
+          }
+        }
+      }
+    } else if (sel.kind === 'node') {
+      const n = controller.graph.nodes.get(sel.id);
+      if (n) {
+        editableVertices.push({ coord: [n.x, n.y], kind: 'node', active: true });
+      }
+    } else if (sel.kind === 'point') {
+      const pt = controller.graph.points.get(sel.id);
+      if (pt) {
+        selectedPoints.push([pt.x, pt.y]);
+      }
+    } else if (sel.kind === 'admin') {
+      const af = controller.graph.adminFeatures.get(sel.id);
+      if (af?.geometry && af.geometry.type === 'MultiPolygon') {
+        for (const poly of af.geometry.coordinates) {
+          for (const ring of poly) {
+            selectedPolygonRings.push(ring.map((c) => [c[0], c[1]]));
+          }
+        }
+      }
+    }
+  } else if (
+    draft.tool === 'move_vertex' ||
+    draft.tool === 'add_vertex' ||
+    draft.tool === 'remove_vertex'
+  ) {
+    for (const n of controller.graph.nodes.values()) {
+      editableVertices.push({ coord: [n.x, n.y], kind: 'node' });
+    }
+  }
+
+  if (draft.offsetPreview && draft.offsetPreview.length >= 2) {
+    selectedLines.push([...draft.offsetPreview]);
+  }
+
+  let previewPolygonRings: Coord2D[][] | undefined;
+  let previewValid: boolean | undefined;
+  const openGaps = draft.magicFillPreview && !draft.magicFillPreview.ok
+    ? draft.magicFillPreview.openGaps
+    : undefined;
+  const looseEnds = draft.magicFillPreview && !draft.magicFillPreview.ok
+    ? draft.magicFillPreview.looseEnds
+    : undefined;
+
+  if (draft.magicFillPreview?.ok) {
+    previewPolygonRings = [draft.magicFillPreview.outer, ...draft.magicFillPreview.holes];
+    previewValid = true;
+  } else if (draft.rectPreview && draft.rectPreview.length >= 3) {
+    previewPolygonRings = [[...draft.rectPreview]];
+    previewValid = true;
+  }
+
+  const previewTarget: Coord2D | null =
+    draft.draftPoints.length > 0 &&
+    draft.tool !== 'measure' &&
+    draft.tool !== 'arc_3pt' &&
+    draft.tool !== 'transform'
+      ? (draft.snapHit?.at ?? draft.otrackHit?.at ?? draft.cursorPoint)
+      : null;
+
+  const smartGuideLines = draft.smartGuide
+    ? [
+        ...draft.smartGuide.guideLines.map((gl) => ({
+          a: gl[0],
+          b: gl[1],
+          kind: draft.smartGuide!.kind,
+        })),
+        ...draft.smartGuide.alignLines.map((al) => ({
+          a: al[0],
+          b: al[1],
+          kind: 'align',
+        })),
+      ]
+    : undefined;
+
+  return {
+    draftPoints:
+      draft.tool === 'measure' || draft.tool === 'arc_3pt' || draft.tool === 'transform'
+        ? []
+        : draft.draftPoints,
+    previewLineTo: previewTarget,
+    previewPolygonRings,
+    previewValid,
+    openGaps,
+    looseEnds,
+    smartGuideLines,
+    unboundBoundaryEdges: showUnboundBoundaries
+      ? collectUnboundBoundaryEdges(controller)
+      : [],
+    // Crisp AutoCAD OSNAP vector symbols & HUD are rendered by drawCadEnhancements
+    snapMarker: null,
+    selectedPolygonRings,
+    selectedLines,
+    selectedPoints,
+    editableVertices,
+    highlightPoint: highlightPoint ?? null,
+  };
+}
+
+const OSNAP_GLYPH_CHAR: Readonly<Record<SnapMode, string>> = {
+  vertex: '□',
+  endpoint: '▢',
+  midpoint: '△',
+  intersection: '×',
+  apparent_intersection: '⊠',
+  center: '⊙',
+  quadrant: '◇',
+  perpendicular: '⊥',
+  parallel: '//',
+  extension: '┄',
+  nearest: '⋈',
+  grid: '+',
+  m2p: '◈',
+};
+
+function drawOsnapSymbol(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  mode: SnapMode,
+  dpr: number,
+): void {
+  const r = 6.5 * dpr;
+  ctx.save();
+  ctx.lineWidth = 2.0 * dpr;
+  ctx.strokeStyle = '#ea580c';
+  ctx.fillStyle = 'rgba(255, 247, 237, 0.92)';
+  ctx.setLineDash([]);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  if (mode === 'vertex' || mode === 'endpoint') {
+    ctx.beginPath();
+    ctx.rect(x - r, y - r, r * 2, r * 2);
+    ctx.fill();
+    ctx.stroke();
+    if (mode === 'endpoint') {
+      ctx.beginPath();
+      ctx.rect(x - r * 0.4, y - r * 0.4, r * 0.8, r * 0.8);
+      ctx.stroke();
+    }
+  } else if (mode === 'midpoint') {
+    ctx.beginPath();
+    ctx.moveTo(x, y - r * 1.15);
+    ctx.lineTo(x + r * 1.08, y + r * 0.85);
+    ctx.lineTo(x - r * 1.08, y + r * 0.85);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (mode === 'intersection') {
+    ctx.beginPath();
+    ctx.moveTo(x - r, y - r);
+    ctx.lineTo(x + r, y + r);
+    ctx.moveTo(x - r, y + r);
+    ctx.lineTo(x + r, y - r);
+    ctx.stroke();
+  } else if (mode === 'apparent_intersection') {
+    ctx.beginPath();
+    ctx.rect(x - r, y - r, r * 2, r * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - r * 0.75, y - r * 0.75);
+    ctx.lineTo(x + r * 0.75, y + r * 0.75);
+    ctx.moveTo(x - r * 0.75, y + r * 0.75);
+    ctx.lineTo(x + r * 0.75, y - r * 0.75);
+    ctx.stroke();
+  } else if (mode === 'center') {
+    ctx.beginPath();
+    ctx.arc(x, y, r * 1.05, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - r * 0.5, y);
+    ctx.lineTo(x + r * 0.5, y);
+    ctx.moveTo(x, y - r * 0.5);
+    ctx.lineTo(x, y + r * 0.5);
+    ctx.stroke();
+  } else if (mode === 'quadrant') {
+    ctx.beginPath();
+    ctx.moveTo(x, y - r * 1.15);
+    ctx.lineTo(x + r * 1.15, y);
+    ctx.lineTo(x, y + r * 1.15);
+    ctx.lineTo(x - r * 1.15, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (mode === 'perpendicular') {
+    ctx.beginPath();
+    ctx.moveTo(x - r, y - r);
+    ctx.lineTo(x - r, y + r);
+    ctx.lineTo(x + r, y + r);
+    ctx.moveTo(x - r, y + r * 0.15);
+    ctx.lineTo(x - r * 0.15, y + r * 0.15);
+    ctx.lineTo(x - r * 0.15, y + r);
+    ctx.stroke();
+  } else if (mode === 'parallel') {
+    ctx.beginPath();
+    ctx.moveTo(x - r * 0.75, y + r);
+    ctx.lineTo(x + r * 0.2, y - r);
+    ctx.moveTo(x - r * 0.1, y + r);
+    ctx.lineTo(x + r * 0.85, y - r);
+    ctx.stroke();
+  } else if (mode === 'nearest') {
+    // Classic AutoCAD hourglass (NEA)
+    ctx.beginPath();
+    ctx.moveTo(x - r, y - r);
+    ctx.lineTo(x + r, y - r);
+    ctx.lineTo(x - r, y + r);
+    ctx.lineTo(x + r, y + r);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (mode === 'extension') {
+    ctx.beginPath();
+    ctx.moveTo(x - r, y);
+    ctx.lineTo(x + r, y);
+    ctx.moveTo(x, y - r);
+    ctx.lineTo(x, y + r);
+    ctx.stroke();
+    ctx.setLineDash([2.5 * dpr, 2.5 * dpr]);
+    ctx.beginPath();
+    ctx.arc(x, y, r * 1.1, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (mode === 'm2p') {
+    ctx.strokeStyle = '#0284c7';
+    ctx.fillStyle = 'rgba(224, 242, 254, 0.94)';
+    ctx.beginPath();
+    ctx.moveTo(x, y - r * 1.15);
+    ctx.lineTo(x + r * 1.15, y);
+    ctx.lineTo(x, y + r * 1.15);
+    ctx.lineTo(x - r * 1.15, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.32, 0, Math.PI * 2);
+    ctx.fillStyle = '#0284c7';
+    ctx.fill();
+  } else {
+    // grid
+    ctx.beginPath();
+    ctx.moveTo(x - r, y);
+    ctx.lineTo(x + r, y);
+    ctx.moveTo(x, y - r);
+    ctx.lineTo(x, y + r);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawRoundedPill(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function drawCadEnhancements(
+  ctx: CanvasRenderingContext2D,
+  canvas: HTMLCanvasElement,
+  vp: MapViewport,
+  dpr: number,
+  controller: DrawController,
+): void {
+  const draft = controller.getDraftState();
+  const pxPerMm = CSS_PX_PER_MM * dpr;
+  const toPx = (pt: readonly [number, number]): [number, number] => {
+    const [xm, ym] = worldToPaperMm(pt[0], pt[1], vp);
+    return [xm * pxPerMm, ym * pxPerMm];
+  };
+
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+  // 1. Polar / Ortho / Shift-lock dashed guide ray
+  if (draft.polarOrtho?.guideLine) {
+    const [a, b] = draft.polarOrtho.guideLine;
+    const [ax, ay] = toPx(a);
+    const [bx, by] = toPx(b);
+    ctx.save();
+    ctx.strokeStyle = draft.polarOrtho.kind === 'ortho' ? '#0284c7' : '#059669';
+    ctx.lineWidth = 1.4 * dpr;
+    ctx.setLineDash([6 * dpr, 4 * dpr]);
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 2. OTRACK reference crosses & tracking lines
+  if (draft.otrackPoints.length > 0) {
+    ctx.save();
+    for (const tp of draft.otrackPoints) {
+      const [px, py] = toPx(tp.pt);
+      const sz = 6 * dpr;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3.6 * dpr;
+      ctx.beginPath();
+      ctx.moveTo(px - sz, py);
+      ctx.lineTo(px + sz, py);
+      ctx.moveTo(px, py - sz);
+      ctx.lineTo(px, py + sz);
+      ctx.stroke();
+      ctx.strokeStyle = '#16a34a';
+      ctx.lineWidth = 1.8 * dpr;
+      ctx.beginPath();
+      ctx.moveTo(px - sz, py);
+      ctx.lineTo(px + sz, py);
+      ctx.moveTo(px, py - sz);
+      ctx.lineTo(px, py + sz);
+      ctx.stroke();
+    }
+    if (draft.otrackHit) {
+      ctx.strokeStyle = '#16a34a';
+      ctx.lineWidth = 1.4 * dpr;
+      ctx.setLineDash([5 * dpr, 4 * dpr]);
+      for (const [ga, gb] of draft.otrackHit.guideLines) {
+        const [ax, ay] = toPx(ga);
+        const [bx, by] = toPx(gb);
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      const [hx, hy] = toPx(draft.otrackHit.at);
+      ctx.strokeStyle = '#15803d';
+      ctx.lineWidth = 2 * dpr;
+      const r = 5.5 * dpr;
+      ctx.beginPath();
+      ctx.moveTo(hx - r, hy - r);
+      ctx.lineTo(hx + r, hy + r);
+      ctx.moveTo(hx - r, hy + r);
+      ctx.lineTo(hx + r, hy - r);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 3. Snap hit guide lines (extension, apparent_intersection, perpendicular, parallel, quadrant)
+  if (draft.snapHit) {
+    const drawGuide = (seg: readonly [Coord2D, Coord2D]): void => {
+      const [ax, ay] = toPx(seg[0]);
+      const [bx, by] = toPx(seg[1]);
+      ctx.save();
+      ctx.strokeStyle = '#ea580c';
+      ctx.lineWidth = 1.3 * dpr;
+      ctx.setLineDash([5 * dpr, 4 * dpr]);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      ctx.restore();
+    };
+    if (draft.snapHit.guideLine) drawGuide(draft.snapHit.guideLine);
+    if (draft.snapHit.secondaryGuideLine) drawGuide(draft.snapHit.secondaryGuideLine);
+  }
+
+  // 4. M2P live guide line & midpoint preview
+  if (draft.m2pState.active && draft.m2pState.firstPoint && draft.cursorPoint) {
+    const [ax, ay] = toPx(draft.m2pState.firstPoint);
+    const [bx, by] = toPx(draft.cursorPoint);
+    ctx.save();
+    ctx.strokeStyle = '#0284c7';
+    ctx.lineWidth = 1.5 * dpr;
+    ctx.setLineDash([5 * dpr, 4 * dpr]);
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+    ctx.restore();
+    if (draft.m2pState.previewMid) {
+      const [mx, my] = toPx(draft.m2pState.previewMid);
+      drawOsnapSymbol(ctx, mx, my, 'm2p', dpr);
+    }
+  }
+
+  // 5. Arc / Circle preview
+  if (draft.tool === 'arc_3pt' && draft.arcPreview) {
+    const arc = draft.arcPreview;
+    ctx.save();
+    ctx.strokeStyle = '#0284c7';
+    ctx.lineWidth = 2.0 * dpr;
+    ctx.beginPath();
+    arc.points.forEach((pt, idx) => {
+      const [px, py] = toPx(pt);
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+    const [cx, cy] = toPx(arc.center);
+    ctx.setLineDash([4 * dpr, 4 * dpr]);
+    ctx.lineWidth = 1.2 * dpr;
+    const [sx, sy] = toPx(arc.points[0]);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(sx, sy);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4 * dpr, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 6. Measure tool live overlay (zero graph mutation)
+  if (draft.tool === 'measure' && draft.measureResult && draft.measureResult.points.length >= 2) {
+    const mr = draft.measureResult;
+    const pxPts = mr.points.map((p) => toPx(p));
+    ctx.save();
+    if (pxPts.length >= 3) {
+      ctx.beginPath();
+      pxPts.forEach(([px, py], idx) => {
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
+      ctx.fill();
+    }
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 2.2 * dpr;
+    ctx.beginPath();
+    pxPts.forEach(([px, py], idx) => {
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+
+    ctx.font = `700 ${11 * dpr}px Arimo, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const seg of mr.segments) {
+      const [ax, ay] = toPx(seg.from);
+      const [bx, by] = toPx(seg.to);
+      if (Math.hypot(bx - ax, by - ay) < 36 * dpr) continue;
+      const mx = 0.5 * (ax + bx);
+      const my = 0.5 * (ay + by);
+      const txt = `${formatera(seg.lengthM, 2)} m`;
+      const tw = ctx.measureText(txt).width + 10 * dpr;
+      const th = 18 * dpr;
+      drawRoundedPill(ctx, mx - tw / 2, my - th / 2, tw, th, 4 * dpr);
+      ctx.fillStyle = 'rgba(255, 251, 235, 0.94)';
+      ctx.fill();
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 1 * dpr;
+      ctx.stroke();
+      ctx.fillStyle = '#92400e';
+      ctx.fillText(txt, mx, my);
+    }
+
+    for (const [px, py] of pxPts) {
+      ctx.beginPath();
+      ctx.arc(px, py, 4 * dpr, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = '#b45309';
+      ctx.lineWidth = 1.8 * dpr;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 7. Transform ghost preview & mirror line
+  if (draft.transformPreview) {
+    ctx.save();
+    ctx.strokeStyle = '#4f46e5';
+    ctx.fillStyle = 'rgba(79, 70, 229, 0.14)';
+    ctx.lineWidth = 1.8 * dpr;
+    ctx.setLineDash([6 * dpr, 4 * dpr]);
+    for (const ring of draft.transformPreview.rings) {
+      if (ring.length < 3) continue;
+      ctx.beginPath();
+      ring.forEach((p, idx) => {
+        const [px, py] = toPx(p);
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    for (const line of draft.transformPreview.lines) {
+      if (line.length < 2) continue;
+      ctx.beginPath();
+      line.forEach((p, idx) => {
+        const [px, py] = toPx(p);
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+    }
+    for (const pt of draft.transformPreview.points) {
+      const [px, py] = toPx(pt);
+      ctx.beginPath();
+      ctx.arc(px, py, 5 * dpr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  if (draft.transformMirrorLine) {
+    const [ax, ay] = toPx(draft.transformMirrorLine[0]);
+    const [bx, by] = toPx(draft.transformMirrorLine[1]);
+    ctx.save();
+    ctx.strokeStyle = '#db2777';
+    ctx.lineWidth = 1.6 * dpr;
+    ctx.setLineDash([7 * dpr, 4 * dpr]);
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 8. AutoCAD OSNAP vector symbol
+  if (draft.snapHit) {
+    const [sx, sy] = toPx(draft.snapHit.at);
+    drawOsnapSymbol(ctx, sx, sy, draft.snapHit.mode, dpr);
+  }
+
+  // 9. Illustrator Live Cursor HUD (Swedish decimal comma via tal.ts)
+  const hud = draft.liveHud;
+  if (hud) {
+    const parts: string[] = [];
+    if (hud.lengthM !== null && hud.lengthM > 1e-4) {
+      parts.push(`${formatera(hud.lengthM, 2)} m`);
+    }
+    if (hud.angleDeg !== null) {
+      parts.push(`${formatera(hud.angleDeg, 1)}°`);
+    }
+    if (hud.snapLabel) {
+      parts.push(hud.snapLabel);
+    }
+    if (hud.extraLabel) {
+      parts.push(hud.extraLabel);
+    }
+    const hudText = parts.join(' · ');
+    canvas.dataset.liveHud = hudText;
+    if (hudText.length > 0) {
+      const [cx, cy] = toPx(hud.at);
+      ctx.save();
+      ctx.font = `600 ${11.5 * dpr}px Arimo, sans-serif`;
+      const padX = 8 * dpr;
+      const boxH = 22 * dpr;
+      const boxW = ctx.measureText(hudText).width + padX * 2;
+      let bx = cx + 14 * dpr;
+      let by = cy - boxH - 12 * dpr;
+      if (bx + boxW > canvas.width - 6 * dpr) {
+        bx = Math.max(6 * dpr, canvas.width - boxW - 6 * dpr);
+      }
+      if (by < 6 * dpr) by = cy + 16 * dpr;
+      bx = Math.max(6 * dpr, Math.min(canvas.width - boxW - 6 * dpr, bx));
+      by = Math.max(6 * dpr, Math.min(canvas.height - boxH - 6 * dpr, by));
+
+      drawRoundedPill(ctx, bx, by, boxW, boxH, 5 * dpr);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.fill();
+      ctx.strokeStyle = draft.snapHit ? '#fb923c' : draft.otrackHit ? '#4ade80' : '#38bdf8';
+      ctx.lineWidth = 1.2 * dpr;
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(hudText, bx + padX, by + boxH * 0.52);
+      ctx.restore();
+    }
+  } else {
+    canvas.dataset.liveHud = '';
+  }
+
+  ctx.restore();
+}
+
+function selectionSignature(sel: CadSelection | null): string {
+  return sel ? `${sel.kind}:${sel.id}` : '';
+}
+
+export function renderStep2Rita(
+  railEl: HTMLElement,
+  stageEl: HTMLElement,
+  panelEl: HTMLElement,
+  state: Step2State,
+  callbacks: Step2Callbacks,
+): () => void {
+  railEl.replaceChildren();
+  stageEl.replaceChildren();
+  panelEl.replaceChildren();
+
+  const { controller } = state;
+  let planLayers = callbacks.onGraphMutated();
+  let lastSyncedRev = controller.getGraphRevision();
+  let lastSelectionSig = selectionSignature(controller.getSelection());
+  let lastMagicFailPoint: Coord2D | null = null;
+  let lastMagicFailGaps: ReadonlyArray<{ distanceM: number }> = [];
+  let closeToolWheel: (() => void) | null = null;
+
+  // 1. Left Tool Rail
+  const rebuildRail = (): void => {
+    renderToolRail(railEl, controller.getTool(), (tool) => {
+      controller.setTool(tool);
+    });
+  };
+  rebuildRail();
+
+  // 2. Center CAD Map Card
+  const mapCard = document.createElement('section');
+  mapCard.className = 'pv-card pv-map-card pv-cad-card';
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'pv-map-toolbar';
+
+  const leftTools = document.createElement('div');
+  leftTools.className = 'pv-map-toolbar-group';
+
+  const undoBtn = document.createElement('button');
+  undoBtn.type = 'button';
+  undoBtn.className = 'pv-btn pv-btn-sm';
+  undoBtn.setAttribute('data-testid', 'cad-undo-btn');
+  undoBtn.title = 'Ångra (Ctrl+Z)';
+  undoBtn.append(makeIcon(Undo2), document.createTextNode('Ångra'));
+  undoBtn.addEventListener('click', () => {
+    controller.undo();
+  });
+
+  const redoBtn = document.createElement('button');
+  redoBtn.type = 'button';
+  redoBtn.className = 'pv-btn pv-btn-sm';
+  redoBtn.setAttribute('data-testid', 'cad-redo-btn');
+  redoBtn.title = 'Gör om (Ctrl+Y)';
+  redoBtn.append(makeIcon(Redo2), document.createTextNode('Gör om'));
+  redoBtn.addEventListener('click', () => {
+    controller.redo();
+  });
+
+  // OSNAP split button + clickable AutoCAD OSNAP settings popover
+  const osnapWrap = document.createElement('div');
+  osnapWrap.className = 'pv-osnap-wrap';
+
+  const snapBtn = document.createElement('button');
+  snapBtn.type = 'button';
+  snapBtn.className = 'pv-btn pv-btn-sm pv-osnap-main-btn';
+  snapBtn.setAttribute('data-testid', 'cad-snap-btn');
+  snapBtn.title = 'Växla objektfästning / OSNAP (F3)';
+  snapBtn.append(makeIcon(Magnet), document.createTextNode('Snäpp'));
+  snapBtn.addEventListener('click', () => {
+    controller.setSnapEnabled(!controller.isSnapEnabled());
+  });
+
+  const osnapCaretBtn = document.createElement('button');
+  osnapCaretBtn.type = 'button';
+  osnapCaretBtn.className = 'pv-btn pv-btn-sm pv-osnap-caret-btn';
+  osnapCaretBtn.setAttribute('data-testid', 'cad-osnap-popover-btn');
+  osnapCaretBtn.setAttribute('aria-label', 'OSNAP-inställningar');
+  osnapCaretBtn.setAttribute('aria-expanded', 'false');
+  osnapCaretBtn.title = 'Öppna OSNAP-inställningar, rutnätssteg och OTRACK';
+  osnapCaretBtn.appendChild(makeIcon(ChevronDown, 13));
+
+  const osnapPopover = document.createElement('div');
+  osnapPopover.className = 'pv-osnap-popover';
+  osnapPopover.setAttribute('role', 'dialog');
+  osnapPopover.setAttribute('aria-label', I18N_SV.step2.osnapHeading);
+  osnapPopover.setAttribute('data-testid', 'cad-osnap-popover');
+  osnapPopover.hidden = true;
+
+  const osnapHeader = document.createElement('div');
+  osnapHeader.className = 'pv-osnap-header';
+  const osnapTitle = document.createElement('span');
+  osnapTitle.className = 'pv-osnap-title';
+  osnapTitle.textContent = I18N_SV.step2.osnapHeading;
+  const osnapQuick = document.createElement('div');
+  osnapQuick.className = 'pv-osnap-quick';
+  const allOnBtn = document.createElement('button');
+  allOnBtn.type = 'button';
+  allOnBtn.className = 'pv-btn pv-btn-sm';
+  allOnBtn.textContent = 'Alla';
+  allOnBtn.addEventListener('click', () => {
+    controller.setSnapModes(OSNAP_TOGGLE_MODES);
+  });
+  const allOffBtn = document.createElement('button');
+  allOffBtn.type = 'button';
+  allOffBtn.className = 'pv-btn pv-btn-sm';
+  allOffBtn.textContent = 'Inga';
+  allOffBtn.addEventListener('click', () => {
+    controller.setSnapModes([]);
+  });
+  osnapQuick.append(allOnBtn, allOffBtn);
+  osnapHeader.append(osnapTitle, osnapQuick);
+
+  const osnapGrid = document.createElement('div');
+  osnapGrid.className = 'pv-osnap-grid';
+  const osnapModeChecks = new Map<SnapMode, HTMLInputElement>();
+  for (const mode of OSNAP_TOGGLE_MODES) {
+    const lbl = document.createElement('label');
+    lbl.className = 'pv-osnap-item';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = controller.isSnapModeEnabled(mode);
+    cb.setAttribute('data-testid', `osnap-mode-${mode}`);
+    cb.addEventListener('change', () => {
+      controller.toggleSnapMode(mode);
+    });
+    const glyph = document.createElement('span');
+    glyph.className = 'pv-osnap-glyph';
+    glyph.setAttribute('aria-hidden', 'true');
+    glyph.textContent = OSNAP_GLYPH_CHAR[mode];
+    const txt = document.createElement('span');
+    txt.textContent = SNAP_MODE_LABELS_SV[mode];
+    lbl.append(cb, glyph, txt);
+    osnapGrid.appendChild(lbl);
+    osnapModeChecks.set(mode, cb);
+  }
+
+  const gridSection = document.createElement('div');
+  gridSection.className = 'pv-osnap-section';
+  const gridLbl = document.createElement('span');
+  gridLbl.className = 'pv-osnap-section-lbl';
+  gridLbl.textContent = 'Rutnätssteg (m):';
+  const gridStepsRow = document.createElement('div');
+  gridStepsRow.className = 'pv-osnap-steps';
+  const gridStepBtns = new Map<number, HTMLButtonElement>();
+  for (const stepVal of GRID_STEP_OPTIONS_M) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pv-btn pv-btn-sm';
+    b.textContent = `${formatera(stepVal, stepVal < 1 ? 1 : 0)} m`;
+    b.setAttribute('data-testid', `osnap-grid-step-${String(stepVal).replace('.', '_')}`);
+    b.addEventListener('click', () => {
+      controller.setGridStepM(stepVal);
+    });
+    gridStepsRow.appendChild(b);
+    gridStepBtns.set(stepVal, b);
+  }
+  gridSection.append(gridLbl, gridStepsRow);
+
+  const otrackFooter = document.createElement('div');
+  otrackFooter.className = 'pv-osnap-footer';
+  const otrackLbl = document.createElement('label');
+  otrackLbl.className = 'pv-osnap-item';
+  const otrackCheck = document.createElement('input');
+  otrackCheck.type = 'checkbox';
+  otrackCheck.checked = controller.isOtrackEnabled();
+  otrackCheck.setAttribute('data-testid', 'osnap-otrack-toggle');
+  otrackCheck.addEventListener('change', () => {
+    controller.setOtrackEnabled(otrackCheck.checked);
+  });
+  otrackLbl.append(otrackCheck, document.createTextNode('OTRACK (F11 / T)'));
+
+  const osnapM2pBtn = document.createElement('button');
+  osnapM2pBtn.type = 'button';
+  osnapM2pBtn.className = 'pv-btn pv-btn-sm';
+  osnapM2pBtn.textContent = 'M2P (2 pkt)';
+  osnapM2pBtn.setAttribute('data-testid', 'osnap-m2p-btn');
+  osnapM2pBtn.title = 'Mitt mellan 2 punkter (Shift+M)';
+  osnapM2pBtn.addEventListener('click', () => {
+    controller.startM2p();
+    osnapPopover.hidden = true;
+    osnapCaretBtn.setAttribute('aria-expanded', 'false');
+  });
+  otrackFooter.append(otrackLbl, osnapM2pBtn);
+
+  osnapPopover.append(osnapHeader, osnapGrid, gridSection, otrackFooter);
+  osnapWrap.append(snapBtn, osnapCaretBtn, osnapPopover);
+
+  const closeOsnapPopover = (): void => {
+    if (!osnapPopover.hidden) {
+      osnapPopover.hidden = true;
+      osnapCaretBtn.setAttribute('aria-expanded', 'false');
+    }
+  };
+  osnapCaretBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const opening = osnapPopover.hidden;
+    osnapPopover.hidden = !opening;
+    osnapCaretBtn.setAttribute('aria-expanded', String(opening));
+  });
+
+  const onDocPointerDownForOsnap = (ev: PointerEvent): void => {
+    if (!osnapPopover.hidden && ev.target instanceof Node && !osnapWrap.contains(ev.target)) {
+      closeOsnapPopover();
+    }
+  };
+  window.addEventListener('pointerdown', onDocPointerDownForOsnap, true);
+
+  // Ortho (F8) & Polar Tracking (F10 + step selector)
+  const angleBtn = document.createElement('button');
+  angleBtn.type = 'button';
+  angleBtn.className = 'pv-btn pv-btn-sm';
+  angleBtn.setAttribute('data-testid', 'cad-angle-lock-btn');
+  angleBtn.title = 'Orto-lås 0°/90°/180°/270° (F8)';
+  angleBtn.append(makeIcon(Crosshair, 14), document.createTextNode('Orto'));
+  angleBtn.addEventListener('click', () => {
+    controller.setOrthoEnabled(!controller.isOrthoEnabled());
+  });
+
+  const polarWrap = document.createElement('div');
+  polarWrap.className = 'pv-polar-wrap';
+  const polarBtn = document.createElement('button');
+  polarBtn.type = 'button';
+  polarBtn.className = 'pv-btn pv-btn-sm';
+  polarBtn.setAttribute('data-testid', 'cad-polar-btn');
+  polarBtn.title = 'Polär spårning (F10) — mjuk vinkelsnäppning';
+  polarBtn.append(makeIcon(Compass, 14), document.createTextNode('Polär'));
+  polarBtn.addEventListener('click', () => {
+    controller.setPolarEnabled(!controller.isPolarEnabled());
+  });
+
+  const polarStepSelect = document.createElement('select');
+  polarStepSelect.className = 'pv-select pv-select-sm';
+  polarStepSelect.title = 'Polärt vinkelsteg';
+  polarStepSelect.setAttribute('data-testid', 'cad-polar-step-select');
+  for (const deg of POLAR_STEP_OPTIONS) {
+    const opt = document.createElement('option');
+    opt.value = String(deg);
+    opt.textContent = `${deg}°`;
+    if (deg === controller.getPolarStepDeg()) opt.selected = true;
+    polarStepSelect.appendChild(opt);
+  }
+  polarStepSelect.addEventListener('change', () => {
+    const deg = Number(polarStepSelect.value) as PolarStepDeg;
+    controller.setPolarStepDeg(deg);
+    if (!controller.isPolarEnabled()) controller.setPolarEnabled(true);
+  });
+  polarWrap.append(polarBtn, polarStepSelect);
+
+  const followBtn = document.createElement('button');
+  followBtn.type = 'button';
+  followBtn.className = 'pv-btn pv-btn-sm';
+  followBtn.setAttribute('data-testid', 'cad-follow-edge-btn');
+  followBtn.title = 'Följ befintlig kant mellan noder (F)';
+  followBtn.textContent = 'Följ kant';
+  followBtn.addEventListener('click', () => {
+    controller.setFollowEdge(!controller.isFollowEdge());
+  });
+
+  const targetSelect = document.createElement('select');
+  targetSelect.className = 'pv-select';
+  targetSelect.title = 'Mållager för Fyll yta / Rektangel / Fyll över';
+  targetSelect.setAttribute('data-testid', 'cad-target-layer-select');
+  for (const [val, label] of [
+    ['anvandningsomrade', 'Yta: Användning'],
+    ['egenskapsomrade', 'Yta: Egenskap'],
+    ['planomrade', 'Yta: Planområde'],
+  ] as const) {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = label;
+    targetSelect.appendChild(opt);
+  }
+  targetSelect.addEventListener('change', () => {
+    const layer = targetSelect.value as FaceLayerName;
+    controller.setTargetFillLayer(layer);
+    controller.setRectTargetLayer(layer);
+  });
+
+  const scaleSelect = document.createElement('select');
+  scaleSelect.className = 'pv-select';
+  scaleSelect.setAttribute('data-testid', 'scale-select');
+  const scaleChoices = Array.from(
+    new Set([20, 50, 100, ...STANDARD_SCALES, Math.round(state.scaleDenominator)]),
+  ).sort((a, b) => a - b);
+  for (const s of scaleChoices) {
+    const opt = document.createElement('option');
+    opt.value = String(s);
+    opt.textContent = `1:${s}`;
+    if (s === Math.round(state.scaleDenominator)) opt.selected = true;
+    scaleSelect.appendChild(opt);
+  }
+
+  const crsSelect = document.createElement('select');
+  crsSelect.className = 'pv-select';
+  crsSelect.setAttribute('data-testid', 'cad-crs-select');
+  for (const [epsgStr, zon] of Object.entries(SWEREF99_ZONER)) {
+    const epsg = `EPSG:${epsgStr}`;
+    const opt = document.createElement('option');
+    opt.value = epsg;
+    opt.textContent = `${zon.name} (${epsg})`;
+    if (epsg === state.crs.toUpperCase()) opt.selected = true;
+    crsSelect.appendChild(opt);
+  }
+  crsSelect.addEventListener('change', () => {
+    callbacks.onCrsChanged(crsSelect.value);
+  });
+
+  leftTools.append(
+    undoBtn,
+    redoBtn,
+    osnapWrap,
+    angleBtn,
+    polarWrap,
+    followBtn,
+    targetSelect,
+    scaleSelect,
+    crsSelect,
+  );
+
+  const rightTools = document.createElement('div');
+  rightTools.className = 'pv-map-toolbar-group';
+
+  const zoomInBtn = document.createElement('button');
+  zoomInBtn.type = 'button';
+  zoomInBtn.className = 'pv-btn pv-btn-sm';
+  zoomInBtn.title = I18N_SV.step1.zoomIn;
+  zoomInBtn.appendChild(makeIcon(ZoomIn));
+
+  const zoomOutBtn = document.createElement('button');
+  zoomOutBtn.type = 'button';
+  zoomOutBtn.className = 'pv-btn pv-btn-sm';
+  zoomOutBtn.title = I18N_SV.step1.zoomOut;
+  zoomOutBtn.appendChild(makeIcon(ZoomOut));
+
+  const fitBtn = document.createElement('button');
+  fitBtn.type = 'button';
+  fitBtn.className = 'pv-btn pv-btn-sm';
+  fitBtn.setAttribute('data-testid', 'cad-fit-btn');
+  fitBtn.append(makeIcon(Maximize2), document.createTextNode(I18N_SV.step1.fitToPlan));
+
+  const newPlanBtn = document.createElement('button');
+  newPlanBtn.type = 'button';
+  newPlanBtn.className = 'pv-btn pv-btn-sm';
+  newPlanBtn.setAttribute('data-testid', 'new-plan-btn');
+  newPlanBtn.append(makeIcon(FilePlus2), document.createTextNode(I18N_SV.step2.newPlanBtn));
+  newPlanBtn.addEventListener('click', () => {
+    callbacks.onNewPlan();
+  });
+
+  const savePlanBtn = document.createElement('button');
+  savePlanBtn.type = 'button';
+  savePlanBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
+  savePlanBtn.setAttribute('data-testid', 'save-gpkg-btn');
+  savePlanBtn.append(makeIcon(Save), document.createTextNode(I18N_SV.step1.savePlanBtn));
+  savePlanBtn.addEventListener('click', () => {
+    void callbacks.onSavePlan();
+  });
+
+  rightTools.append(zoomInBtn, zoomOutBtn, fitBtn, newPlanBtn, savePlanBtn);
+  toolbar.append(leftTools, rightTools);
+
+  // Contextual CAD tool parameter strip (Fillet R, Chamfer D, Offset, Arc/Circle, Transform)
+  const toolOptionsBar = document.createElement('div');
+  toolOptionsBar.className = 'pv-cad-tool-options';
+  toolOptionsBar.setAttribute('data-testid', 'cad-tool-options-bar');
+  toolOptionsBar.hidden = true;
+
+  const parseSvFloat = (raw: string): number | null => {
+    const n = Number(raw.trim().replace(',', '.'));
+    return Number.isFinite(n) ? n : null;
+  };
+
+  let lastToolOptionsKey = '';
+  const syncToolOptionsBar = (): void => {
+    const tool = controller.getTool();
+    const key =
+      tool === 'transform'
+        ? `transform:${controller.getTransformMode()}:${controller.isTransformMirrorKeepCopy()}`
+        : tool === 'arc_3pt'
+          ? `arc:${controller.getArcMode()}:${controller.getArcTargetRole()}`
+          : tool;
+    if (key === lastToolOptionsKey) return;
+    lastToolOptionsKey = key;
+
+    toolOptionsBar.replaceChildren();
+    if (tool === 'fillet') {
+      toolOptionsBar.hidden = false;
+      const lbl = document.createElement('label');
+      lbl.className = 'pv-num-lbl';
+      lbl.textContent = 'Avrundningsradie R (m):';
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.className = 'pv-num-input pv-num-input-sm';
+      inp.value = formatera(controller.getFilletRadiusM(), 1);
+      inp.setAttribute('data-testid', 'cad-fillet-radius-input');
+      inp.addEventListener('change', () => {
+        const v = parseSvFloat(inp.value);
+        if (v !== null && v >= 0) controller.setFilletRadiusM(v);
+      });
+      toolOptionsBar.append(lbl, inp);
+      for (const preset of [0, 2, 4, 6]) {
+        const pb = document.createElement('button');
+        pb.type = 'button';
+        pb.className = 'pv-btn pv-btn-sm';
+        pb.textContent = preset === 0 ? '0 m (Skarp)' : `${preset} m`;
+        pb.addEventListener('click', () => {
+          controller.setFilletRadiusM(preset);
+          inp.value = formatera(preset, 1);
+        });
+        toolOptionsBar.appendChild(pb);
+      }
+      return;
+    }
+
+    if (tool === 'chamfer') {
+      toolOptionsBar.hidden = false;
+      const lbl = document.createElement('label');
+      lbl.className = 'pv-num-lbl';
+      lbl.textContent = 'Avfasning D (m):';
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.className = 'pv-num-input pv-num-input-sm';
+      inp.value = formatera(controller.getChamferDistanceM(), 1);
+      inp.setAttribute('data-testid', 'cad-chamfer-dist-input');
+      inp.addEventListener('change', () => {
+        const v = parseSvFloat(inp.value);
+        if (v !== null && v > 0) controller.setChamferDistanceM(v);
+      });
+      toolOptionsBar.append(lbl, inp);
+      for (const preset of [1, 2, 4]) {
+        const pb = document.createElement('button');
+        pb.type = 'button';
+        pb.className = 'pv-btn pv-btn-sm';
+        pb.textContent = `${preset} m`;
+        pb.addEventListener('click', () => {
+          controller.setChamferDistanceM(preset);
+          inp.value = formatera(preset, 1);
+        });
+        toolOptionsBar.appendChild(pb);
+      }
+      return;
+    }
+
+    if (tool === 'parallel_offset') {
+      toolOptionsBar.hidden = false;
+      const lbl = document.createElement('label');
+      lbl.className = 'pv-num-lbl';
+      lbl.textContent = 'Förskjutning (m):';
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.className = 'pv-num-input pv-num-input-sm';
+      inp.value = formatera(controller.getParallelDistanceM(), 2);
+      inp.setAttribute('data-testid', 'cad-offset-dist-input');
+      inp.addEventListener('change', () => {
+        const v = parseSvFloat(inp.value);
+        if (v !== null && v > 0) controller.setParallelDistanceM(v);
+      });
+      toolOptionsBar.append(lbl, inp);
+      return;
+    }
+
+    if (tool === 'arc_3pt') {
+      toolOptionsBar.hidden = false;
+      const modeLbl = document.createElement('span');
+      modeLbl.className = 'pv-num-lbl';
+      modeLbl.textContent = 'Form:';
+      const modeSel = document.createElement('select');
+      modeSel.className = 'pv-select pv-select-sm';
+      modeSel.setAttribute('data-testid', 'cad-arc-mode-select');
+      for (const [val, txt] of [
+        ['arc', '3-punktsbåge'],
+        ['circle', 'Cirkel (centrum + radie)'],
+      ] as const) {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = txt;
+        if (val === controller.getArcMode()) opt.selected = true;
+        modeSel.appendChild(opt);
+      }
+      modeSel.addEventListener('change', () => {
+        controller.setArcMode(modeSel.value as ArcSubMode);
+      });
+
+      const roleLbl = document.createElement('span');
+      roleLbl.className = 'pv-num-lbl';
+      roleLbl.textContent = 'Gränstyp:';
+      const roleSel = document.createElement('select');
+      roleSel.className = 'pv-select pv-select-sm';
+      roleSel.setAttribute('data-testid', 'cad-arc-role-select');
+      for (const [val, txt] of [
+        ['anvandningsgrans', 'Användningsgräns'],
+        ['planomradesgrans', 'Plangräns'],
+        ['egenskapsgrans', 'Egenskapsgräns'],
+        ['egenskapslinje', 'Egenskapslinje'],
+      ] as const) {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = txt;
+        if (val === controller.getArcTargetRole()) opt.selected = true;
+        roleSel.appendChild(opt);
+      }
+      roleSel.addEventListener('change', () => {
+        controller.setArcTargetRole(roleSel.value as BoundaryRole);
+      });
+      toolOptionsBar.append(modeLbl, modeSel, roleLbl, roleSel);
+      return;
+    }
+
+    if (tool === 'transform') {
+      toolOptionsBar.hidden = false;
+      const modes: ReadonlyArray<readonly [TransformSubMode, string]> = [
+        ['move', 'Flytta'],
+        ['copy', 'Kopiera'],
+        ['rotate', 'Rotera'],
+        ['mirror', 'Spegla'],
+      ];
+      for (const [m, label] of modes) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className =
+          controller.getTransformMode() === m ? 'pv-btn pv-btn-sm is-toggled' : 'pv-btn pv-btn-sm';
+        b.textContent = label;
+        b.setAttribute('data-testid', `cad-transform-mode-${m}`);
+        b.addEventListener('click', () => {
+          controller.setTransformMode(m);
+        });
+        toolOptionsBar.appendChild(b);
+      }
+      if (controller.getTransformMode() === 'rotate') {
+        const angLbl = document.createElement('label');
+        angLbl.className = 'pv-num-lbl';
+        angLbl.textContent = 'Vinkel (°):';
+        const angInp = document.createElement('input');
+        angInp.type = 'text';
+        angInp.className = 'pv-num-input pv-num-input-sm';
+        angInp.value = formatera(controller.getTransformAngleDeg(), 1);
+        angInp.setAttribute('data-testid', 'cad-transform-angle-input');
+        angInp.addEventListener('change', () => {
+          const v = parseSvFloat(angInp.value);
+          if (v !== null) controller.setTransformAngleDeg(v);
+        });
+        toolOptionsBar.append(angLbl, angInp);
+      } else if (controller.getTransformMode() === 'mirror') {
+        const keepLbl = document.createElement('label');
+        keepLbl.className = 'pv-osnap-item';
+        const keepCb = document.createElement('input');
+        keepCb.type = 'checkbox';
+        keepCb.checked = controller.isTransformMirrorKeepCopy();
+        keepCb.setAttribute('data-testid', 'cad-transform-mirror-copy');
+        keepCb.addEventListener('change', () => {
+          controller.setTransformMirrorKeepCopy(keepCb.checked);
+        });
+        keepLbl.append(keepCb, document.createTextNode('Behåll original'));
+        toolOptionsBar.appendChild(keepLbl);
+      }
+      return;
+    }
+
+    toolOptionsBar.hidden = true;
+  };
+
+  // Viewport + Canvas
+  const viewportEl = document.createElement('div');
+  viewportEl.className = 'pv-map-viewport pv-cad-viewport';
+
+  const canvas = document.createElement('canvas');
+  canvas.className = 'pv-map-canvas';
+  canvas.setAttribute('data-testid', 'map-canvas');
+  viewportEl.appendChild(canvas);
+
+  // Draft quick bar (Finish / Cancel / Explicit Gap Bridge)
+  const statusBar = document.createElement('div');
+  statusBar.className = 'pv-cad-status-bar';
+  const statusTextEl = document.createElement('span');
+  statusTextEl.className = 'pv-muted';
+
+  const draftActionsEl = document.createElement('div');
+  draftActionsEl.className = 'pv-cad-draft-actions';
+
+  const finishDraftBtn = document.createElement('button');
+  finishDraftBtn.type = 'button';
+  finishDraftBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
+  finishDraftBtn.setAttribute('data-testid', 'cad-finish-draft-btn');
+  finishDraftBtn.append(makeIcon(Check), document.createTextNode('Slutför (Enter)'));
+  finishDraftBtn.addEventListener('click', () => {
+    controller.confirmDraft();
+  });
+
+  const cancelDraftBtn = document.createElement('button');
+  cancelDraftBtn.type = 'button';
+  cancelDraftBtn.className = 'pv-btn pv-btn-sm';
+  cancelDraftBtn.append(makeIcon(X), document.createTextNode('Avbryt (Esc)'));
+  cancelDraftBtn.addEventListener('click', () => {
+    controller.cancel();
+  });
+
+  const bridgeGapsBtn = document.createElement('button');
+  bridgeGapsBtn.type = 'button';
+  bridgeGapsBtn.className = 'pv-btn pv-btn-sm pv-btn-warn';
+  bridgeGapsBtn.setAttribute('data-testid', 'bridge-gaps-btn');
+  bridgeGapsBtn.hidden = true;
+  bridgeGapsBtn.addEventListener('click', () => {
+    if (!lastMagicFailPoint || lastMagicFailGaps.length === 0) return;
+    const maxGap = Math.max(...lastMagicFailGaps.map((g) => g.distanceM));
+    controller.commitMagicFillAt(lastMagicFailPoint, undefined, maxGap + 0.005);
+    lastMagicFailPoint = null;
+    lastMagicFailGaps = [];
+  });
+
+  draftActionsEl.append(bridgeGapsBtn, finishDraftBtn, cancelDraftBtn);
+  statusBar.append(statusTextEl, draftActionsEl);
+
+  const numBar = createNumericInputBar(controller, () => {
+    syncControls();
+    scheduleDraw();
+  });
+
+  mapCard.append(toolbar, toolOptionsBar, viewportEl, statusBar, numBar.element);
+  stageEl.appendChild(mapCard);
+
+  // Pan/zoom + drawing coordinate helpers
+  let localCenterE = state.viewCenter.e;
+  let localCenterN = state.viewCenter.n;
+  let localScale = state.scaleDenominator;
+  let rafId = 0;
+  let destroyed = false;
+  let spacePanning = false;
+  let panState: {
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startCenterE: number;
+    startCenterN: number;
+    moved: boolean;
+    pendingSelectIfClick: boolean;
+    downWorld: Coord2D;
+    downMods: { ctrl: boolean; shift: boolean; alt: boolean; pointerType: 'mouse' | 'touch' | 'pen' };
+  } | null = null;
+
+  const currentViewport = (): MapViewport => {
+    const rect = viewportEl.getBoundingClientRect();
+    const cssW = Math.max(320, rect.width || 900);
+    const cssH = Math.max(240, rect.height || 500);
+    const wMm = cssW / CSS_PX_PER_MM;
+    const hMm = cssH / CSS_PX_PER_MM;
+    return {
+      boxMm: [0, 0, wMm, hMm],
+      centerE: localCenterE,
+      centerN: localCenterN,
+      scale: localScale,
+      originE: state.viewOrigin.e,
+      originN: state.viewOrigin.n,
+      fs: 1.0,
+    };
+  };
+
+  const meterPerPx = (): number => localScale / (1000.0 * CSS_PX_PER_MM);
+
+  const clientToWorld = (clientX: number, clientY: number): Coord2D => {
+    const rect = canvas.getBoundingClientRect();
+    const xMm = (clientX - rect.left) / CSS_PX_PER_MM;
+    const yMm = (clientY - rect.top) / CSS_PX_PER_MM;
+    return paperMmToWorld(xMm, yMm, currentViewport());
+  };
+
+  const drawNow = (): void => {
+    if (destroyed) return;
+    const rect = viewportEl.getBoundingClientRect();
+    const cssW = Math.max(320, Math.round(rect.width || 900));
+    const cssH = Math.max(240, Math.round(rect.height || 500));
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.round(cssW * dpr);
+    const targetH = Math.round(cssH * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const vp = currentViewport();
+    canvas.dataset.scale = String(Math.round(localScale));
+    canvas.dataset.centerE = String(localCenterE);
+    canvas.dataset.centerN = String(localCenterN);
+
+    const painter = new CanvasBackend(ctx, CSS_PX_PER_MM * dpr);
+    const stateByTable = new Map(
+      (state.grundkartaLayerStates ?? []).map((ls) => [ls.tableName, ls]),
+    );
+    const effectiveGkLayers = state.grundkartaLayers.map((item) => {
+      const live = stateByTable.get(item.tableName);
+      return live
+        ? { ...item, visible: live.visible, opacity: live.opacity }
+        : item;
+    });
+    const effectivePlanLayers: PlanLayersMap = {
+      ...planLayers,
+      planomrade: planLayerVis.planomrade ? planLayers.planomrade : [],
+      anvandningsomrade: planLayerVis.anvandningsomrade ? planLayers.anvandningsomrade : [],
+      egenskapsomrade: planLayerVis.egenskapsomrade ? planLayers.egenskapsomrade : [],
+      egenskapslinje: planLayerVis.egenskapslinje ? planLayers.egenskapslinje : [],
+      egenskapspunkt: planLayerVis.egenskapspunkt ? planLayers.egenskapspunkt : [],
+    };
+    renderMapToPainter(
+      painter,
+      {
+        planLayers: effectivePlanLayers,
+        grundkartaLayers: effectiveGkLayers,
+        profileId: 'stockholm_stil',
+        showGrid: true,
+        showGridLabels: true,
+        showPlanLabels: planLayerVis.plan_labels,
+        showGrundkartaLabels: true,
+        cadOverlay: buildOverlayFromController(
+          controller,
+          state.highlightPoint,
+          planLayerVis.unbound_boundaries,
+        ),
+      },
+      vp,
+    );
+    drawCadEnhancements(ctx, canvas, vp, dpr, controller);
+  };
+
+  const scheduleDraw = (): void => {
+    if (rafId !== 0) return;
+    rafId = window.requestAnimationFrame(() => {
+      rafId = 0;
+      drawNow();
+    });
+  };
+
+  let localMetadata: PlanMetadata | null = state.metadata ? { ...state.metadata } : null;
+  let activePanelTab: 'objekt' | 'lager' = 'objekt';
+  const planLayerVis: PlanLayerVisibility = createDefaultPlanLayerVisibility();
+
+  const computePlanLayerCounts = (): PlanLayerCounts => ({
+    planomrade: planLayers.planomrade.length,
+    anvandningsomrade: planLayers.anvandningsomrade.length,
+    egenskapsomrade: planLayers.egenskapsomrade.length,
+    egenskapslinje: planLayers.egenskapslinje.length,
+    egenskapspunkt: planLayers.egenskapspunkt.length,
+    unbound_boundaries: collectUnboundBoundaryEdges(controller).length,
+  });
+
+  const syncPanel = (): void => {
+    panelEl.replaceChildren();
+
+    const workflowTip = document.createElement('div');
+    workflowTip.className = 'pv-workflow-tip';
+    workflowTip.setAttribute('data-testid', 'step2-workflow-tip');
+    workflowTip.textContent =
+      '1. Rita plangräns → 2. Rita gränser/rektanglar → 3. Fyll yta & välj bestämmelse';
+    panelEl.appendChild(workflowTip);
+
+    const tabBar = document.createElement('div');
+    tabBar.className = 'pv-panel-tabs';
+    tabBar.setAttribute('role', 'tablist');
+    tabBar.setAttribute('aria-label', 'Egenskaper och lager');
+
+    const objTab = document.createElement('button');
+    objTab.type = 'button';
+    objTab.setAttribute('role', 'tab');
+    objTab.setAttribute('aria-selected', String(activePanelTab === 'objekt'));
+    objTab.setAttribute('data-testid', 'step2-tab-objekt');
+    objTab.className = activePanelTab === 'objekt' ? 'pv-panel-tab is-active' : 'pv-panel-tab';
+    objTab.append(makeIcon(SlidersHorizontal, 14), document.createTextNode('Objekt & Katalog'));
+    objTab.addEventListener('click', () => {
+      if (activePanelTab === 'objekt') return;
+      activePanelTab = 'objekt';
+      syncPanel();
+    });
+
+    const gkCount = state.grundkartaLayerStates?.length ?? 0;
+    const layerTab = document.createElement('button');
+    layerTab.type = 'button';
+    layerTab.setAttribute('role', 'tab');
+    layerTab.setAttribute('aria-selected', String(activePanelTab === 'lager'));
+    layerTab.setAttribute('data-testid', 'step2-tab-lager');
+    layerTab.className = activePanelTab === 'lager' ? 'pv-panel-tab is-active' : 'pv-panel-tab';
+    layerTab.append(
+      makeIcon(Layers, 14),
+      document.createTextNode(`Lager (${7 + gkCount})`),
+    );
+    layerTab.addEventListener('click', () => {
+      if (activePanelTab === 'lager') return;
+      activePanelTab = 'lager';
+      syncPanel();
+    });
+
+    tabBar.append(objTab, layerTab);
+    panelEl.appendChild(tabBar);
+
+    const tabBody = document.createElement('div');
+    tabBody.style.display = 'flex';
+    tabBody.style.flexDirection = 'column';
+    tabBody.style.gap = '10px';
+    panelEl.appendChild(tabBody);
+
+    if (activePanelTab === 'objekt') {
+      renderProvisionPanel(tabBody, controller, localMetadata, {
+        onGraphMutated: () => {
+          planLayers = callbacks.onGraphMutated();
+          lastSyncedRev = controller.getGraphRevision();
+          scheduleDraw();
+        },
+        onMetadataChanged: (patch) => {
+          if (localMetadata) {
+            localMetadata = { ...localMetadata, ...patch };
+          }
+          callbacks.onMetadataChanged(patch);
+        },
+      });
+      if (state.grundkartaLayerStates && state.grundkartaLayerStates.length > 0) {
+        const gkPanelCard = document.createElement('section');
+        gkPanelCard.className = 'pv-card';
+        gkPanelCard.setAttribute('data-testid', 'layer-panel');
+        const rerenderGk = (): void => {
+          renderGrundkartaLayerPanel(
+            gkPanelCard,
+            state.grundkartaLayerStates!,
+            state.collapsedGkGroups ?? new Set<string>(),
+            () => {
+              rerenderGk();
+              scheduleDraw();
+              callbacks.onGrundkartaLayersChanged?.();
+            },
+          );
+        };
+        rerenderGk();
+        tabBody.appendChild(gkPanelCard);
+      }
+    } else {
+      const planLayersCard = document.createElement('section');
+      planLayersCard.className = 'pv-card';
+      planLayersCard.setAttribute('data-testid', 'plan-layer-panel');
+      const rerenderPlanLayers = (): void => {
+        renderPlanLayerPanel(planLayersCard, planLayerVis, computePlanLayerCounts(), () => {
+          rerenderPlanLayers();
+          scheduleDraw();
+        });
+      };
+      rerenderPlanLayers();
+      tabBody.appendChild(planLayersCard);
+
+      const gkPanelCard = document.createElement('section');
+      gkPanelCard.className = 'pv-card';
+      gkPanelCard.setAttribute('data-testid', 'layer-panel');
+      const gkStates = state.grundkartaLayerStates ?? [];
+      const rerenderGk = (): void => {
+        renderGrundkartaLayerPanel(
+          gkPanelCard,
+          gkStates,
+          state.collapsedGkGroups ?? new Set<string>(),
+          () => {
+            rerenderGk();
+            scheduleDraw();
+            callbacks.onGrundkartaLayersChanged?.();
+          },
+        );
+      };
+      rerenderGk();
+      tabBody.appendChild(gkPanelCard);
+    }
+  };
+
+  const syncControls = (): void => {
+    const draft = controller.getDraftState();
+    const tool = draft.tool;
+    undoBtn.disabled = !controller.canUndo();
+    redoBtn.disabled = !controller.canRedo();
+    snapBtn.classList.toggle('is-toggled', controller.isSnapEnabled());
+    angleBtn.classList.toggle('is-toggled', controller.isOrthoEnabled());
+    polarBtn.classList.toggle('is-toggled', controller.isPolarEnabled());
+    polarStepSelect.value = String(controller.getPolarStepDeg());
+    followBtn.classList.toggle('is-toggled', controller.isFollowEdge());
+
+    for (const [mode, cb] of osnapModeChecks.entries()) {
+      cb.checked = controller.isSnapModeEnabled(mode);
+    }
+    const curStep = controller.getGridStepM();
+    for (const [stepVal, btn] of gridStepBtns.entries()) {
+      btn.classList.toggle('is-toggled', Math.abs(curStep - stepVal) < 1e-6);
+    }
+    otrackCheck.checked = controller.isOtrackEnabled();
+    syncToolOptionsBar();
+
+    const showTarget = tool === 'magic_fill' || tool === 'rect_3click' || tool === 'fill_over';
+    targetSelect.hidden = !showTarget;
+    targetSelect.value = draft.targetFillLayer;
+
+    const drafting = draft.draftPoints.length > 0;
+    finishDraftBtn.hidden = !drafting || draft.draftPoints.length < 2;
+    cancelDraftBtn.hidden = !drafting && tool === 'select';
+
+    if (
+      tool === 'magic_fill' &&
+      draft.magicFillPreview &&
+      !draft.magicFillPreview.ok &&
+      draft.magicFillPreview.openGaps.length > 0
+    ) {
+      const smallGaps = draft.magicFillPreview.openGaps.filter((g) => g.distanceM <= 0.25);
+      if (smallGaps.length > 0 && draft.cursorPoint) {
+        lastMagicFailPoint = draft.cursorPoint;
+        lastMagicFailGaps = smallGaps;
+        const maxCm = formatera(Math.max(...smallGaps.map((g) => g.distanceM)) * 100, 1);
+        bridgeGapsBtn.hidden = false;
+        bridgeGapsBtn.textContent = `Slut glapp (${maxCm} cm) & fyll yta`;
+      } else {
+        bridgeGapsBtn.hidden = true;
+      }
+    } else if (lastMagicFailGaps.length === 0 || tool !== 'magic_fill') {
+      bridgeGapsBtn.hidden = true;
+    }
+
+    if (draft.statusMessage) {
+      statusTextEl.textContent = draft.statusMessage.text;
+      statusTextEl.className = draft.statusMessage.kind === 'err' ? 'pv-status-err' : 'pv-status-info';
+    } else {
+      statusTextEl.textContent = CAD_TOOL_HINTS_SV[tool];
+      statusTextEl.className = 'pv-muted';
+    }
+
+    viewportEl.dataset.tool = tool;
+    numBar.syncFromController();
+  };
+
+  syncPanel();
+  syncControls();
+
+  const unsubController = controller.subscribe(() => {
+    const rev = controller.getGraphRevision();
+    const selSig = selectionSignature(controller.getSelection());
+    const revChanged = rev !== lastSyncedRev;
+    const selChanged = selSig !== lastSelectionSig;
+    if (revChanged) {
+      lastSyncedRev = rev;
+      planLayers = callbacks.onGraphMutated();
+    }
+    if (selChanged || revChanged) {
+      lastSelectionSig = selSig;
+      syncPanel();
+    }
+    if (controller.getDraftState().tool !== lastRenderedTool) {
+      lastRenderedTool = controller.getDraftState().tool;
+      rebuildRail();
+    }
+    syncControls();
+    scheduleDraw();
+  });
+  let lastRenderedTool = controller.getTool();
+
+  // Scale & zoom controls
+  scaleSelect.addEventListener('change', () => {
+    localScale = Number(scaleSelect.value) || 500;
+    callbacks.onViewChanged(localCenterE, localCenterN, localScale);
+    scheduleDraw();
+  });
+
+  zoomInBtn.addEventListener('click', () => {
+    localScale = Math.max(20, localScale / 1.25);
+    callbacks.onViewChanged(localCenterE, localCenterN, localScale);
+    scheduleDraw();
+  });
+
+  zoomOutBtn.addEventListener('click', () => {
+    localScale = Math.min(20000, localScale * 1.25);
+    callbacks.onViewChanged(localCenterE, localCenterN, localScale);
+    scheduleDraw();
+  });
+
+  fitBtn.addEventListener('click', () => {
+    const latest = callbacks.getLatestLayers();
+    const bounds = computePlanBounds(latest);
+    if (bounds) {
+      localCenterE = 0.5 * (bounds[0] + bounds[2]);
+      localCenterN = 0.5 * (bounds[1] + bounds[3]);
+      const vp = currentViewport();
+      localScale = chooseBestScale(
+        Math.max(10, bounds[2] - bounds[0]),
+        Math.max(10, bounds[3] - bounds[1]),
+        vp.boxMm[2],
+        vp.boxMm[3],
+      );
+      callbacks.onViewChanged(localCenterE, localCenterN, localScale);
+      scheduleDraw();
+    }
+  });
+
+  // Pointer interactions on CAD canvas
+  canvas.addEventListener('pointerdown', (ev) => {
+    if (closeToolWheel) {
+      closeToolWheel();
+      closeToolWheel = null;
+    }
+
+    const pt = clientToWorld(ev.clientX, ev.clientY);
+    const pType =
+      ev.pointerType === 'touch' || ev.pointerType === 'pen' ? ev.pointerType : 'mouse';
+    const mods = { ctrl: ev.ctrlKey, shift: ev.shiftKey, alt: ev.altKey, pointerType: pType } as const;
+
+    // Middle mouse OR Space+left click pans
+    if (ev.button === 1 || (ev.button === 0 && spacePanning)) {
+      ev.preventDefault();
+      panState = {
+        pointerId: ev.pointerId,
+        startX: ev.clientX,
+        startY: ev.clientY,
+        startCenterE: localCenterE,
+        startCenterN: localCenterN,
+        moved: true,
+        pendingSelectIfClick: false,
+        downWorld: pt,
+        downMods: mods,
+      };
+      viewportEl.classList.add('is-panning');
+      canvas.setPointerCapture(ev.pointerId);
+      return;
+    }
+
+    if (ev.button !== 0) return;
+
+    // In 'select' tool, Alt+drag clones selected object (Illustrator copy); regular drag pans
+    if (controller.getTool() === 'select' && !ev.altKey) {
+      panState = {
+        pointerId: ev.pointerId,
+        startX: ev.clientX,
+        startY: ev.clientY,
+        startCenterE: localCenterE,
+        startCenterN: localCenterN,
+        moved: false,
+        pendingSelectIfClick: true,
+        downWorld: pt,
+        downMods: mods,
+      };
+      canvas.setPointerCapture(ev.pointerId);
+      return;
+    }
+
+    if (controller.getTool() === 'select' && ev.altKey) {
+      controller.pointerDown(pt, meterPerPx(), mods);
+      canvas.setPointerCapture(ev.pointerId);
+      return;
+    }
+
+    if (controller.getTool() === 'magic_fill') {
+      const previewBefore = controller.getDraftState().magicFillPreview;
+      if (previewBefore && !previewBefore.ok && previewBefore.openGaps.length > 0) {
+        lastMagicFailPoint = pt;
+        lastMagicFailGaps = previewBefore.openGaps.filter((g) => g.distanceM <= 0.25);
+      } else {
+        lastMagicFailPoint = null;
+        lastMagicFailGaps = [];
+      }
+    }
+
+    controller.pointerDown(pt, meterPerPx(), mods);
+    if (controller.getDraftState().activeVertexDrag) {
+      canvas.setPointerCapture(ev.pointerId);
+    }
+  });
+
+  let otrackHoverTimer: number | null = null;
+  let lastHoverSnapKey = '';
+  const clearOtrackHoverTimer = (): void => {
+    if (otrackHoverTimer !== null) {
+      window.clearTimeout(otrackHoverTimer);
+      otrackHoverTimer = null;
+    }
+  };
+
+  canvas.addEventListener('pointermove', (ev) => {
+    const pt = clientToWorld(ev.clientX, ev.clientY);
+    callbacks.onCursorMoved(pt[1], pt[0]);
+
+    if (panState && panState.pointerId === ev.pointerId) {
+      const dxPx = ev.clientX - panState.startX;
+      const dyPx = ev.clientY - panState.startY;
+      if (!panState.moved && Math.hypot(dxPx, dyPx) > 4) {
+        panState.moved = true;
+        viewportEl.classList.add('is-panning');
+      }
+      if (panState.moved) {
+        const dxMm = dxPx / CSS_PX_PER_MM;
+        const dyMm = dyPx / CSS_PX_PER_MM;
+        const mPerMm = localScale / 1000.0;
+        localCenterE = panState.startCenterE - dxMm * mPerMm;
+        localCenterN = panState.startCenterN + dyMm * mPerMm;
+        scheduleDraw();
+        return;
+      }
+    }
+
+    const pType =
+      ev.pointerType === 'touch' || ev.pointerType === 'pen' ? ev.pointerType : 'mouse';
+    controller.pointerMove(pt, meterPerPx(), {
+      ctrl: ev.ctrlKey,
+      shift: ev.shiftKey,
+      alt: ev.altKey,
+      pointerType: pType,
+    });
+
+    // AutoCAD / Illustrator Smart Guides hover-to-acquire OTRACK point (450 ms dwell on exact OSNAP)
+    const snap = controller.getDraftState().snapHit;
+    if (
+      controller.isOtrackEnabled() &&
+      controller.getTool() !== 'select' &&
+      snap &&
+      (snap.mode === 'vertex' ||
+        snap.mode === 'endpoint' ||
+        snap.mode === 'midpoint' ||
+        snap.mode === 'intersection' ||
+        snap.mode === 'center' ||
+        snap.mode === 'quadrant')
+    ) {
+      const key = `${snap.at[0].toFixed(4)}:${snap.at[1].toFixed(4)}`;
+      if (key !== lastHoverSnapKey) {
+        lastHoverSnapKey = key;
+        clearOtrackHoverTimer();
+        const snappedAt: Coord2D = [snap.at[0], snap.at[1]];
+        const tang =
+          snap.target.from && snap.target.to
+            ? Math.atan2(
+                snap.target.to[1] - snap.target.from[1],
+                snap.target.to[0] - snap.target.from[0],
+              )
+            : undefined;
+        otrackHoverTimer = window.setTimeout(() => {
+          otrackHoverTimer = null;
+          if (!destroyed && controller.isOtrackEnabled()) {
+            const already = controller
+              .getOtrackPoints()
+              .some((tp) => Math.hypot(tp.pt[0] - snappedAt[0], tp.pt[1] - snappedAt[1]) <= 0.01);
+            if (!already) {
+              controller.acquireOtrackPoint(snappedAt, tang);
+            }
+          }
+        }, 450);
+      }
+    } else {
+      lastHoverSnapKey = '';
+      clearOtrackHoverTimer();
+    }
+  });
+
+  const endPointer = (ev: PointerEvent, isCancel: boolean): void => {
+    if (panState && panState.pointerId === ev.pointerId) {
+      const ps = panState;
+      panState = null;
+      viewportEl.classList.remove('is-panning');
+      if (canvas.hasPointerCapture(ev.pointerId)) {
+        canvas.releasePointerCapture(ev.pointerId);
+      }
+      if (ps.moved) {
+        callbacks.onViewChanged(localCenterE, localCenterN, localScale);
+        return;
+      }
+      if (!isCancel && ps.pendingSelectIfClick) {
+        controller.pointerDown(ps.downWorld, meterPerPx(), ps.downMods);
+        controller.pointerUp(ps.downWorld, meterPerPx(), ps.downMods);
+        syncPanel();
+      }
+      return;
+    }
+
+    if (ev.button === 0 || isCancel) {
+      const pt = clientToWorld(ev.clientX, ev.clientY);
+      const pType =
+        ev.pointerType === 'touch' || ev.pointerType === 'pen' ? ev.pointerType : 'mouse';
+      controller.pointerUp(pt, meterPerPx(), {
+        ctrl: ev.ctrlKey,
+        shift: ev.shiftKey,
+        alt: ev.altKey,
+        pointerType: pType,
+      });
+      if (canvas.hasPointerCapture(ev.pointerId)) {
+        canvas.releasePointerCapture(ev.pointerId);
+      }
+    }
+  };
+
+  canvas.addEventListener('pointerup', (ev) => endPointer(ev, false));
+  canvas.addEventListener('pointercancel', (ev) => endPointer(ev, true));
+
+  canvas.addEventListener('dblclick', (ev) => {
+    if (controller.getDraftState().draftPoints.length >= 2) {
+      ev.preventDefault();
+      controller.confirmDraft();
+    }
+  });
+
+  canvas.addEventListener('contextmenu', (ev) => {
+    ev.preventDefault();
+    if (closeToolWheel) {
+      closeToolWheel();
+      closeToolWheel = null;
+    }
+    closeToolWheel = openToolWheel({
+      viewportEl,
+      clientX: ev.clientX,
+      clientY: ev.clientY,
+      activeTool: controller.getTool(),
+      canUndo: controller.canUndo(),
+      canRedo: controller.canRedo(),
+      snapEnabled: controller.isSnapEnabled(),
+      orthoEnabled: controller.isOrthoEnabled(),
+      polarEnabled: controller.isPolarEnabled(),
+      drafting: controller.getDraftState().draftPoints.length > 0,
+      onSelectTool: (tool) => controller.setTool(tool),
+      onUndo: () => controller.undo(),
+      onRedo: () => controller.redo(),
+      onToggleSnap: () => controller.setSnapEnabled(!controller.isSnapEnabled()),
+      onToggleOrtho: () => controller.setOrthoEnabled(!controller.isOrthoEnabled()),
+      onTogglePolar: () => controller.setPolarEnabled(!controller.isPolarEnabled()),
+      onStartM2p: () => controller.startM2p(),
+      onFinishDraft: () => controller.confirmDraft(),
+    });
+  });
+
+  canvas.addEventListener(
+    'wheel',
+    (ev) => {
+      ev.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const xMm = (ev.clientX - rect.left) / CSS_PX_PER_MM;
+      const yMm = (ev.clientY - rect.top) / CSS_PX_PER_MM;
+      const vpBefore = currentViewport();
+      const [cursorE, cursorN] = paperMmToWorld(xMm, yMm, vpBefore);
+
+      const factor = ev.deltaY < 0 ? 1 / 1.15 : 1.15;
+      localScale = Math.max(20, Math.min(20000, localScale * factor));
+
+      const [, , wMm, hMm] = vpBefore.boxMm;
+      const mmPerM = 1000.0 / localScale;
+      localCenterE = cursorE - (xMm - wMm * 0.5) / mmPerM;
+      localCenterN = cursorN + (yMm - hMm * 0.5) / mmPerM;
+
+      callbacks.onViewChanged(localCenterE, localCenterN, localScale);
+      scheduleDraw();
+    },
+    { passive: false },
+  );
+
+  const onSpaceDown = (ev: KeyboardEvent): void => {
+    if (ev.code === 'Space') {
+      const tgt = ev.target as HTMLElement | null;
+      if (tgt && tgt.closest('input, textarea, select, [contenteditable="true"]')) return;
+      ev.preventDefault();
+      spacePanning = true;
+      viewportEl.classList.add('is-pan-ready');
+    } else if (ev.key === 'Tab') {
+      const tgt = ev.target as HTMLElement | null;
+      if (!tgt || !tgt.closest('input, textarea, select')) {
+        if (controller.getDraftState().draftPoints.length > 0) {
+          ev.preventDefault();
+          numBar.focusCommand();
+        }
+      }
+    }
+  };
+  const onSpaceUp = (ev: KeyboardEvent): void => {
+    if (ev.code === 'Space') {
+      spacePanning = false;
+      viewportEl.classList.remove('is-pan-ready');
+    }
+  };
+  window.addEventListener('keydown', onSpaceDown);
+  window.addEventListener('keyup', onSpaceUp);
+
+  const detachShortcuts = attachCadShortcuts(controller, {
+    isBlocked: () => state.isModalOpen?.() ?? false,
+    onAfterCommand: () => {
+      syncControls();
+      scheduleDraw();
+    },
+  });
+
+  const resizeObserver = new ResizeObserver(() => {
+    scheduleDraw();
+  });
+  resizeObserver.observe(viewportEl);
+  scheduleDraw();
+
+  return () => {
+    destroyed = true;
+    clearOtrackHoverTimer();
+    if (rafId !== 0) window.cancelAnimationFrame(rafId);
+    if (closeToolWheel) closeToolWheel();
+    unsubController();
+    detachShortcuts();
+    window.removeEventListener('pointerdown', onDocPointerDownForOsnap, true);
+    window.removeEventListener('keydown', onSpaceDown);
+    window.removeEventListener('keyup', onSpaceUp);
+    resizeObserver.disconnect();
+  };
+}

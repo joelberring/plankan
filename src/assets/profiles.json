@@ -1,0 +1,1104 @@
+{
+  "boverket_standard": {
+    "display_name": "Boverket Standard (BFS 2020:6)",
+    "description": "Standardfärger enligt Boverkets rekommendationer och BFS 2020:6 med svartvit CAD-typografi och balanserad pastelltransparens (0.55).",
+    "layout_variant": "boverket_classic",
+    "default_opacity": 0.55,
+    "fill_opacity": 0.55,
+    "accent_color": "#111111",
+    "secondary_accent": "#444444",
+    "header_bg": "#FFFFFF",
+    "header_fg": "#000000",
+    "paper_tint": "#FFFFFF",
+    "border_color": "#000000",
+    "divider_color": "#888888",
+    "titleblock_bg": "#FFFFFF",
+    "font_family": "Arial",
+    "css_font_family": "Arial, Helvetica, sans-serif",
+    "title_font_pt": 14,
+    "subtitle_font_pt": 9,
+    "body_font_pt": 8.8,
+    "authority_name": "Kommunstyrelsen",
+    "department_name": "Stadsbyggnadskontoret",
+    "case_prefix": "Dnr",
+    "default_crs_plan": "EPSG:3006",
+    "page_margin_mm": 12,
+    "outer_frame_mm": 0.35,
+    "inner_frame_mm": 0.2,
+    "plangrans_band_color": "#888888",
+    "plangrans_band_opacity": 0.45,
+    "emblem_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"26\" height=\"26\" viewBox=\"0 0 28 28\"><rect x=\"2\" y=\"2\" width=\"24\" height=\"24\" fill=\"#FFFFFF\" stroke=\"#000000\" stroke-width=\"1.4\"/><line x1=\"2\" y1=\"14\" x2=\"26\" y2=\"14\" stroke=\"#000000\" stroke-width=\"0.8\"/><line x1=\"14\" y1=\"2\" x2=\"14\" y2=\"26\" stroke=\"#000000\" stroke-width=\"0.8\"/><polygon points=\"14,5 18,14 14,23 10,14\" fill=\"#000000\"/><circle cx=\"14\" cy=\"14\" r=\"2.0\" fill=\"#FFFFFF\"/></svg>",
+    "colors": {
+      "Gul": {
+        "hex": "#FFF08A",
+        "opacity": 0.55
+      },
+      "Ljusgrå": {
+        "hex": "#E3E5E8",
+        "opacity": 0.55
+      },
+      "Ljusgrön": {
+        "hex": "#C8E6B5",
+        "opacity": 0.55
+      },
+      "Brun": {
+        "hex": "#D9B38C",
+        "opacity": 0.55
+      },
+      "Röd": {
+        "hex": "#F09B9B",
+        "opacity": 0.55
+      },
+      "Blågrå": {
+        "hex": "#B8C7D4",
+        "opacity": 0.55
+      },
+      "Grå": {
+        "hex": "#BFC4CA",
+        "opacity": 0.55
+      },
+      "Grön": {
+        "hex": "#9FD18B",
+        "opacity": 0.55
+      },
+      "Lila": {
+        "hex": "#CFB5E6",
+        "opacity": 0.55
+      },
+      "Orange": {
+        "hex": "#F7C588",
+        "opacity": 0.55
+      },
+      "Beige": {
+        "hex": "#E8D7BD",
+        "opacity": 0.55
+      },
+      "Blå": {
+        "hex": "#9CCCE8",
+        "opacity": 0.55
+      },
+      "Rosa": {
+        "hex": "#F2B8D2",
+        "opacity": 0.55
+      }
+    },
+    "beteckning_overrides": {
+      "C": "#D9B38C",
+      "H": "#CFA278",
+      "K": "#E0C0A0"
+    },
+    "boundary_styles": {
+      "planomrade": {
+        "color": "#000000",
+        "width_mm": 0.75,
+        "halo_color": "#888888",
+        "halo_width_mm": 3,
+        "halo_alpha": 0.45,
+        "pattern": "dashdot"
+      },
+      "anvandningsgrans": {
+        "color": "#000000",
+        "width_mm": 0.4,
+        "pattern": "solid"
+      },
+      "egenskapsgrans": {
+        "color": "#000000",
+        "width_mm": 0.25,
+        "pattern": "dash"
+      },
+      "sekundar_egenskapsgrans": {
+        "color": "#000000",
+        "width_mm": 0.25,
+        "pattern": "dashdot"
+      },
+      "administrativ_grans": {
+        "color": "#000000",
+        "width_mm": 0.35,
+        "pattern": "dashdotdot"
+      }
+    },
+    "layout_style": {
+      "layout_variant": "boverket_classic",
+      "header_bg": "#FFFFFF",
+      "header_fg": "#000000",
+      "header_border": "#000000",
+      "accent_color": "#111111",
+      "secondary_accent": "#444444",
+      "paper_tint": "#FFFFFF",
+      "border_color": "#000000",
+      "divider_color": "#888888",
+      "titleblock_bg": "#FFFFFF",
+      "title_font_pt": 14,
+      "subtitle_font_pt": 9,
+      "provisions_font_pt": 8.8,
+      "body_font_pt": 8.8,
+      "border_width_mm": 0.35,
+      "outer_frame_mm": 0.35,
+      "inner_frame_mm": 0.2,
+      "page_margin_mm": 12,
+      "grid_spacing_500_m": 50,
+      "grid_spacing_1000_m": 50,
+      "grid_spacing_2000_m": 100,
+      "authority_name": "Kommunstyrelsen",
+      "department_name": "Stadsbyggnadskontoret",
+      "department_label": "Kommunstyrelsen / Stadsbyggnadskontoret",
+      "case_prefix": "Dnr",
+      "default_crs_plan": "EPSG:3006",
+      "title_grid_style": "standard",
+      "crs_footer": "Plan: SWEREF 99 TM | Höjd: RH 2000"
+    }
+  },
+  "stockholm_stil": {
+    "display_name": "Stockholms stad — Stadsbyggnadskontoret",
+    "description": "Stadsbyggnadskontorets plankarta: kartan över hela arket, planbestämmelser i högerspalt, GRUNDKARTA och NORR/skala nere till vänster och fri SBK-namnruta med S-Dp-nummer nere till höger (Arial, SWEREF 99 18 00 / RH 2000).",
+    "layout_variant": "stockholm_l_frame",
+    "default_opacity": 1,
+    "fill_opacity": 1,
+    "accent_color": "#000000",
+    "secondary_accent": "#333333",
+    "header_bg": "#FFFFFF",
+    "header_fg": "#000000",
+    "paper_tint": "#FFFFFF",
+    "border_color": "#000000",
+    "divider_color": "#888888",
+    "titleblock_bg": "#FFFFFF",
+    "font_family": "Arial",
+    "css_font_family": "Arial, Helvetica, sans-serif",
+    "title_font_pt": 13.5,
+    "subtitle_font_pt": 8.5,
+    "body_font_pt": 8.5,
+    "authority_name": "Stockholms stad",
+    "department_name": "Stadsbyggnadskontoret",
+    "case_prefix": "S-Dp",
+    "default_crs_plan": "EPSG:3011",
+    "page_margin_mm": 8,
+    "outer_frame_mm": 0.35,
+    "inner_frame_mm": 0.22,
+    "plangrans_band_color": "#888888",
+    "plangrans_band_opacity": 0,
+    "emblem_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"26\" height=\"26\" viewBox=\"0 0 28 28\"><path d=\"M4,3 L24,3 L24,15 C24,21 14,25.5 14,25.5 C14,25.5 4,21 4,15 Z\" fill=\"#FFFFFF\" stroke=\"#000000\" stroke-width=\"1.4\"/><polygon points=\"7.5,18 9,10.5 12,14 14,8.5 16,14 19,10.5 20.5,18\" fill=\"#000000\"/><rect x=\"7.5\" y=\"19.2\" width=\"13\" height=\"1.8\" fill=\"#000000\"/><circle cx=\"14\" cy=\"7.2\" r=\"1.0\" fill=\"#000000\"/></svg>",
+    "colors": {
+      "Gul": {
+        "hex": "#FFE485",
+        "opacity": 1
+      },
+      "Ljusgrå": {
+        "hex": "#FFFFFF",
+        "opacity": 1
+      },
+      "Ljusgrön": {
+        "hex": "#D2E8C2",
+        "opacity": 1
+      },
+      "Brun": {
+        "hex": "#E3D2B0",
+        "opacity": 1
+      },
+      "Röd": {
+        "hex": "#E8A6A0",
+        "opacity": 1
+      },
+      "Blågrå": {
+        "hex": "#B9C7D3",
+        "opacity": 1
+      },
+      "Grå": {
+        "hex": "#C8C8C8",
+        "opacity": 1
+      },
+      "Grön": {
+        "hex": "#BFDDA8",
+        "opacity": 1
+      },
+      "Lila": {
+        "hex": "#D2BDE6",
+        "opacity": 1
+      },
+      "Orange": {
+        "hex": "#EDB27F",
+        "opacity": 1
+      },
+      "Beige": {
+        "hex": "#E9DCC2",
+        "opacity": 1
+      },
+      "Blå": {
+        "hex": "#A9D1EC",
+        "opacity": 1
+      },
+      "Rosa": {
+        "hex": "#F1C2D6",
+        "opacity": 1
+      }
+    },
+    "beteckning_overrides": {
+      "B": "#FFE485",
+      "C": "#E3D2B0",
+      "K": "#B2AF93",
+      "H": "#D9B98C",
+      "J": "#C9B9A6",
+      "D": "#E8B8A8",
+      "S": "#E8A6A0",
+      "R": "#EDB27F",
+      "Y": "#EDB27F",
+      "P": "#FFFFFF",
+      "E": "#C8C8C8",
+      "T": "#C8C8C8",
+      "Z": "#D9D9D9",
+      "GATA": "#FFFFFF",
+      "TORG": "#FFFFFF",
+      "GÅNG": "#FFFFFF",
+      "GÅGATA": "#FFFFFF",
+      "GC-VÄG": "#FFFFFF",
+      "VÄG": "#FFFFFF",
+      "PARKERING": "#FFFFFF",
+      "TORG1": "#FFFFFF",
+      "PARK": "#D2E8C2",
+      "NATUR": "#D2E8C2",
+      "LEK": "#D2E8C2",
+      "W": "#C7E3F2",
+      "V": "#C7E3F2"
+    },
+    "boundary_styles": {
+      "planomrade": {
+        "color": "#000000",
+        "width_mm": 0.7,
+        "halo_color": "#FFFFFF",
+        "halo_width_mm": 0,
+        "halo_alpha": 0,
+        "pattern": "solid"
+      },
+      "anvandningsgrans": {
+        "color": "#000000",
+        "width_mm": 0.35,
+        "pattern": "dashdot"
+      },
+      "egenskapsgrans": {
+        "color": "#000000",
+        "width_mm": 0.3,
+        "pattern": "dash"
+      },
+      "sekundar_egenskapsgrans": {
+        "color": "#000000",
+        "width_mm": 0.3,
+        "pattern": "dash_plus"
+      },
+      "administrativ_grans": {
+        "color": "#000000",
+        "width_mm": 0.3,
+        "pattern": "dashdotdot"
+      }
+    },
+    "layout_style": {
+      "layout_variant": "stockholm_l_frame",
+      "header_bg": "#FFFFFF",
+      "header_fg": "#000000",
+      "header_border": "#000000",
+      "accent_color": "#000000",
+      "secondary_accent": "#333333",
+      "paper_tint": "#FFFFFF",
+      "border_color": "#000000",
+      "divider_color": "#888888",
+      "titleblock_bg": "#FFFFFF",
+      "title_font_pt": 30,
+      "subtitle_font_pt": 8.5,
+      "provisions_font_pt": 8,
+      "body_font_pt": 8,
+      "border_width_mm": 0.35,
+      "outer_frame_mm": 0.35,
+      "inner_frame_mm": 0.22,
+      "page_margin_mm": 8,
+      "grid_spacing_500_m": 50,
+      "grid_spacing_1000_m": 100,
+      "grid_spacing_2000_m": 200,
+      "authority_name": "Stockholms stad",
+      "department_name": "Stadsbyggnadskontoret",
+      "department_label": "Stockholms stadsbyggnadskontor Planavdelningen",
+      "case_prefix": "S-Dp",
+      "default_crs_plan": "EPSG:3011",
+      "title_grid_style": "stockholm_grid",
+      "skede_stamps": [
+        "Samråd",
+        "Granskning",
+        "Godkännande",
+        "Antagande",
+        "Laga kraft"
+      ],
+      "crs_footer": "Koordinatsystem: Sweref 99 18 00 i plan och RH2000 i höjd.",
+      "cartography": "sbk",
+      "decision_body": "SBN",
+      "grundkarta_upprattad_av": "Stadsmätningsavdelningen"
+    }
+  },
+  "goteborg_stil": {
+    "display_name": "Göteborgs Stad — Stadsbyggnadskontoret",
+    "description": "Autentisk Göteborgs-plankarta med flerspaltiga bestämmelser till höger och klassisk svartvit CAD-stämpel med beslutslinjer och signaturkolumner.",
+    "layout_variant": "goteborg_cad",
+    "default_opacity": 0.56,
+    "fill_opacity": 0.56,
+    "accent_color": "#000000",
+    "secondary_accent": "#333333",
+    "header_bg": "#FFFFFF",
+    "header_fg": "#000000",
+    "paper_tint": "#FFFFFF",
+    "border_color": "#000000",
+    "divider_color": "#888888",
+    "titleblock_bg": "#FFFFFF",
+    "font_family": "Arial",
+    "css_font_family": "Arial, 'Helvetica Neue', Helvetica, sans-serif",
+    "title_font_pt": 14,
+    "subtitle_font_pt": 9,
+    "body_font_pt": 8.5,
+    "authority_name": "Göteborgs Stad",
+    "department_name": "Stadsbyggnadskontoret",
+    "case_prefix": "SBF",
+    "default_crs_plan": "EPSG:3007",
+    "page_margin_mm": 12,
+    "outer_frame_mm": 0.35,
+    "inner_frame_mm": 0.22,
+    "plangrans_band_color": "#888888",
+    "plangrans_band_opacity": 0.44,
+    "emblem_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"28\" height=\"28\" viewBox=\"0 0 28 28\"><path d=\"M4,3 L24,3 L24,15 C24,21 14,25.5 14,25.5 C14,25.5 4,21 4,15 Z\" fill=\"#FFFFFF\" stroke=\"#000000\" stroke-width=\"1.4\"/><path d=\"M6.5,11 Q10,9 14,11 Q18,13 21.5,11\" fill=\"none\" stroke=\"#000000\" stroke-width=\"1.3\"/><path d=\"M6.5,15.5 Q10,13.5 14,15.5 Q18,17.5 21.5,15.5\" fill=\"none\" stroke=\"#000000\" stroke-width=\"1.3\"/><polygon points=\"14,5.2 15.8,8.5 12.2,8.5\" fill=\"#000000\"/><circle cx=\"14\" cy=\"20\" r=\"1.5\" fill=\"#000000\"/></svg>",
+    "colors": {
+      "Gul": {
+        "hex": "#FDE97C",
+        "opacity": 0.56
+      },
+      "Ljusgrå": {
+        "hex": "#E0E5E9",
+        "opacity": 0.56
+      },
+      "Ljusgrön": {
+        "hex": "#C2E2B2",
+        "opacity": 0.56
+      },
+      "Brun": {
+        "hex": "#D6AE84",
+        "opacity": 0.56
+      },
+      "Röd": {
+        "hex": "#EC9494",
+        "opacity": 0.56
+      },
+      "Blågrå": {
+        "hex": "#A9C0D1",
+        "opacity": 0.56
+      },
+      "Grå": {
+        "hex": "#B6BFC8",
+        "opacity": 0.56
+      },
+      "Grön": {
+        "hex": "#95CB82",
+        "opacity": 0.56
+      },
+      "Lila": {
+        "hex": "#CBB0E2",
+        "opacity": 0.56
+      },
+      "Orange": {
+        "hex": "#F4C07C",
+        "opacity": 0.56
+      },
+      "Beige": {
+        "hex": "#E4D3B6",
+        "opacity": 0.56
+      },
+      "Blå": {
+        "hex": "#8EC4E4",
+        "opacity": 0.56
+      },
+      "Rosa": {
+        "hex": "#EFAECB",
+        "opacity": 0.56
+      }
+    },
+    "beteckning_overrides": {
+      "C": "#D6AE84",
+      "H": "#CB9B6B",
+      "K": "#E0C19E"
+    },
+    "boundary_styles": {
+      "planomrade": {
+        "color": "#000000",
+        "width_mm": 0.75,
+        "halo_color": "#888888",
+        "halo_width_mm": 2.8,
+        "halo_alpha": 0.44,
+        "pattern": "dashdot"
+      },
+      "anvandningsgrans": {
+        "color": "#000000",
+        "width_mm": 0.4,
+        "pattern": "solid"
+      },
+      "egenskapsgrans": {
+        "color": "#000000",
+        "width_mm": 0.25,
+        "pattern": "dash"
+      },
+      "sekundar_egenskapsgrans": {
+        "color": "#000000",
+        "width_mm": 0.25,
+        "pattern": "dashdot"
+      },
+      "administrativ_grans": {
+        "color": "#000000",
+        "width_mm": 0.35,
+        "pattern": "dashdotdot"
+      }
+    },
+    "layout_style": {
+      "layout_variant": "goteborg_cad",
+      "header_bg": "#FFFFFF",
+      "header_fg": "#000000",
+      "header_border": "#000000",
+      "accent_color": "#000000",
+      "secondary_accent": "#333333",
+      "paper_tint": "#FFFFFF",
+      "border_color": "#000000",
+      "divider_color": "#888888",
+      "titleblock_bg": "#FFFFFF",
+      "title_font_pt": 14,
+      "subtitle_font_pt": 9,
+      "provisions_font_pt": 8.5,
+      "body_font_pt": 8.5,
+      "border_width_mm": 0.35,
+      "outer_frame_mm": 0.35,
+      "inner_frame_mm": 0.22,
+      "page_margin_mm": 12,
+      "grid_spacing_500_m": 50,
+      "grid_spacing_1000_m": 50,
+      "grid_spacing_2000_m": 100,
+      "authority_name": "Göteborgs Stad",
+      "department_name": "Stadsbyggnadskontoret",
+      "department_label": "Stadsbyggnadskontoret",
+      "case_prefix": "SBF",
+      "default_crs_plan": "EPSG:3007",
+      "title_grid_style": "goteborg_cad",
+      "skede_stamps": [
+        "Samråd",
+        "Granskning",
+        "Antagande",
+        "Laga kraft"
+      ],
+      "crs_footer": "Plan: SWEREF 99 12 00 | Höjd: RH 2000"
+    }
+  },
+  "malmo_stil": {
+    "display_name": "Malmö stad — Stadsbyggnadskontoret",
+    "description": "Stram svartvit Malmö-plankarta med flerspaltiga planbestämmelser, fin grundkarta och Dp-stämpel i A4-vikbredd.",
+    "layout_variant": "malmo_editorial",
+    "default_opacity": 0.56,
+    "fill_opacity": 0.56,
+    "accent_color": "#000000",
+    "secondary_accent": "#333333",
+    "header_bg": "#FFFFFF",
+    "header_fg": "#000000",
+    "paper_tint": "#FFFFFF",
+    "border_color": "#000000",
+    "divider_color": "#888888",
+    "titleblock_bg": "#FFFFFF",
+    "font_family": "Helvetica Neue",
+    "css_font_family": "'Helvetica Neue', Arial, Helvetica, sans-serif",
+    "title_font_pt": 14,
+    "subtitle_font_pt": 9,
+    "body_font_pt": 8.5,
+    "authority_name": "Malmö stad",
+    "department_name": "Stadsbyggnadskontoret",
+    "case_prefix": "Dp",
+    "default_crs_plan": "EPSG:3008",
+    "page_margin_mm": 12,
+    "outer_frame_mm": 0.35,
+    "inner_frame_mm": 0.22,
+    "plangrans_band_color": "#8C918E",
+    "plangrans_band_opacity": 0.42,
+    "emblem_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"26\" height=\"26\" viewBox=\"0 0 28 28\"><path d=\"M4,3 L24,3 L24,15 C24,20.8 14,25.2 14,25.2 C14,25.2 4,20.8 4,15 Z\" fill=\"#FFFFFF\" stroke=\"#000000\" stroke-width=\"1.4\"/><polygon points=\"8.5,11 10.5,7 14,9.5 17.5,7 19.5,11\" fill=\"#000000\"/><polygon points=\"8,18.5 14,12.5 20,18.5 17.2,18.5 14,15.3 10.8,18.5\" fill=\"#000000\"/><rect x=\"10\" y=\"20\" width=\"8\" height=\"1.4\" fill=\"#000000\"/></svg>",
+    "colors": {
+      "Gul": {
+        "hex": "#FAE67D",
+        "opacity": 0.56
+      },
+      "Ljusgrå": {
+        "hex": "#E1E4E6",
+        "opacity": 0.56
+      },
+      "Ljusgrön": {
+        "hex": "#C4DFB2",
+        "opacity": 0.56
+      },
+      "Brun": {
+        "hex": "#D3AA82",
+        "opacity": 0.56
+      },
+      "Röd": {
+        "hex": "#E89292",
+        "opacity": 0.56
+      },
+      "Blågrå": {
+        "hex": "#B2C2CE",
+        "opacity": 0.56
+      },
+      "Grå": {
+        "hex": "#B9BFC4",
+        "opacity": 0.56
+      },
+      "Grön": {
+        "hex": "#96C884",
+        "opacity": 0.56
+      },
+      "Lila": {
+        "hex": "#C8ACE0",
+        "opacity": 0.56
+      },
+      "Orange": {
+        "hex": "#F2BC7B",
+        "opacity": 0.56
+      },
+      "Beige": {
+        "hex": "#E3D1B5",
+        "opacity": 0.56
+      },
+      "Blå": {
+        "hex": "#95C5E2",
+        "opacity": 0.56
+      },
+      "Rosa": {
+        "hex": "#ECAFCA",
+        "opacity": 0.56
+      }
+    },
+    "beteckning_overrides": {
+      "C": "#D3AA82",
+      "H": "#C5956B",
+      "K": "#DFBE9B"
+    },
+    "boundary_styles": {
+      "planomrade": {
+        "color": "#000000",
+        "width_mm": 0.75,
+        "halo_color": "#8C918E",
+        "halo_width_mm": 3,
+        "halo_alpha": 0.42,
+        "pattern": "dashdot"
+      },
+      "anvandningsgrans": {
+        "color": "#000000",
+        "width_mm": 0.4,
+        "pattern": "solid"
+      },
+      "egenskapsgrans": {
+        "color": "#000000",
+        "width_mm": 0.25,
+        "pattern": "dash"
+      },
+      "sekundar_egenskapsgrans": {
+        "color": "#000000",
+        "width_mm": 0.22,
+        "pattern": "dashdot"
+      },
+      "administrativ_grans": {
+        "color": "#000000",
+        "width_mm": 0.35,
+        "pattern": "dashdotdot"
+      }
+    },
+    "layout_style": {
+      "layout_variant": "malmo_editorial",
+      "header_bg": "#FFFFFF",
+      "header_fg": "#000000",
+      "header_border": "#000000",
+      "accent_color": "#000000",
+      "secondary_accent": "#333333",
+      "paper_tint": "#FFFFFF",
+      "border_color": "#000000",
+      "divider_color": "#888888",
+      "titleblock_bg": "#FFFFFF",
+      "title_font_pt": 14,
+      "subtitle_font_pt": 9,
+      "provisions_font_pt": 8.5,
+      "body_font_pt": 8.5,
+      "border_width_mm": 0.35,
+      "outer_frame_mm": 0.35,
+      "inner_frame_mm": 0.22,
+      "page_margin_mm": 12,
+      "grid_spacing_500_m": 50,
+      "grid_spacing_1000_m": 50,
+      "grid_spacing_2000_m": 100,
+      "authority_name": "Malmö stad",
+      "department_name": "Stadsbyggnadskontoret",
+      "department_label": "Stadsbyggnadskontoret",
+      "case_prefix": "Dp",
+      "default_crs_plan": "EPSG:3008",
+      "title_grid_style": "malmo_editorial",
+      "skede_stamps": [
+        "Samråd",
+        "Granskning",
+        "Godkänd (SBN)",
+        "Antagen (SBN / KF)",
+        "Laga kraft"
+      ],
+      "crs_footer": "Plan: SWEREF 99 13 30 | Höjd: RH 2000"
+    }
+  },
+  "klassisk_kommun": {
+    "display_name": "Klassisk kommunal stil (Solna / Uppsala)",
+    "description": "Modern svensk kommunal plankarta (inspirerad av Solna 2026 & Uppsala) med två öppna bestämmelsespalter, fin Kartbeteckningar-spalt och svartvit CAD-stämpel.",
+    "layout_variant": "solna_klassisk",
+    "default_opacity": 0.55,
+    "fill_opacity": 0.55,
+    "accent_color": "#000000",
+    "secondary_accent": "#333333",
+    "header_bg": "#FFFFFF",
+    "header_fg": "#000000",
+    "paper_tint": "#FFFFFF",
+    "border_color": "#000000",
+    "divider_color": "#888888",
+    "titleblock_bg": "#FFFFFF",
+    "font_family": "Arial",
+    "css_font_family": "Arial, 'Helvetica Neue', Helvetica, sans-serif",
+    "title_font_pt": 14,
+    "subtitle_font_pt": 9,
+    "body_font_pt": 8.5,
+    "authority_name": "Kommun",
+    "department_name": "Stadsbyggnadsförvaltningen",
+    "case_prefix": "PLAN",
+    "default_crs_plan": "EPSG:3006",
+    "page_margin_mm": 12,
+    "outer_frame_mm": 0.35,
+    "inner_frame_mm": 0.22,
+    "plangrans_band_color": "#8A94A0",
+    "plangrans_band_opacity": 0.42,
+    "emblem_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"26\" height=\"26\" viewBox=\"0 0 28 28\"><path d=\"M4,3 L24,3 L24,15 C24,21 14,25.5 14,25.5 C14,25.5 4,21 4,15 Z\" fill=\"#FFFFFF\" stroke=\"#000000\" stroke-width=\"1.4\"/><rect x=\"10\" y=\"10\" width=\"8\" height=\"9\" fill=\"none\" stroke=\"#000000\" stroke-width=\"1.2\"/><rect x=\"9\" y=\"7.8\" width=\"2.3\" height=\"2.2\" fill=\"#000000\"/><rect x=\"12.85\" y=\"7.8\" width=\"2.3\" height=\"2.2\" fill=\"#000000\"/><rect x=\"16.7\" y=\"7.8\" width=\"2.3\" height=\"2.2\" fill=\"#000000\"/><rect x=\"12.8\" y=\"14.5\" width=\"2.4\" height=\"4.5\" fill=\"#000000\"/></svg>",
+    "colors": {
+      "Gul": {
+        "hex": "#FCEB82",
+        "opacity": 0.55
+      },
+      "Ljusgrå": {
+        "hex": "#E3E5E7",
+        "opacity": 0.55
+      },
+      "Ljusgrön": {
+        "hex": "#C6E2B3",
+        "opacity": 0.55
+      },
+      "Brun": {
+        "hex": "#D5AE84",
+        "opacity": 0.55
+      },
+      "Röd": {
+        "hex": "#EC9696",
+        "opacity": 0.55
+      },
+      "Blågrå": {
+        "hex": "#B5C4D1",
+        "opacity": 0.55
+      },
+      "Grå": {
+        "hex": "#BCC1C7",
+        "opacity": 0.55
+      },
+      "Grön": {
+        "hex": "#98CB86",
+        "opacity": 0.55
+      },
+      "Lila": {
+        "hex": "#CCB0E2",
+        "opacity": 0.55
+      },
+      "Orange": {
+        "hex": "#F4C182",
+        "opacity": 0.55
+      },
+      "Beige": {
+        "hex": "#E6D5BA",
+        "opacity": 0.55
+      },
+      "Blå": {
+        "hex": "#96C8E5",
+        "opacity": 0.55
+      },
+      "Rosa": {
+        "hex": "#EFAFD0",
+        "opacity": 0.55
+      }
+    },
+    "beteckning_overrides": {
+      "C": "#D5AE84",
+      "H": "#C7996C",
+      "K": "#E1C29D"
+    },
+    "boundary_styles": {
+      "planomrade": {
+        "color": "#000000",
+        "width_mm": 0.75,
+        "halo_color": "#8A94A0",
+        "halo_width_mm": 3,
+        "halo_alpha": 0.42,
+        "pattern": "dashdot"
+      },
+      "anvandningsgrans": {
+        "color": "#000000",
+        "width_mm": 0.4,
+        "pattern": "solid"
+      },
+      "egenskapsgrans": {
+        "color": "#000000",
+        "width_mm": 0.25,
+        "pattern": "dash"
+      },
+      "sekundar_egenskapsgrans": {
+        "color": "#000000",
+        "width_mm": 0.22,
+        "pattern": "dashdot"
+      },
+      "administrativ_grans": {
+        "color": "#000000",
+        "width_mm": 0.35,
+        "pattern": "dashdotdot"
+      }
+    },
+    "layout_style": {
+      "layout_variant": "solna_klassisk",
+      "header_bg": "#FFFFFF",
+      "header_fg": "#000000",
+      "header_border": "#000000",
+      "accent_color": "#000000",
+      "secondary_accent": "#333333",
+      "paper_tint": "#FFFFFF",
+      "border_color": "#000000",
+      "divider_color": "#888888",
+      "titleblock_bg": "#FFFFFF",
+      "title_font_pt": 14,
+      "subtitle_font_pt": 9,
+      "provisions_font_pt": 8.5,
+      "body_font_pt": 8.5,
+      "border_width_mm": 0.35,
+      "outer_frame_mm": 0.35,
+      "inner_frame_mm": 0.22,
+      "page_margin_mm": 12,
+      "grid_spacing_500_m": 50,
+      "grid_spacing_1000_m": 50,
+      "grid_spacing_2000_m": 100,
+      "authority_name": "Kommun",
+      "department_name": "Stadsbyggnadsförvaltningen",
+      "department_label": "Stadsbyggnadsförvaltningen",
+      "case_prefix": "PLAN",
+      "default_crs_plan": "EPSG:3006",
+      "title_grid_style": "solna_klassisk",
+      "skede_stamps": [
+        "Samråd",
+        "Granskning",
+        "Godkänd",
+        "Antagen",
+        "Laga kraft"
+      ],
+      "crs_footer": "Plan: SWEREF 99 TM | Höjd: RH 2000"
+    }
+  },
+  "orebro_stil": {
+    "display_name": "Örebro kommun — Bottenlayout (flerspalt)",
+    "description": "Autentisk Örebro-plankarta (inspirerad av Kränglan 3:1) med kartfält upptill och öppna bestämmelsespalter, grundkartetecken och rithuvud i nederkant.",
+    "layout_variant": "orebro_bottom",
+    "default_opacity": 0.55,
+    "fill_opacity": 0.55,
+    "accent_color": "#000000",
+    "secondary_accent": "#333333",
+    "header_bg": "#FFFFFF",
+    "header_fg": "#000000",
+    "paper_tint": "#FFFFFF",
+    "border_color": "#000000",
+    "divider_color": "#888888",
+    "titleblock_bg": "#FFFFFF",
+    "font_family": "Arial",
+    "css_font_family": "Arial, 'Helvetica Neue', Helvetica, sans-serif",
+    "title_font_pt": 14.5,
+    "subtitle_font_pt": 9,
+    "body_font_pt": 8.5,
+    "authority_name": "Örebro kommun",
+    "department_name": "Miljö- och stadsbyggnadsförvaltningen",
+    "case_prefix": "Bom",
+    "default_crs_plan": "EPSG:3009",
+    "page_margin_mm": 12,
+    "outer_frame_mm": 0.35,
+    "inner_frame_mm": 0.22,
+    "plangrans_band_color": "#888888",
+    "plangrans_band_opacity": 0.42,
+    "emblem_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"26\" height=\"26\" viewBox=\"0 0 28 28\"><path d=\"M4,3 L24,3 L24,15 C24,21 14,25.5 14,25.5 C14,25.5 4,21 4,15 Z\" fill=\"#FFFFFF\" stroke=\"#000000\" stroke-width=\"1.4\"/><polygon points=\"14,6 18.5,11.5 15.5,11.5 15.5,20 12.5,20 12.5,11.5 9.5,11.5\" fill=\"#000000\"/><circle cx=\"8.5\" cy=\"17\" r=\"1.6\" fill=\"#000000\"/><circle cx=\"19.5\" cy=\"17\" r=\"1.6\" fill=\"#000000\"/></svg>",
+    "colors": {
+      "Gul": {
+        "hex": "#FCEB82",
+        "opacity": 0.55
+      },
+      "Ljusgrå": {
+        "hex": "#E3E5E7",
+        "opacity": 0.55
+      },
+      "Ljusgrön": {
+        "hex": "#C6E2B3",
+        "opacity": 0.55
+      },
+      "Brun": {
+        "hex": "#D5AE84",
+        "opacity": 0.55
+      },
+      "Röd": {
+        "hex": "#EC9696",
+        "opacity": 0.55
+      },
+      "Blågrå": {
+        "hex": "#B5C4D1",
+        "opacity": 0.55
+      },
+      "Grå": {
+        "hex": "#BCC1C7",
+        "opacity": 0.55
+      },
+      "Grön": {
+        "hex": "#98CB86",
+        "opacity": 0.55
+      },
+      "Lila": {
+        "hex": "#CCB0E2",
+        "opacity": 0.55
+      },
+      "Orange": {
+        "hex": "#F4C182",
+        "opacity": 0.55
+      },
+      "Beige": {
+        "hex": "#E6D5BA",
+        "opacity": 0.55
+      },
+      "Blå": {
+        "hex": "#96C8E5",
+        "opacity": 0.55
+      },
+      "Rosa": {
+        "hex": "#EFAFD0",
+        "opacity": 0.55
+      }
+    },
+    "beteckning_overrides": {
+      "C": "#D5AE84",
+      "H": "#C7996C",
+      "K": "#E1C29D"
+    },
+    "boundary_styles": {
+      "planomrade": {
+        "color": "#000000",
+        "width_mm": 0.75,
+        "halo_color": "#888888",
+        "halo_width_mm": 3,
+        "halo_alpha": 0.42,
+        "pattern": "dashdot"
+      },
+      "anvandningsgrans": {
+        "color": "#000000",
+        "width_mm": 0.4,
+        "pattern": "solid"
+      },
+      "egenskapsgrans": {
+        "color": "#000000",
+        "width_mm": 0.25,
+        "pattern": "dash"
+      },
+      "sekundar_egenskapsgrans": {
+        "color": "#000000",
+        "width_mm": 0.22,
+        "pattern": "dashdot"
+      },
+      "administrativ_grans": {
+        "color": "#000000",
+        "width_mm": 0.35,
+        "pattern": "dashdotdot"
+      }
+    },
+    "layout_style": {
+      "layout_variant": "orebro_bottom",
+      "header_bg": "#FFFFFF",
+      "header_fg": "#000000",
+      "header_border": "#000000",
+      "accent_color": "#000000",
+      "secondary_accent": "#333333",
+      "paper_tint": "#FFFFFF",
+      "border_color": "#000000",
+      "divider_color": "#888888",
+      "titleblock_bg": "#FFFFFF",
+      "title_font_pt": 14.5,
+      "subtitle_font_pt": 9,
+      "provisions_font_pt": 8.5,
+      "body_font_pt": 8.5,
+      "border_width_mm": 0.35,
+      "outer_frame_mm": 0.35,
+      "inner_frame_mm": 0.22,
+      "page_margin_mm": 12,
+      "grid_spacing_500_m": 50,
+      "grid_spacing_1000_m": 50,
+      "grid_spacing_2000_m": 100,
+      "authority_name": "Örebro kommun",
+      "department_name": "Miljö- och stadsbyggnadsförvaltningen",
+      "department_label": "Miljö- och stadsbyggnadsförvaltningen",
+      "case_prefix": "Bom",
+      "default_crs_plan": "EPSG:3009",
+      "title_grid_style": "orebro_bottom",
+      "skede_stamps": [
+        "Samråd",
+        "Granskning",
+        "Antagande",
+        "Laga kraft"
+      ],
+      "crs_footer": "Plan: SWEREF 99 15 00 | Höjd: RH 2000"
+    }
+  },
+  "hogkontrast_tryck": {
+    "display_name": "Högkontrast Tryck (A1/A0)",
+    "description": "Högre färgmättnad och opacitet (0.62) optimerad för storformatsutskrift på papper i A1/A0.",
+    "layout_variant": "boverket_classic",
+    "default_opacity": 0.62,
+    "fill_opacity": 0.62,
+    "accent_color": "#111111",
+    "secondary_accent": "#333333",
+    "header_bg": "#FFFFFF",
+    "header_fg": "#000000",
+    "paper_tint": "#FFFFFF",
+    "border_color": "#000000",
+    "divider_color": "#888888",
+    "titleblock_bg": "#FFFFFF",
+    "font_family": "Arial",
+    "css_font_family": "Arial, Helvetica, sans-serif",
+    "title_font_pt": 15,
+    "subtitle_font_pt": 9.5,
+    "body_font_pt": 8.8,
+    "authority_name": "Kommunstyrelsen",
+    "department_name": "Stadsbyggnadskontoret",
+    "case_prefix": "Dnr",
+    "default_crs_plan": "EPSG:3006",
+    "page_margin_mm": 12,
+    "outer_frame_mm": 0.4,
+    "inner_frame_mm": 0.22,
+    "plangrans_band_color": "#7A7A7A",
+    "plangrans_band_opacity": 0.48,
+    "emblem_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"26\" height=\"26\" viewBox=\"0 0 28 28\"><rect x=\"2\" y=\"2\" width=\"24\" height=\"24\" fill=\"#FFFFFF\" stroke=\"#000000\" stroke-width=\"1.8\"/><line x1=\"2\" y1=\"14\" x2=\"26\" y2=\"14\" stroke=\"#000000\" stroke-width=\"1.0\"/><line x1=\"14\" y1=\"2\" x2=\"14\" y2=\"26\" stroke=\"#000000\" stroke-width=\"1.0\"/><polygon points=\"14,5 18,14 14,23 10,14\" fill=\"#000000\"/><circle cx=\"14\" cy=\"14\" r=\"2.2\" fill=\"#FFFFFF\"/></svg>",
+    "colors": {
+      "Gul": {
+        "hex": "#FFE45E",
+        "opacity": 0.62
+      },
+      "Ljusgrå": {
+        "hex": "#D6D9DE",
+        "opacity": 0.62
+      },
+      "Ljusgrön": {
+        "hex": "#AEDB92",
+        "opacity": 0.62
+      },
+      "Brun": {
+        "hex": "#C99563",
+        "opacity": 0.62
+      },
+      "Röd": {
+        "hex": "#E67373",
+        "opacity": 0.62
+      },
+      "Blågrå": {
+        "hex": "#9AB2C6",
+        "opacity": 0.62
+      },
+      "Grå": {
+        "hex": "#A9B0B8",
+        "opacity": 0.62
+      },
+      "Grön": {
+        "hex": "#7FC266",
+        "opacity": 0.62
+      },
+      "Lila": {
+        "hex": "#BC93DB",
+        "opacity": 0.62
+      },
+      "Orange": {
+        "hex": "#F0AA56",
+        "opacity": 0.62
+      },
+      "Beige": {
+        "hex": "#DEC298",
+        "opacity": 0.62
+      },
+      "Blå": {
+        "hex": "#78B8E0",
+        "opacity": 0.62
+      },
+      "Rosa": {
+        "hex": "#E88FB8",
+        "opacity": 0.62
+      }
+    },
+    "beteckning_overrides": {
+      "C": "#C99563",
+      "H": "#BD834F",
+      "K": "#D6AA7E"
+    },
+    "boundary_styles": {
+      "planomrade": {
+        "color": "#000000",
+        "width_mm": 0.8,
+        "halo_color": "#7A7A7A",
+        "halo_width_mm": 3.2,
+        "halo_alpha": 0.48,
+        "pattern": "dashdot"
+      },
+      "anvandningsgrans": {
+        "color": "#000000",
+        "width_mm": 0.45,
+        "pattern": "solid"
+      },
+      "egenskapsgrans": {
+        "color": "#000000",
+        "width_mm": 0.28,
+        "pattern": "dash"
+      },
+      "sekundar_egenskapsgrans": {
+        "color": "#000000",
+        "width_mm": 0.28,
+        "pattern": "dashdot"
+      },
+      "administrativ_grans": {
+        "color": "#000000",
+        "width_mm": 0.38,
+        "pattern": "dashdotdot"
+      }
+    },
+    "layout_style": {
+      "layout_variant": "boverket_classic",
+      "header_bg": "#FFFFFF",
+      "header_fg": "#000000",
+      "header_border": "#000000",
+      "accent_color": "#111111",
+      "secondary_accent": "#333333",
+      "paper_tint": "#FFFFFF",
+      "border_color": "#000000",
+      "divider_color": "#888888",
+      "titleblock_bg": "#FFFFFF",
+      "title_font_pt": 15,
+      "subtitle_font_pt": 9.5,
+      "provisions_font_pt": 8.8,
+      "body_font_pt": 8.8,
+      "border_width_mm": 0.4,
+      "outer_frame_mm": 0.4,
+      "inner_frame_mm": 0.22,
+      "page_margin_mm": 12,
+      "grid_spacing_500_m": 50,
+      "grid_spacing_1000_m": 50,
+      "grid_spacing_2000_m": 100,
+      "authority_name": "Kommunstyrelsen",
+      "department_name": "Stadsbyggnadskontoret",
+      "department_label": "Stadsbyggnadskontoret",
+      "case_prefix": "Dnr",
+      "default_crs_plan": "EPSG:3006",
+      "title_grid_style": "standard",
+      "crs_footer": "Plan: SWEREF 99 TM | Höjd: RH 2000"
+    }
+  }
+}

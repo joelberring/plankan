@@ -1,0 +1,467 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142330.0,
+        6582455.0
+       ],
+       [
+        142405.0,
+        6582455.0
+       ],
+       [
+        142405.0,
+        6582395.0
+       ],
+       [
+        142330.0,
+        6582395.0
+       ],
+       [
+        142330.0,
+        6582455.0
+       ]
+      ],
+      [
+       [
+        142336.0,
+        6582436.0
+       ],
+       [
+        142336.0,
+        6582401.0
+       ],
+       [
+        142385.0,
+        6582401.0
+       ],
+       [
+        142385.0,
+        6582436.0
+       ],
+       [
+        142336.0,
+        6582436.0
+       ]
+      ],
+      [
+       [
+        142401.0,
+        6582450.0
+       ],
+       [
+        142387.0,
+        6582450.0
+       ],
+       [
+        142387.0,
+        6582437.0
+       ],
+       [
+        142401.0,
+        6582437.0
+       ],
+       [
+        142401.0,
+        6582450.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "b91ff53a-d004-4051-b930-dc08d0a8ef50",
+    "anvandningsform": "Kvartersmark",
+    "kategori": "Begränsning av markens utnyttjande",
+    "beteckning": "",
+    "katalog_uuid": "f63321f7-04a1-4e2c-9ab1-467a2f24a9bb",
+    "bestammelsekod": "DP_KM_Eg_BegransningAvMarkensUtnyttjande_EjByggnadsverk_Prickmark",
+    "formulering": "Marken får inte förses med byggnad.",
+    "symbol_typ": "prickmark",
+    "sekundar_grans": 0,
+    "parameter_json": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142405.0,
+        6582395.0
+       ],
+       [
+        142405.0,
+        6582455.0
+       ],
+       [
+        142442.0,
+        6582455.0
+       ],
+       [
+        142442.0,
+        6582395.0
+       ],
+       [
+        142405.0,
+        6582395.0
+       ]
+      ],
+      [
+       [
+        142438.0,
+        6582441.0
+       ],
+       [
+        142409.0,
+        6582441.0
+       ],
+       [
+        142409.0,
+        6582399.0
+       ],
+       [
+        142438.0,
+        6582399.0
+       ],
+       [
+        142438.0,
+        6582441.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "eba26eff-1d9f-4a29-9914-169114e4d3ab",
+    "anvandningsform": "Kvartersmark",
+    "kategori": "Begränsning av markens utnyttjande",
+    "beteckning": "",
+    "katalog_uuid": "f63321f7-04a1-4e2c-9ab1-467a2f24a9bb",
+    "bestammelsekod": "DP_KM_Eg_BegransningAvMarkensUtnyttjande_EjByggnadsverk_Prickmark",
+    "formulering": "Marken får inte förses med byggnad.",
+    "symbol_typ": "prickmark",
+    "sekundar_grans": 0,
+    "parameter_json": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142401.0,
+        6582437.0
+       ],
+       [
+        142401.0,
+        6582450.0
+       ],
+       [
+        142387.0,
+        6582450.0
+       ],
+       [
+        142387.0,
+        6582437.0
+       ],
+       [
+        142401.0,
+        6582437.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "bc8246b0-bd42-4c05-817c-adaeb192bf56",
+    "anvandningsform": "Kvartersmark",
+    "kategori": "Begränsning av markens utnyttjande",
+    "beteckning": "ö₁",
+    "katalog_uuid": "1250470c-c0f9-4fc4-a4f2-0e507aeedb0d",
+    "bestammelsekod": "DP_KM_Eg_BegransningAvMarkensUtnyttjande_TypByggnadsverk_Korsmark_KomplementOchAndra",
+    "formulering": "Marken får endast förses med komplementbyggnad och andra anläggningar än byggnader.",
+    "symbol_typ": "korsmark",
+    "sekundar_grans": 0,
+    "parameter_json": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142385.0,
+        6582401.0
+       ],
+       [
+        142385.0,
+        6582436.0
+       ],
+       [
+        142336.0,
+        6582436.0
+       ],
+       [
+        142336.0,
+        6582401.0
+       ],
+       [
+        142385.0,
+        6582401.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "53ced7c1-712d-491c-a7b9-82f6c8ae1699",
+    "anvandningsform": "Kvartersmark",
+    "kategori": "Utnyttjandegrad",
+    "beteckning": "e₁",
+    "katalog_uuid": "2bd7f01b-ac79-45b4-a24d-093620e7e2f2",
+    "bestammelsekod": "DP_KM_Eg_Utnytt_StorstaAreaKvm_Byggnadsarea",
+    "formulering": "Största byggnadsarea är 1200 m².",
+    "symbol_typ": "ingen",
+    "sekundar_grans": 0,
+    "parameter_json": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142385.0,
+        6582401.0
+       ],
+       [
+        142385.0,
+        6582436.0
+       ],
+       [
+        142336.0,
+        6582436.0
+       ],
+       [
+        142336.0,
+        6582401.0
+       ],
+       [
+        142385.0,
+        6582401.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "ae6a2898-9e97-4bff-877d-de7e8e492f7e",
+    "anvandningsform": "Kvartersmark",
+    "kategori": "Höjd på byggnadsverk",
+    "beteckning": "h₁",
+    "katalog_uuid": "ee5f8de3-89b0-479a-a5cb-7439d40623e8",
+    "bestammelsekod": "DP_KM_Eg_Hojd_HogstaHojd_Nockhojd",
+    "formulering": "Högsta nockhöjd är 16,5 meter.",
+    "symbol_typ": "ingen",
+    "sekundar_grans": 0,
+    "parameter_json": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142385.0,
+        6582401.0
+       ],
+       [
+        142385.0,
+        6582436.0
+       ],
+       [
+        142336.0,
+        6582436.0
+       ],
+       [
+        142336.0,
+        6582401.0
+       ],
+       [
+        142385.0,
+        6582401.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "4ccad102-61f1-48fd-a473-87277abf00dd",
+    "anvandningsform": "Kvartersmark",
+    "kategori": "Utformning",
+    "beteckning": "f₁",
+    "katalog_uuid": "e26a5c6c-3697-45b3-9025-4459db3dede1",
+    "bestammelsekod": "DP_KM_Eg_Utform_Form_Annan",
+    "formulering": "Sadeltak med takvinkel 28 grader, tegelrött tak och ljus putsad fasad.",
+    "symbol_typ": "ingen",
+    "sekundar_grans": 0,
+    "parameter_json": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142438.0,
+        6582399.0
+       ],
+       [
+        142438.0,
+        6582441.0
+       ],
+       [
+        142409.0,
+        6582441.0
+       ],
+       [
+        142409.0,
+        6582399.0
+       ],
+       [
+        142438.0,
+        6582399.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "6a19c679-34d5-4ef9-802d-209012602575",
+    "anvandningsform": "Kvartersmark",
+    "kategori": "Utnyttjandegrad",
+    "beteckning": "e₂",
+    "katalog_uuid": "2bd7f01b-ac79-45b4-a24d-093620e7e2f2",
+    "bestammelsekod": "DP_KM_Eg_Utnytt_StorstaAreaKvm_Byggnadsarea",
+    "formulering": "Största byggnadsarea är 450 m².",
+    "symbol_typ": "ingen",
+    "sekundar_grans": 0,
+    "parameter_json": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142438.0,
+        6582399.0
+       ],
+       [
+        142438.0,
+        6582441.0
+       ],
+       [
+        142409.0,
+        6582441.0
+       ],
+       [
+        142409.0,
+        6582399.0
+       ],
+       [
+        142438.0,
+        6582399.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "86ba1692-4626-494e-af6c-eadefc6460d7",
+    "anvandningsform": "Kvartersmark",
+    "kategori": "Höjd på byggnadsverk",
+    "beteckning": "h₂",
+    "katalog_uuid": "05c9ec9d-65e2-4a64-a711-3fde76f1c4f8",
+    "bestammelsekod": "DP_KM_Eg_Hojd_HogstaHojd_Totalhojd",
+    "formulering": "Högsta totalhöjd är 12 meter.",
+    "symbol_typ": "ingen",
+    "sekundar_grans": 0,
+    "parameter_json": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142438.0,
+        6582399.0
+       ],
+       [
+        142438.0,
+        6582441.0
+       ],
+       [
+        142409.0,
+        6582441.0
+       ],
+       [
+        142409.0,
+        6582399.0
+       ],
+       [
+        142438.0,
+        6582399.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "26dfa9df-7ff8-447f-86c8-c3c86281a890",
+    "anvandningsform": "Kvartersmark",
+    "kategori": "Utformning",
+    "beteckning": "f₂",
+    "katalog_uuid": "e26a5c6c-3697-45b3-9025-4459db3dede1",
+    "bestammelsekod": "DP_KM_Eg_Utform_Form_Annan",
+    "formulering": "Platt tak med sedum, fasad i rött tegel.",
+    "symbol_typ": "ingen",
+    "sekundar_grans": 0,
+    "parameter_json": null
+   }
+  }
+ ]
+}

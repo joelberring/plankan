@@ -1,0 +1,181 @@
+{
+ "kalla": "Floden src/dagsljus/solposition.py @ 4c4778e (NOAA/Meeus kap. 25, geometrisk solhöjd utan refraktion; några hundradels grad mot NREL SPA)",
+ "punkt": {
+  "beskrivning": "demoplanens tyngdpunkt",
+  "E_3011": 142400.0,
+  "N_3011": 6582400.0,
+  "lat": 59.3565882,
+  "lon": 17.8663851
+ },
+ "konventioner": {
+  "azimut": "grader från norr, medurs",
+  "tid": "lokal svensk tid Europe/Stockholm (sommartid i maj, juni och september; inte 20 mars eller 21 december 2027)",
+  "skuggfaktor": "skuggans längd på plan mark per meter höjd = 1/tan(solhöjd); skuggan pekar mot azimut + 180°"
+ },
+ "tolerans": {
+  "grader": 0.01,
+  "skuggfaktor_relativ": 0.001
+ },
+ "varden": [
+  {
+   "lokal_tid": "2027-03-20T09:00:00+01:00",
+   "utc": "2027-03-20T08:00:00Z",
+   "solhojd_grader": 21.3113,
+   "azimut_grader": 131.7604,
+   "skuggfaktor_m_per_m": 2.5634,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-03-20T12:00:00+01:00",
+   "utc": "2027-03-20T11:00:00Z",
+   "solhojd_grader": 30.4833,
+   "azimut_grader": 181.1457,
+   "skuggfaktor_m_per_m": 1.6988,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-03-20T15:00:00+01:00",
+   "utc": "2027-03-20T14:00:00Z",
+   "solhojd_grader": 20.6402,
+   "azimut_grader": 230.2313,
+   "skuggfaktor_m_per_m": 2.6548,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-03-20T18:00:00+01:00",
+   "utc": "2027-03-20T17:00:00Z",
+   "solhojd_grader": -0.561,
+   "azimut_grader": 270.8367,
+   "skuggfaktor_m_per_m": null,
+   "sol_over_horisont": false
+  },
+  {
+   "lokal_tid": "2027-05-01T09:00:00+02:00",
+   "utc": "2027-05-01T07:00:00Z",
+   "solhojd_grader": 29.6959,
+   "azimut_grader": 112.1373,
+   "skuggfaktor_m_per_m": 1.7535,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-05-01T12:00:00+02:00",
+   "utc": "2027-05-01T10:00:00Z",
+   "solhojd_grader": 44.9205,
+   "azimut_grader": 164.3362,
+   "skuggfaktor_m_per_m": 1.0028,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-05-01T15:00:00+02:00",
+   "utc": "2027-05-01T13:00:00Z",
+   "solhojd_grader": 39.3597,
+   "azimut_grader": 223.6864,
+   "skuggfaktor_m_per_m": 1.2192,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-05-01T18:00:00+02:00",
+   "utc": "2027-05-01T16:00:00Z",
+   "solhojd_grader": 18.7927,
+   "azimut_grader": 268.1149,
+   "skuggfaktor_m_per_m": 2.9387,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-06-21T09:00:00+02:00",
+   "utc": "2027-06-21T07:00:00Z",
+   "solhojd_grader": 36.371,
+   "azimut_grader": 105.9036,
+   "skuggfaktor_m_per_m": 1.3578,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-06-21T12:00:00+02:00",
+   "utc": "2027-06-21T10:00:00Z",
+   "solhojd_grader": 52.9996,
+   "azimut_grader": 160.6186,
+   "skuggfaktor_m_per_m": 0.7536,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-06-21T15:00:00+02:00",
+   "utc": "2027-06-21T13:00:00Z",
+   "solhojd_grader": 47.4729,
+   "azimut_grader": 226.6959,
+   "skuggfaktor_m_per_m": 0.9172,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-06-21T18:00:00+02:00",
+   "utc": "2027-06-21T16:00:00Z",
+   "solhojd_grader": 26.3662,
+   "azimut_grader": 271.9648,
+   "skuggfaktor_m_per_m": 2.0175,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-09-23T09:00:00+02:00",
+   "utc": "2027-09-23T07:00:00Z",
+   "solhojd_grader": 16.865,
+   "azimut_grader": 120.8198,
+   "skuggfaktor_m_per_m": 3.2986,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-09-23T12:00:00+02:00",
+   "utc": "2027-09-23T10:00:00Z",
+   "solhojd_grader": 30.0368,
+   "azimut_grader": 168.1278,
+   "skuggfaktor_m_per_m": 1.7295,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-09-23T15:00:00+02:00",
+   "utc": "2027-09-23T13:00:00Z",
+   "solhojd_grader": 24.649,
+   "azimut_grader": 218.8416,
+   "skuggfaktor_m_per_m": 2.1793,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-09-23T18:00:00+02:00",
+   "utc": "2027-09-23T16:00:00Z",
+   "solhojd_grader": 5.0563,
+   "azimut_grader": 261.0856,
+   "skuggfaktor_m_per_m": 11.3022,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-12-21T09:00:00+01:00",
+   "utc": "2027-12-21T08:00:00Z",
+   "solhojd_grader": 0.4316,
+   "azimut_grader": 142.4684,
+   "skuggfaktor_m_per_m": 132.7579,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-12-21T12:00:00+01:00",
+   "utc": "2027-12-21T11:00:00Z",
+   "solhojd_grader": 7.1609,
+   "azimut_grader": 183.128,
+   "skuggfaktor_m_per_m": 7.9595,
+   "sol_over_horisont": true
+  },
+  {
+   "lokal_tid": "2027-12-21T15:00:00+01:00",
+   "utc": "2027-12-21T14:00:00Z",
+   "solhojd_grader": -1.8053,
+   "azimut_grader": 223.3224,
+   "skuggfaktor_m_per_m": null,
+   "sol_over_horisont": false
+  },
+  {
+   "lokal_tid": "2027-12-21T18:00:00+01:00",
+   "utc": "2027-12-21T17:00:00Z",
+   "solhojd_grader": -21.6869,
+   "azimut_grader": 260.2997,
+   "skuggfaktor_m_per_m": null,
+   "sol_over_horisont": false
+  }
+ ]
+}

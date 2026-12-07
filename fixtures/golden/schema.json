@@ -1,0 +1,672 @@
+{
+ "crs": "EPSG:3011",
+ "layers": {
+  "planomrade": {
+   "geometry_type": "MULTIPOLYGON",
+   "has_z": false,
+   "geometry_nullable": false,
+   "fields": [
+    {
+     "name": "plan_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "kommunkod",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "kommunnamn",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "plannamn",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "diarienummer",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "aktbeteckning",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "lagrum",
+     "sql_type": "TEXT",
+     "default": "PBL (2010:900)"
+    },
+    {
+     "name": "status",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "skede",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "datum_paborjad",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "datum_beslut",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "datum_laga_kraft",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "genomforandetid_ar",
+     "sql_type": "INTEGER",
+     "default": null
+    },
+    {
+     "name": "huvudmannaskap",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "crs_plan",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "crs_hojd",
+     "sql_type": "TEXT",
+     "default": "RH 2000"
+    },
+    {
+     "name": "grundkarta_datum",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "upprattad_av",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "katalog_release",
+     "sql_type": "TEXT",
+     "default": "7 (20251201)"
+    },
+    {
+     "name": "stadsdel",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "planchef",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "planhandlaggare",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "kartingenjor",
+     "sql_type": "TEXT",
+     "default": null
+    }
+   ]
+  },
+  "anvandningsomrade": {
+   "geometry_type": "MULTIPOLYGON",
+   "has_z": false,
+   "geometry_nullable": false,
+   "fields": [
+    {
+     "name": "objekt_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "anvandningsform",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "primar_beteckning",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "kombinerad_beteckning",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "katalog_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "bestammelsekod",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "formulering",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "farg_namn",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "sekundar_anvandning",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "sekundar_katalog_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "vertikal_avgransning_min",
+     "sql_type": "REAL",
+     "default": null
+    },
+    {
+     "name": "vertikal_avgransning_max",
+     "sql_type": "REAL",
+     "default": null
+    }
+   ]
+  },
+  "egenskapsomrade": {
+   "geometry_type": "MULTIPOLYGON",
+   "has_z": false,
+   "geometry_nullable": false,
+   "fields": [
+    {
+     "name": "objekt_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "anvandningsform",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "kategori",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "beteckning",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "katalog_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "bestammelsekod",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "formulering",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "symbol_typ",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "sekundar_grans",
+     "sql_type": "INTEGER",
+     "default": 0
+    },
+    {
+     "name": "parameter_json",
+     "sql_type": "TEXT",
+     "default": null
+    }
+   ]
+  },
+  "egenskapslinje": {
+   "geometry_type": "MULTILINESTRING",
+   "has_z": false,
+   "geometry_nullable": false,
+   "fields": [
+    {
+     "name": "objekt_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "anvandningsform",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "kategori",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "beteckning",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "katalog_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "bestammelsekod",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "formulering",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "symbol_typ",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "parameter_json",
+     "sql_type": "TEXT",
+     "default": null
+    }
+   ]
+  },
+  "egenskapspunkt": {
+   "geometry_type": "POINT",
+   "has_z": false,
+   "geometry_nullable": false,
+   "fields": [
+    {
+     "name": "objekt_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "anvandningsform",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "kategori",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "beteckning",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "katalog_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "bestammelsekod",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "formulering",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "symbol_typ",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "varde_numeriskt",
+     "sql_type": "REAL",
+     "default": null
+    },
+    {
+     "name": "parameter_json",
+     "sql_type": "TEXT",
+     "default": null
+    }
+   ]
+  },
+  "administrativ_bestammelse": {
+   "geometry_type": "MULTIPOLYGON",
+   "has_z": false,
+   "geometry_nullable": true,
+   "fields": [
+    {
+     "name": "objekt_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "anvandningsform",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "kategori",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "beteckning",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "katalog_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "bestammelsekod",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "formulering",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "galler_hela_planomradet",
+     "sql_type": "INTEGER",
+     "default": 1
+    },
+    {
+     "name": "parameter_json",
+     "sql_type": "TEXT",
+     "default": null
+    }
+   ]
+  },
+  "planbestammelser": {
+   "geometry_type": null,
+   "has_z": false,
+   "geometry_nullable": true,
+   "fields": [
+    {
+     "name": "bestammelse_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "katalog_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "bestammelsekod",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "beteckning",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "formulering",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "anvandningsform",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "bestammelsetyp",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "bfs_sektion",
+     "sql_type": "INTEGER",
+     "default": null
+    },
+    {
+     "name": "kategori",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "sorteringsordning",
+     "sql_type": "INTEGER",
+     "default": null
+    },
+    {
+     "name": "kalla_text",
+     "sql_type": "TEXT",
+     "default": "Källa: Boverket, Planbestämmelsekatalogen"
+    }
+   ]
+  },
+  "illustration_yta": {
+   "geometry_type": "MULTIPOLYGON",
+   "has_z": false,
+   "geometry_nullable": false,
+   "fields": [
+    {
+     "name": "objekt_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "typ",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "label",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "beskrivning",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "farg_hex",
+     "sql_type": "TEXT",
+     "default": null
+    }
+   ]
+  },
+  "illustration_linje": {
+   "geometry_type": "MULTILINESTRING",
+   "has_z": false,
+   "geometry_nullable": false,
+   "fields": [
+    {
+     "name": "objekt_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "typ",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "label",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "beskrivning",
+     "sql_type": "TEXT",
+     "default": null
+    }
+   ]
+  },
+  "illustration_punkt": {
+   "geometry_type": "POINT",
+   "has_z": false,
+   "geometry_nullable": false,
+   "fields": [
+    {
+     "name": "objekt_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "typ",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "label",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "radius_m",
+     "sql_type": "REAL",
+     "default": null
+    }
+   ]
+  },
+  "byggratt_3d": {
+   "geometry_type": "MULTIPOLYGON",
+   "has_z": true,
+   "geometry_nullable": false,
+   "fields": [
+    {
+     "name": "objekt_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "source_anvandning_uuid",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "primar_beteckning",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "part_type",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "base_z_m",
+     "sql_type": "REAL",
+     "default": null
+    },
+    {
+     "name": "top_z_m",
+     "sql_type": "REAL",
+     "default": null
+    },
+    {
+     "name": "extrusion_m",
+     "sql_type": "REAL",
+     "default": null
+    },
+    {
+     "name": "ground_z_rh2000",
+     "sql_type": "REAL",
+     "default": null
+    },
+    {
+     "name": "max_height_m",
+     "sql_type": "REAL",
+     "default": null
+    },
+    {
+     "name": "height_basis",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "max_bya_m2",
+     "sql_type": "REAL",
+     "default": null
+    },
+    {
+     "name": "footprint_area_m2",
+     "sql_type": "REAL",
+     "default": null
+    },
+    {
+     "name": "roof_type",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "roof_pitch_deg",
+     "sql_type": "REAL",
+     "default": null
+    },
+    {
+     "name": "facade_color_hex",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "facade_material",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "roof_color_hex",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "roof_material",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "render_color_hex",
+     "sql_type": "TEXT",
+     "default": null
+    },
+    {
+     "name": "opacity",
+     "sql_type": "REAL",
+     "default": null
+    },
+    {
+     "name": "f_provisions_summary",
+     "sql_type": "TEXT",
+     "default": null
+    }
+   ]
+  }
+ }
+}

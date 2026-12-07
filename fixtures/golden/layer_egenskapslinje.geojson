@@ -1,0 +1,44 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiLineString",
+    "coordinates": [
+     [
+      [
+       142330.0,
+       6582395.0
+      ],
+      [
+       142442.0,
+       6582395.0
+      ]
+     ],
+     [
+      [
+       142442.0,
+       6582395.0
+      ],
+      [
+       142442.0,
+       6582455.0
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "7d17748d-6304-4f0e-be8b-69e5315ace9f",
+    "anvandningsform": "Kvartersmark",
+    "kategori": "Stängsel, utfart och annan utgång",
+    "beteckning": "",
+    "katalog_uuid": "623a21a0-5d27-4b55-889f-b0841409894d",
+    "bestammelsekod": "DP_KM_Eg_StangselUtfart_Utfart_UtfartForbud",
+    "formulering": "Utfartsförbud",
+    "symbol_typ": "utfartsforbud",
+    "parameter_json": null
+   }
+  }
+ ]
+}

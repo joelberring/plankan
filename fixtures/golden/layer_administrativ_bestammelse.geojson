@@ -1,0 +1,20 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": null,
+   "properties": {
+    "objekt_uuid": "b4d326db-1264-437e-a1cc-f9244ee52475",
+    "anvandningsform": "Kvartersmark",
+    "kategori": "Utökad bygglovsplikt",
+    "beteckning": "a₁",
+    "katalog_uuid": "832d702d-e110-4b8d-ab87-07478a2de018",
+    "bestammelsekod": "DP_KM_Eg_UtokadLovplikt_UtokadeKrav_Bygglov",
+    "formulering": "Bygglov krävs även för plank och mur högre än 1,2 meter mot gata.",
+    "galler_hela_planomradet": 1,
+    "parameter_json": null
+   }
+  }
+ ]
+}

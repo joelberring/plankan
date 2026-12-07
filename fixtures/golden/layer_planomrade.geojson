@@ -1,0 +1,62 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142470.0,
+        6582345.0
+       ],
+       [
+        142470.0,
+        6582455.0
+       ],
+       [
+        142330.0,
+        6582455.0
+       ],
+       [
+        142330.0,
+        6582345.0
+       ],
+       [
+        142470.0,
+        6582345.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "plan_uuid": "8c5d6b7a-1e2f-4c8d-9a0b-1234567890ab",
+    "kommunkod": "0180",
+    "kommunnamn": "Stockholms stad",
+    "plannamn": "Detaljplan för Kvarteret Eken",
+    "diarienummer": "2026-00412",
+    "aktbeteckning": "0180K-P2026/1",
+    "lagrum": "PBL (2010:900)",
+    "status": "Pågående",
+    "skede": "Samråd",
+    "datum_paborjad": "2026-01-10",
+    "datum_beslut": "2026-03-15",
+    "datum_laga_kraft": null,
+    "genomforandetid_ar": 10,
+    "huvudmannaskap": "Kommunalt",
+    "crs_plan": "EPSG:3011",
+    "crs_hojd": "RH 2000",
+    "grundkarta_datum": "2026-02-15",
+    "upprattad_av": "Stadsbyggnadskontoret",
+    "katalog_release": "7 (20251201)",
+    "stadsdel": null,
+    "planchef": null,
+    "planhandlaggare": null,
+    "kartingenjor": null
+   }
+  }
+ ]
+}

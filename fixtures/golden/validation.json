@@ -1,0 +1,20 @@
+{
+ "gpkg_path": "/tmp/tmpbty95pws/demo_kvarter.gpkg",
+ "crs": "EPSG:3011",
+ "is_valid": true,
+ "error_count": 0,
+ "warning_count": 0,
+ "info_count": 0,
+ "summary": {
+  "planomrade_count": 1,
+  "anvandningsomrade_count": 5,
+  "egenskapsomrade_count": 9,
+  "egenskapslinje_count": 1,
+  "egenskapspunkt_count": 3,
+  "administrativ_bestammelse_count": 1,
+  "map_signatures_count": 18,
+  "table_signatures_count": 18,
+  "is_1to1_consistent": true
+ },
+ "issues": []
+}

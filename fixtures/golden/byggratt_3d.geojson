@@ -1,0 +1,529 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142381.670596987,
+        6582432.670596987,
+        0.0
+       ],
+       [
+        142381.670596987,
+        6582404.329403013,
+        0.0
+       ],
+       [
+        142339.329403013,
+        6582404.329403013,
+        0.0
+       ],
+       [
+        142339.329403013,
+        6582432.670596987,
+        0.0
+       ],
+       [
+        142381.670596987,
+        6582432.670596987,
+        0.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "7aabb9b9-3dc8-42a8-aeef-052cff6e832f",
+    "source_anvandning_uuid": "a1000001-0000-4000-8000-000000000001",
+    "primar_beteckning": "B",
+    "part_type": "facade",
+    "base_z_m": 23.0,
+    "top_z_m": 32.075,
+    "extrusion_m": 9.075,
+    "ground_z_rh2000": 23.0,
+    "max_height_m": 16.5,
+    "height_basis": "nockhojd",
+    "max_bya_m2": 1200.0,
+    "footprint_area_m2": 1200.0,
+    "roof_type": "sadeltak",
+    "roof_pitch_deg": 28.0,
+    "facade_color_hex": "#ECE8DF",
+    "facade_material": "ljus puts",
+    "roof_color_hex": "#B54A35",
+    "roof_material": "tegelrött tak",
+    "render_color_hex": "#ECE8DF",
+    "opacity": 1.0,
+    "f_provisions_summary": "Sadeltak med takvinkel 28 grader, tegelrött tak och ljus putsad fasad."
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142381.670596987,
+        6582432.670596987,
+        32.075000000243996
+       ],
+       [
+        142381.670596987,
+        6582418.5,
+        39.5
+       ],
+       [
+        142339.329403013,
+        6582418.5,
+        39.5
+       ],
+       [
+        142339.329403013,
+        6582432.670596987,
+        32.075000000243996
+       ],
+       [
+        142381.670596987,
+        6582432.670596987,
+        32.075000000243996
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        142381.670596987,
+        6582418.5,
+        39.5
+       ],
+       [
+        142381.670596987,
+        6582404.329403013,
+        32.075000000243996
+       ],
+       [
+        142339.329403013,
+        6582404.329403013,
+        32.075000000243996
+       ],
+       [
+        142339.329403013,
+        6582418.5,
+        39.5
+       ],
+       [
+        142381.670596987,
+        6582418.5,
+        39.5
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "fa04d1ac-bb32-4de6-a551-f1d7dfbf8295",
+    "source_anvandning_uuid": "a1000001-0000-4000-8000-000000000001",
+    "primar_beteckning": "B",
+    "part_type": "roof",
+    "base_z_m": 0.0,
+    "top_z_m": 39.5,
+    "extrusion_m": 0.0,
+    "ground_z_rh2000": 23.0,
+    "max_height_m": 16.5,
+    "height_basis": "nockhojd",
+    "max_bya_m2": 1200.0,
+    "footprint_area_m2": 1200.0,
+    "roof_type": "sadeltak",
+    "roof_pitch_deg": 28.0,
+    "facade_color_hex": "#ECE8DF",
+    "facade_material": "ljus puts",
+    "roof_color_hex": "#B54A35",
+    "roof_material": "tegelrött tak",
+    "render_color_hex": "#B54A35",
+    "opacity": 1.0,
+    "f_provisions_summary": "Sadeltak med takvinkel 28 grader, tegelrött tak och ljus putsad fasad."
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142381.670596987,
+        6582432.670596987,
+        32.075
+       ],
+       [
+        142381.670596987,
+        6582404.329403013,
+        32.075
+       ],
+       [
+        142381.670596987,
+        6582418.5,
+        39.5
+       ],
+       [
+        142381.670596987,
+        6582432.670596987,
+        32.075
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        142339.329403013,
+        6582404.329403013,
+        32.075
+       ],
+       [
+        142339.329403013,
+        6582432.670596987,
+        32.075
+       ],
+       [
+        142339.329403013,
+        6582418.5,
+        39.5
+       ],
+       [
+        142339.329403013,
+        6582404.329403013,
+        32.075
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "c4a87109-2dba-449f-93ba-7b3556d03bd8",
+    "source_anvandning_uuid": "a1000001-0000-4000-8000-000000000001",
+    "primar_beteckning": "B",
+    "part_type": "gable",
+    "base_z_m": 0.0,
+    "top_z_m": 39.5,
+    "extrusion_m": 0.0,
+    "ground_z_rh2000": 23.0,
+    "max_height_m": 16.5,
+    "height_basis": "nockhojd",
+    "max_bya_m2": 1200.0,
+    "footprint_area_m2": 1200.0,
+    "roof_type": "sadeltak",
+    "roof_pitch_deg": 28.0,
+    "facade_color_hex": "#ECE8DF",
+    "facade_material": "ljus puts",
+    "roof_color_hex": "#B54A35",
+    "roof_material": "tegelrött tak",
+    "render_color_hex": "#ECE8DF",
+    "opacity": 1.0,
+    "f_provisions_summary": "Sadeltak med takvinkel 28 grader, tegelrött tak och ljus putsad fasad."
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142387.0,
+        6582450.0,
+        0.0
+       ],
+       [
+        142401.0,
+        6582450.0,
+        0.0
+       ],
+       [
+        142401.0,
+        6582437.0,
+        0.0
+       ],
+       [
+        142387.0,
+        6582437.0,
+        0.0
+       ],
+       [
+        142387.0,
+        6582450.0,
+        0.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "62ac4041-a587-4355-9f07-d735423a02bd",
+    "source_anvandning_uuid": "a1000001-0000-4000-8000-000000000001",
+    "primar_beteckning": "B",
+    "part_type": "korsmark_accessory",
+    "base_z_m": 22.5,
+    "top_z_m": 26.0,
+    "extrusion_m": 3.5,
+    "ground_z_rh2000": 22.5,
+    "max_height_m": 3.5,
+    "height_basis": "default",
+    "max_bya_m2": 182.0,
+    "footprint_area_m2": 182.0,
+    "roof_type": "platt",
+    "roof_pitch_deg": 0.0,
+    "facade_color_hex": "#D4CFC4",
+    "facade_material": "komplementbyggnad",
+    "roof_color_hex": "#9FA3A7",
+    "roof_material": "platt tak",
+    "render_color_hex": "#D4CFC4",
+    "opacity": 0.9,
+    "f_provisions_summary": "Endast komplementbyggnad (korsmark)"
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142431.3433538042,
+        6582405.656646196,
+        0.0
+       ],
+       [
+        142415.6566461958,
+        6582405.656646196,
+        0.0
+       ],
+       [
+        142415.6566461958,
+        6582434.343353804,
+        0.0
+       ],
+       [
+        142431.3433538042,
+        6582434.343353804,
+        0.0
+       ],
+       [
+        142431.3433538042,
+        6582405.656646196,
+        0.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "87f6052b-837b-40dc-abbe-740f07ec41a0",
+    "source_anvandning_uuid": "a1000001-0000-4000-8000-000000000002",
+    "primar_beteckning": "C",
+    "part_type": "facade",
+    "base_z_m": 22.5,
+    "top_z_m": 34.25,
+    "extrusion_m": 11.75,
+    "ground_z_rh2000": 22.5,
+    "max_height_m": 12.0,
+    "height_basis": "totalhojd",
+    "max_bya_m2": 450.0,
+    "footprint_area_m2": 450.0,
+    "roof_type": "platt",
+    "roof_pitch_deg": 0.0,
+    "facade_color_hex": "#A84B38",
+    "facade_material": "rött tegel",
+    "roof_color_hex": "#5E8048",
+    "roof_material": "sedumtak",
+    "render_color_hex": "#A84B38",
+    "opacity": 1.0,
+    "f_provisions_summary": "Platt tak med sedum, fasad i rött tegel."
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142431.3433538042,
+        6582405.656646196,
+        34.5
+       ],
+       [
+        142415.6566461958,
+        6582405.656646196,
+        34.5
+       ],
+       [
+        142415.6566461958,
+        6582434.343353804,
+        34.5
+       ],
+       [
+        142431.3433538042,
+        6582434.343353804,
+        34.5
+       ],
+       [
+        142431.3433538042,
+        6582405.656646196,
+        34.5
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        142431.3433538042,
+        6582405.656646196,
+        34.25
+       ],
+       [
+        142415.6566461958,
+        6582405.656646196,
+        34.25
+       ],
+       [
+        142415.6566461958,
+        6582405.656646196,
+        34.5
+       ],
+       [
+        142431.3433538042,
+        6582405.656646196,
+        34.5
+       ],
+       [
+        142431.3433538042,
+        6582405.656646196,
+        34.25
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        142415.6566461958,
+        6582405.656646196,
+        34.25
+       ],
+       [
+        142415.6566461958,
+        6582434.343353804,
+        34.25
+       ],
+       [
+        142415.6566461958,
+        6582434.343353804,
+        34.5
+       ],
+       [
+        142415.6566461958,
+        6582405.656646196,
+        34.5
+       ],
+       [
+        142415.6566461958,
+        6582405.656646196,
+        34.25
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        142415.6566461958,
+        6582434.343353804,
+        34.25
+       ],
+       [
+        142431.3433538042,
+        6582434.343353804,
+        34.25
+       ],
+       [
+        142431.3433538042,
+        6582434.343353804,
+        34.5
+       ],
+       [
+        142415.6566461958,
+        6582434.343353804,
+        34.5
+       ],
+       [
+        142415.6566461958,
+        6582434.343353804,
+        34.25
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        142431.3433538042,
+        6582434.343353804,
+        34.25
+       ],
+       [
+        142431.3433538042,
+        6582405.656646196,
+        34.25
+       ],
+       [
+        142431.3433538042,
+        6582405.656646196,
+        34.5
+       ],
+       [
+        142431.3433538042,
+        6582434.343353804,
+        34.5
+       ],
+       [
+        142431.3433538042,
+        6582434.343353804,
+        34.25
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "7184b6fa-0637-446b-8b4d-0844d422220f",
+    "source_anvandning_uuid": "a1000001-0000-4000-8000-000000000002",
+    "primar_beteckning": "C",
+    "part_type": "roof",
+    "base_z_m": 0.0,
+    "top_z_m": 34.5,
+    "extrusion_m": 0.0,
+    "ground_z_rh2000": 22.5,
+    "max_height_m": 12.0,
+    "height_basis": "totalhojd",
+    "max_bya_m2": 450.0,
+    "footprint_area_m2": 450.0,
+    "roof_type": "platt",
+    "roof_pitch_deg": 0.0,
+    "facade_color_hex": "#A84B38",
+    "facade_material": "rött tegel",
+    "roof_color_hex": "#5E8048",
+    "roof_material": "sedumtak",
+    "render_color_hex": "#5E8048",
+    "opacity": 1.0,
+    "f_provisions_summary": "Platt tak med sedum, fasad i rött tegel."
+   }
+  }
+ ]
+}

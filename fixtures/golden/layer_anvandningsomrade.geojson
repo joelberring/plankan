@@ -1,0 +1,247 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142405.0,
+        6582395.0
+       ],
+       [
+        142405.0,
+        6582455.0
+       ],
+       [
+        142330.0,
+        6582455.0
+       ],
+       [
+        142330.0,
+        6582395.0
+       ],
+       [
+        142405.0,
+        6582395.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "a1000001-0000-4000-8000-000000000001",
+    "anvandningsform": "Kvartersmark",
+    "primar_beteckning": "B",
+    "kombinerad_beteckning": "B",
+    "katalog_uuid": "f9e056a6-cda8-4b92-a15d-dc70d61dfa36",
+    "bestammelsekod": "DP_KM_B2",
+    "formulering": "Bostäder",
+    "farg_namn": "Gul",
+    "sekundar_anvandning": null,
+    "sekundar_katalog_uuid": null,
+    "vertikal_avgransning_min": null,
+    "vertikal_avgransning_max": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142442.0,
+        6582395.0
+       ],
+       [
+        142442.0,
+        6582455.0
+       ],
+       [
+        142405.0,
+        6582455.0
+       ],
+       [
+        142405.0,
+        6582395.0
+       ],
+       [
+        142442.0,
+        6582395.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "a1000001-0000-4000-8000-000000000002",
+    "anvandningsform": "Kvartersmark",
+    "primar_beteckning": "C",
+    "kombinerad_beteckning": "C",
+    "katalog_uuid": "5df5c910-50b0-4b57-80a4-d139115c3b73",
+    "bestammelsekod": "DP_KM_C2",
+    "formulering": "Centrum",
+    "farg_namn": "Brun",
+    "sekundar_anvandning": null,
+    "sekundar_katalog_uuid": null,
+    "vertikal_avgransning_min": null,
+    "vertikal_avgransning_max": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142456.0,
+        6582383.0
+       ],
+       [
+        142330.0,
+        6582383.0
+       ],
+       [
+        142330.0,
+        6582395.0
+       ],
+       [
+        142442.0,
+        6582395.0
+       ],
+       [
+        142442.0,
+        6582455.0
+       ],
+       [
+        142456.0,
+        6582455.0
+       ],
+       [
+        142456.0,
+        6582395.0
+       ],
+       [
+        142456.0,
+        6582383.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "a1000001-0000-4000-8000-000000000003",
+    "anvandningsform": "Allmän plats",
+    "primar_beteckning": "GATA",
+    "kombinerad_beteckning": "GATA",
+    "katalog_uuid": "7f46c19a-343d-433e-9ff8-59679eed36d8",
+    "bestammelsekod": "DP_AP_Gata",
+    "formulering": "Gata",
+    "farg_namn": "Ljusgrå",
+    "sekundar_anvandning": null,
+    "sekundar_katalog_uuid": null,
+    "vertikal_avgransning_min": null,
+    "vertikal_avgransning_max": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142456.0,
+        6582345.0
+       ],
+       [
+        142456.0,
+        6582383.0
+       ],
+       [
+        142330.0,
+        6582383.0
+       ],
+       [
+        142330.0,
+        6582345.0
+       ],
+       [
+        142456.0,
+        6582345.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "a1000001-0000-4000-8000-000000000004",
+    "anvandningsform": "Allmän plats",
+    "primar_beteckning": "PARK",
+    "kombinerad_beteckning": "PARK",
+    "katalog_uuid": "72d5f850-eae5-4cdc-afff-6bf8e1042d52",
+    "bestammelsekod": "DP_AP_Park",
+    "formulering": "Park",
+    "farg_namn": "Ljusgrön",
+    "sekundar_anvandning": null,
+    "sekundar_katalog_uuid": null,
+    "vertikal_avgransning_min": null,
+    "vertikal_avgransning_max": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        142470.0,
+        6582345.0
+       ],
+       [
+        142470.0,
+        6582455.0
+       ],
+       [
+        142456.0,
+        6582455.0
+       ],
+       [
+        142456.0,
+        6582345.0
+       ],
+       [
+        142470.0,
+        6582345.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "a1000001-0000-4000-8000-000000000005",
+    "anvandningsform": "Allmän plats",
+    "primar_beteckning": "NATUR",
+    "kombinerad_beteckning": "NATUR",
+    "katalog_uuid": "494ba693-e059-4557-8004-2a53363ea080",
+    "bestammelsekod": "DP_AP_Natur",
+    "formulering": "Natur",
+    "farg_namn": "Ljusgrön",
+    "sekundar_anvandning": null,
+    "sekundar_katalog_uuid": null,
+    "vertikal_avgransning_min": null,
+    "vertikal_avgransning_max": null
+   }
+  }
+ ]
+}

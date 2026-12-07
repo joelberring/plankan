@@ -1,0 +1,2605 @@
+/**
+ * Browserless CAD state machine & grouped Undo/Redo history for Step 2 (Rita plan).
+ *
+ * Interaction model, grouped history, and keyboard bindings adapted from Floden
+ * (`github.com/joelberring/floden @ 4c4778ebe97e4e0052ade31077d1f537d281d73a`, GPL-3.0):
+ * `webb/src/karta/ritverktyg.ts`, `linjeverktyg.ts`, `historik.ts`, and `tangenter.ts`.
+ *
+ * ZERO DOM dependencies — can be instantiated and tested directly in Node/Vitest.
+ */
+
+import {
+  buildCircleFromCenterEdge,
+  buildSnapIndex,
+  buildThreeClickRectangle,
+  buildThreePointArc,
+  chamferEdges,
+  commitMagicFill,
+  computeMidBetweenTwoPoints,
+  computeOtrackSnap,
+  computePolarOrOrthoSnap,
+  computeSmartGuideSnap,
+  DEFAULT_MAGIC_FILL_GAP_TOL_M,
+  dist2D,
+  ensureClosedRing,
+  filletEdges,
+  fillOverArea,
+  findBestSnap,
+  followEdgePath,
+  formatera,
+  GEOM_TOL_M,
+  measurePath,
+  mergeAdjacentFaces,
+  OSNAP_TOGGLE_MODES,
+  parallelOffsetPolyline,
+  parseCadNumericInput,
+  PlanarGraph,
+  pointInFace2D,
+  pointToSegmentDist,
+  previewMagicFill,
+  previewTransformedCoords,
+  signedRingArea,
+  splitAreaWithLine,
+  splitEdgeAtPoint,
+  transformGraphTarget,
+  trimOrExtendEdge,
+  type ArcBuildSuccess,
+  type BoundaryRole,
+  type Coord2D,
+  type EngineFeature,
+  type FaceLayerName,
+  type FeatureProperties,
+  type MagicFillCommitResult,
+  type MagicFillPreviewResult,
+  type MeasureResult,
+  type OtrackHit,
+  type OtrackPoint,
+  type PlanarGraphSnapshot,
+  type PointLayerName,
+  type PolarOrthoResult,
+  type PolarStepDeg,
+  type SmartGuideSnap,
+  type SnapHit,
+  type SnapIndex,
+  type SnapMode,
+  type TransformSpec,
+  type TransformTarget,
+} from '../../engine';
+
+export type CadTool =
+  | 'select'
+  | 'planomradesgrans'
+  | 'anvandningsgrans'
+  | 'egenskapsgrans'
+  | 'sekundar_egenskapsgrans'
+  | 'egenskapslinje'
+  | 'egenskapspunkt'
+  | 'arc_3pt'
+  | 'magic_fill'
+  | 'split_area'
+  | 'fill_over'
+  | 'merge_areas'
+  | 'rect_3click'
+  | 'move_vertex'
+  | 'add_vertex'
+  | 'remove_vertex'
+  | 'parallel_offset'
+  | 'trim_extend'
+  | 'fillet'
+  | 'chamfer'
+  | 'split_edge'
+  | 'transform'
+  | 'measure'
+  | 'delete';
+
+export type TransformSubMode = 'move' | 'copy' | 'rotate' | 'mirror';
+export type ArcSubMode = 'arc' | 'circle';
+
+export const CAD_TOOL_LABELS_SV: Readonly<Record<CadTool, string>> = {
+  select: 'Markera',
+  planomradesgrans: 'Plangräns',
+  anvandningsgrans: 'Användningsgräns',
+  egenskapsgrans: 'Egenskapsgräns',
+  sekundar_egenskapsgrans: 'Sekundär egenskapsgräns',
+  egenskapslinje: 'Egenskapslinje',
+  egenskapspunkt: 'Egenskapspunkt',
+  arc_3pt: '3-punktsbåge / Cirkel',
+  magic_fill: 'Fyll yta',
+  split_area: 'Dela yta',
+  fill_over: 'Fyll över',
+  merge_areas: 'Slå ihop ytor',
+  rect_3click: 'Rektangel (3 klick)',
+  move_vertex: 'Flytta hörn',
+  add_vertex: 'Lägg till punkt',
+  remove_vertex: 'Ta bort punkt',
+  parallel_offset: 'Parallellförskjutning',
+  trim_extend: 'Trimma / Förläng',
+  fillet: 'Avrunda / Hörnkoppla',
+  chamfer: 'Avfasa',
+  split_edge: 'Dela linje',
+  transform: 'Flytta / Kopiera / Rotera / Spegla',
+  measure: 'Mät',
+  delete: 'Ta bort',
+};
+
+export const CAD_TOOL_HINTS_SV: Readonly<Record<CadTool, string>> = {
+  select: 'Markera yta, linje eller punkt (dra för panorering, Alt+dra kopierar, Ctrl+klick redigerar hörn).',
+  planomradesgrans: 'Plangräns: Klicka hörn runt planområdet — klicka på startpunkten eller tryck Enter för att sluta och skapa planområdet.',
+  anvandningsgrans: 'Användningsgräns: Klicka hörn, slutför med Enter eller klicka startpunkten. Fyll sedan ytor med «Fyll yta».',
+  egenskapsgrans: 'Egenskapsgräns: Klicka hörn för prickmark/höjd/egenskap — slutför med Enter eller klicka startpunkten.',
+  sekundar_egenskapsgrans: 'Sekundär egenskapsgräns (+): Klicka hörn och slutför med Enter eller dubbelklick.',
+  egenskapslinje: 'Egenskapslinje: Klicka brytpunkter och avsluta med Enter eller dubbelklick.',
+  egenskapspunkt: 'Egenskapspunkt: Klicka på kartan för att placera en punktbestämmelse (t.ex. markhöjd).',
+  arc_3pt: '3-punktsbåge / Cirkel: Klicka startpunkt, mittpunkt på bågen och slutpunkt (eller centrum + radie för cirkel).',
+  magic_fill: 'Fyll yta: Klicka inuti en sluten yta mellan gränslinjer — välj sedan bestämmelse till höger.',
+  split_area: 'Dela yta: Rita en delningslinje tvärs över en yta och tryck Enter för att dela den i två.',
+  fill_over: 'Fyll över: Rita en sluten yta (klicka startpunkten eller Enter) — överlapp klipps bort automatiskt.',
+  merge_areas: 'Slå ihop ytor: Klicka på två angränsande ytor i samma lager för att förena dem.',
+  rect_3click: 'Rektangel (3 klick): Klicka hörn 1, hörn 2 (baslinje) och sedan bredd (punkt 3).',
+  move_vertex: 'Flytta hörn: Klicka och dra ett hörn eller en punkt — angränsande ytor följer med utan glipa.',
+  add_vertex: 'Lägg till punkt: Klicka på en linje för att infoga en ny brytpunkt.',
+  remove_vertex: 'Ta bort punkt: Klicka på en befintlig brytpunkt för att ta bort den.',
+  parallel_offset: 'Parallellförskjutning: Klicka på en linje och sedan på den sida dit kopian ska förskjutas.',
+  trim_extend: 'Trimma / Förläng: Klicka nära den linjeände du vill trimma eller förlänga till närmaste mållinje.',
+  fillet: 'Avrunda / Hörnkoppla: Klicka två mötande kanter (R=0 m hörnkopplar skarpt, R>0 m skapar båge).',
+  chamfer: 'Avfasa: Klicka två mötande kanter för att fasa av hörnet med valt avstånd D (m).',
+  split_edge: 'Dela linje: Klicka på en kantlinje där den ska delas i två separata segment.',
+  transform: 'Transformera: Klicka ett objekt, välj Flytta/Kopiera/Rotera/Spegla ovan och följ anvisningen.',
+  measure: 'Mät (M): Klicka 2+ punkter för sträcka, total längd, bäring och sluten area (ändrar inte planen).',
+  delete: 'Ta bort: Klicka på en yta, linje eller punkt som ska tas bort (Ångra med Ctrl+Z).',
+};
+
+const ROLE_BY_FACE_LAYER: Readonly<Record<FaceLayerName, BoundaryRole>> = {
+  planomrade: 'planomradesgrans',
+  anvandningsomrade: 'anvandningsgrans',
+  egenskapsomrade: 'egenskapsgrans',
+  illustration_yta: 'illustration',
+};
+
+export interface PointerModifiers {
+  readonly pointerType?: 'mouse' | 'touch' | 'pen';
+  readonly ctrl?: boolean;
+  readonly shift?: boolean;
+  readonly alt?: boolean;
+}
+
+export interface KeyEventLike {
+  readonly key: string;
+  readonly shiftKey?: boolean;
+  readonly ctrlKey?: boolean;
+  readonly metaKey?: boolean;
+  readonly altKey?: boolean;
+}
+
+export type CadSelection =
+  | { readonly kind: 'face'; readonly id: string }
+  | { readonly kind: 'edge'; readonly id: string }
+  | { readonly kind: 'node'; readonly id: string }
+  | { readonly kind: 'point'; readonly id: string }
+  | { readonly kind: 'admin'; readonly id: string };
+
+export interface HistoryEntry {
+  readonly label: string;
+  readonly before: PlanarGraphSnapshot;
+  readonly after: PlanarGraphSnapshot;
+  readonly group?: string;
+}
+
+const HISTORY_LIMIT = 200;
+
+export interface LiveCursorHudInfo {
+  readonly at: Coord2D;
+  readonly lengthM: number | null;
+  readonly angleDeg: number | null;
+  readonly snapLabel: string | null;
+  readonly extraLabel: string | null;
+}
+
+export interface DrawDraftState {
+  readonly tool: CadTool;
+  readonly targetFillLayer: FaceLayerName;
+  readonly rectTargetLayer: FaceLayerName;
+  readonly draftPoints: readonly Coord2D[];
+  readonly cursorPoint: Coord2D | null;
+  readonly snapHit: SnapHit | null;
+  readonly smartGuide: SmartGuideSnap | null;
+  readonly otrackPoints: readonly OtrackPoint[];
+  readonly otrackHit: OtrackHit | null;
+  readonly polarOrtho: PolarOrthoResult | null;
+  readonly m2pState: {
+    readonly active: boolean;
+    readonly firstPoint: Coord2D | null;
+    readonly previewMid: Coord2D | null;
+  };
+  readonly measureResult: MeasureResult | null;
+  readonly arcPreview: ArcBuildSuccess | null;
+  readonly filletFirstEdgeId: string | null;
+  readonly chamferFirstEdgeId: string | null;
+  readonly mergeFirstFaceId: string | null;
+  readonly transformTarget: TransformTarget | null;
+  readonly transformPreview: {
+    readonly rings: Coord2D[][];
+    readonly lines: Coord2D[][];
+    readonly points: Coord2D[];
+  } | null;
+  readonly transformMirrorLine: readonly [Coord2D, Coord2D] | null;
+  readonly liveHud: LiveCursorHudInfo | null;
+  readonly magicFillPreview: MagicFillPreviewResult | null;
+  readonly rectPreview: readonly Coord2D[] | null;
+  readonly offsetPreview: readonly Coord2D[] | null;
+  readonly activeVertexDrag: {
+    readonly kind: 'node' | 'edge_vertex' | 'point';
+    readonly id: string;
+    readonly vertexIndex?: number;
+  } | null;
+  readonly statusMessage: { readonly kind: 'info' | 'err'; readonly text: string } | null;
+}
+
+export class DrawController {
+  public readonly graph: PlanarGraph;
+  private grundkartaFeatures: readonly EngineFeature[];
+  private snapIndex: SnapIndex | null = null;
+  private snapDirty = true;
+
+  private tool: CadTool = 'select';
+  private snapEnabled = true;
+  private enabledSnapModes = new Set<SnapMode>(OSNAP_TOGGLE_MODES);
+  private orthoEnabled = false;
+  private polarEnabled = true;
+  private polarStepDeg: PolarStepDeg = 45;
+  private otrackEnabled = true;
+  private followEdge = false;
+  private angleUnit: 'deg' | 'gon' = 'deg';
+  private gridStepM = 1.0;
+  private magicFillGapTolM = DEFAULT_MAGIC_FILL_GAP_TOL_M;
+  private parallelDistanceM = 4.5;
+  private filletRadiusM = 0.0;
+  private chamferDistanceM = 2.0;
+  private arcMode: ArcSubMode = 'arc';
+  private arcTargetRole: BoundaryRole = 'anvandningsgrans';
+  private transformMode: TransformSubMode = 'move';
+  private transformAngleDeg = 90.0;
+  private transformMirrorKeepCopy = false;
+
+  private targetFillLayer: FaceLayerName = 'anvandningsomrade';
+  private rectTargetLayer: FaceLayerName = 'anvandningsomrade';
+  private targetPointLayer: PointLayerName = 'egenskapspunkt';
+
+  private defaultFillProps: FeatureProperties = {};
+  private defaultLineProps: FeatureProperties = {};
+  private defaultPointProps: FeatureProperties = {};
+
+  private draftPoints: Coord2D[] = [];
+  private cursorPoint: Coord2D | null = null;
+  private lastSnapHit: SnapHit | null = null;
+  private lastSmartGuide: SmartGuideSnap | null = null;
+  private otrackPoints: OtrackPoint[] = [];
+  private lastOtrackHit: OtrackHit | null = null;
+  private lastPolarOrtho: PolarOrthoResult | null = null;
+  private m2pActive = false;
+  private m2pFirstPoint: Coord2D | null = null;
+  private lastMeasureResult: MeasureResult | null = null;
+  private measureLocked = false;
+  private lastArcPreview: ArcBuildSuccess | null = null;
+  private filletFirstEdge: { readonly id: string; readonly pick: Coord2D } | null = null;
+  private chamferFirstEdge: { readonly id: string; readonly pick: Coord2D } | null = null;
+  private mergeFirstFaceId: string | null = null;
+  private transformTarget: TransformTarget | null = null;
+  private transformPreview: {
+    readonly rings: Coord2D[][];
+    readonly lines: Coord2D[][];
+    readonly points: Coord2D[];
+  } | null = null;
+  private transformMirrorLine: readonly [Coord2D, Coord2D] | null = null;
+  private altCopyDrag: {
+    readonly target: TransformTarget;
+    readonly origin: Coord2D;
+    current: Coord2D;
+  } | null = null;
+  private lastLiveHud: LiveCursorHudInfo | null = null;
+  private lastMagicPreview: MagicFillPreviewResult | null = null;
+  private lastRectPreview: Coord2D[] | null = null;
+  private lastOffsetPreview: Coord2D[] | null = null;
+  private lastAngleRad = 0;
+
+  private offsetSourceEdgeId: string | null = null;
+  private splitAreaFaceId: string | null = null;
+  private activeDrag: {
+    readonly kind: 'node' | 'edge_vertex' | 'point';
+    readonly id: string;
+    readonly vertexIndex?: number;
+    readonly beforeSnap: PlanarGraphSnapshot;
+  } | null = null;
+
+  private selection: CadSelection | null = null;
+  private statusMessage: { readonly kind: 'info' | 'err'; readonly text: string } | null = null;
+
+  private undoStack: HistoryEntry[] = [];
+  private redoStack: HistoryEntry[] = [];
+  private graphRevision = 0;
+  private readonly listeners = new Set<() => void>();
+
+  constructor(
+    graph: PlanarGraph = new PlanarGraph(),
+    grundkartaFeatures: readonly EngineFeature[] = [],
+  ) {
+    this.graph = graph;
+    this.grundkartaFeatures = grundkartaFeatures;
+  }
+
+  public getGraphRevision(): number {
+    return this.graphRevision;
+  }
+
+  public subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private emit(): void {
+    for (const fn of this.listeners) fn();
+  }
+
+  public invalidateSnapIndex(): void {
+    this.snapDirty = true;
+    this.graphRevision += 1;
+  }
+
+  public setGrundkartaFeatures(features: readonly EngineFeature[]): void {
+    this.grundkartaFeatures = features;
+    this.snapDirty = true;
+  }
+
+  private ensureSnapIndex(): SnapIndex {
+    if (!this.snapIndex || this.snapDirty) {
+      this.snapIndex = buildSnapIndex(this.graph, this.grundkartaFeatures);
+      this.snapDirty = false;
+    }
+    return this.snapIndex;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Configuration setters / getters
+  // ---------------------------------------------------------------------------
+
+  public setSelection(selection: CadSelection | null): void {
+    this.selection = selection;
+    this.emit();
+  }
+
+  public getTool(): CadTool {
+    return this.tool;
+  }
+
+  public setTool(tool: CadTool): void {
+    if (this.tool === tool) return;
+    const prevSel = this.selection;
+    this.cancel();
+    this.tool = tool;
+    this.statusMessage = null;
+    if (
+      tool === 'transform' &&
+      prevSel &&
+      (prevSel.kind === 'face' || prevSel.kind === 'edge' || prevSel.kind === 'point')
+    ) {
+      this.transformTarget = prevSel;
+      this.selection = prevSel;
+    }
+    this.emit();
+  }
+
+  public isSnapEnabled(): boolean {
+    return this.snapEnabled;
+  }
+
+  public setSnapEnabled(enabled: boolean): void {
+    this.snapEnabled = enabled;
+    if (!enabled) this.lastSnapHit = null;
+    this.emit();
+  }
+
+  public getEnabledSnapModes(): ReadonlySet<SnapMode> {
+    return this.enabledSnapModes;
+  }
+
+  public isSnapModeEnabled(mode: SnapMode): boolean {
+    return this.enabledSnapModes.has(mode);
+  }
+
+  public toggleSnapMode(mode: SnapMode): void {
+    const next = new Set(this.enabledSnapModes);
+    if (next.has(mode)) next.delete(mode);
+    else next.add(mode);
+    this.enabledSnapModes = next;
+    this.emit();
+  }
+
+  public setSnapModes(modes: Iterable<SnapMode>): void {
+    this.enabledSnapModes = new Set(modes);
+    this.emit();
+  }
+
+  public isOrthoEnabled(): boolean {
+    return this.orthoEnabled;
+  }
+
+  public setOrthoEnabled(enabled: boolean): void {
+    this.orthoEnabled = enabled;
+    if (enabled) this.polarEnabled = false;
+    this.emit();
+  }
+
+  public isAngleLock(): boolean {
+    return this.orthoEnabled;
+  }
+
+  public setAngleLock(enabled: boolean): void {
+    this.setOrthoEnabled(enabled);
+  }
+
+  public isPolarEnabled(): boolean {
+    return this.polarEnabled;
+  }
+
+  public setPolarEnabled(enabled: boolean): void {
+    this.polarEnabled = enabled;
+    if (enabled) this.orthoEnabled = false;
+    this.emit();
+  }
+
+  public getPolarStepDeg(): PolarStepDeg {
+    return this.polarStepDeg;
+  }
+
+  public setPolarStepDeg(step: PolarStepDeg): void {
+    this.polarStepDeg = step;
+    this.emit();
+  }
+
+  public isOtrackEnabled(): boolean {
+    return this.otrackEnabled;
+  }
+
+  public setOtrackEnabled(enabled: boolean): void {
+    this.otrackEnabled = enabled;
+    if (!enabled) {
+      this.otrackPoints = [];
+      this.lastOtrackHit = null;
+    }
+    this.emit();
+  }
+
+  public getOtrackPoints(): readonly OtrackPoint[] {
+    return this.otrackPoints;
+  }
+
+  public acquireOtrackPoint(pt: Coord2D, tangentAngleRad?: number): void {
+    if (!this.otrackEnabled) return;
+    const existingIdx = this.otrackPoints.findIndex(
+      (tp) => dist2D(tp.pt[0], tp.pt[1], pt[0], pt[1]) <= 0.01,
+    );
+    if (existingIdx >= 0) {
+      this.otrackPoints = this.otrackPoints.filter((_, idx) => idx !== existingIdx);
+    } else {
+      const next = [...this.otrackPoints, { pt: [pt[0], pt[1]] as Coord2D, tangentAngleRad }];
+      this.otrackPoints = next.length > 3 ? next.slice(next.length - 3) : next;
+    }
+    this.emit();
+  }
+
+  public clearOtrackPoints(): void {
+    if (this.otrackPoints.length === 0) return;
+    this.otrackPoints = [];
+    this.lastOtrackHit = null;
+    this.emit();
+  }
+
+  public isM2pActive(): boolean {
+    return this.m2pActive;
+  }
+
+  public startM2p(): void {
+    this.m2pActive = true;
+    this.m2pFirstPoint = null;
+    this.statusMessage = {
+      kind: 'info',
+      text: 'M2P (Mitt mellan 2 punkter): klicka första referenspunkten.',
+    };
+    this.emit();
+  }
+
+  public cancelM2p(): void {
+    if (!this.m2pActive) return;
+    this.m2pActive = false;
+    this.m2pFirstPoint = null;
+    this.emit();
+  }
+
+  public getFilletRadiusM(): number {
+    return this.filletRadiusM;
+  }
+
+  public setFilletRadiusM(radiusM: number): void {
+    if (Number.isFinite(radiusM) && radiusM >= 0) {
+      this.filletRadiusM = radiusM;
+      this.emit();
+    }
+  }
+
+  public getChamferDistanceM(): number {
+    return this.chamferDistanceM;
+  }
+
+  public setChamferDistanceM(distM: number): void {
+    if (Number.isFinite(distM) && distM > 0) {
+      this.chamferDistanceM = distM;
+      this.emit();
+    }
+  }
+
+  public getArcMode(): ArcSubMode {
+    return this.arcMode;
+  }
+
+  public setArcMode(mode: ArcSubMode): void {
+    if (this.arcMode === mode) return;
+    this.arcMode = mode;
+    this.draftPoints = [];
+    this.lastArcPreview = null;
+    this.emit();
+  }
+
+  public getArcTargetRole(): BoundaryRole {
+    return this.arcTargetRole;
+  }
+
+  public setArcTargetRole(role: BoundaryRole): void {
+    this.arcTargetRole = role;
+    this.emit();
+  }
+
+  public getTransformMode(): TransformSubMode {
+    return this.transformMode;
+  }
+
+  public setTransformMode(mode: TransformSubMode): void {
+    if (this.transformMode === mode) return;
+    this.transformMode = mode;
+    this.draftPoints = [];
+    this.transformPreview = null;
+    this.transformMirrorLine = null;
+    this.emit();
+  }
+
+  public getTransformAngleDeg(): number {
+    return this.transformAngleDeg;
+  }
+
+  public setTransformAngleDeg(angleDeg: number): void {
+    if (Number.isFinite(angleDeg)) {
+      this.transformAngleDeg = angleDeg;
+      this.emit();
+    }
+  }
+
+  public isTransformMirrorKeepCopy(): boolean {
+    return this.transformMirrorKeepCopy;
+  }
+
+  public setTransformMirrorKeepCopy(keep: boolean): void {
+    this.transformMirrorKeepCopy = keep;
+    this.emit();
+  }
+
+  public isFollowEdge(): boolean {
+    return this.followEdge;
+  }
+
+  public setFollowEdge(enabled: boolean): void {
+    this.followEdge = enabled;
+    this.emit();
+  }
+
+  public getAngleUnit(): 'deg' | 'gon' {
+    return this.angleUnit;
+  }
+
+  public setAngleUnit(unit: 'deg' | 'gon'): void {
+    this.angleUnit = unit;
+    this.emit();
+  }
+
+  public getGridStepM(): number {
+    return this.gridStepM;
+  }
+
+  public setGridStepM(stepM: number): void {
+    if (Number.isFinite(stepM) && stepM > 0) {
+      this.gridStepM = stepM;
+      this.emit();
+    }
+  }
+
+  public setMagicFillGapToleranceM(tolM: number): void {
+    if (Number.isFinite(tolM) && tolM >= 0) {
+      this.magicFillGapTolM = tolM;
+      this.emit();
+    }
+  }
+
+  public getMagicFillGapToleranceM(): number {
+    return this.magicFillGapTolM;
+  }
+
+  public setParallelDistanceM(distM: number): void {
+    if (Number.isFinite(distM) && distM > 0) {
+      this.parallelDistanceM = distM;
+      this.emit();
+    }
+  }
+
+  public getParallelDistanceM(): number {
+    return this.parallelDistanceM;
+  }
+
+  public setTargetFillLayer(layer: FaceLayerName): void {
+    this.targetFillLayer = layer;
+    this.emit();
+  }
+
+  public setRectTargetLayer(layer: FaceLayerName): void {
+    this.rectTargetLayer = layer;
+    this.emit();
+  }
+
+  public setTargetPointLayer(layer: PointLayerName): void {
+    this.targetPointLayer = layer;
+    this.emit();
+  }
+
+  public setFillProperties(props: FeatureProperties): void {
+    this.defaultFillProps = { ...props };
+  }
+
+  public setLineProperties(props: FeatureProperties): void {
+    this.defaultLineProps = { ...props };
+  }
+
+  public setPointProperties(props: FeatureProperties): void {
+    this.defaultPointProps = { ...props };
+  }
+
+  public getSelection(): CadSelection | null {
+    return this.selection;
+  }
+
+  public select(sel: CadSelection | null): void {
+    this.selection = sel;
+    this.emit();
+  }
+
+  public getDraftState(): DrawDraftState {
+    const m2pPreviewMid: Coord2D | null =
+      this.m2pActive && this.m2pFirstPoint && this.cursorPoint
+        ? computeMidBetweenTwoPoints(this.m2pFirstPoint, this.cursorPoint).at
+        : null;
+    return {
+      tool: this.tool,
+      targetFillLayer: this.targetFillLayer,
+      rectTargetLayer: this.rectTargetLayer,
+      draftPoints: this.draftPoints,
+      cursorPoint: this.cursorPoint,
+      snapHit: this.lastSnapHit,
+      smartGuide: this.lastSmartGuide,
+      otrackPoints: this.otrackPoints,
+      otrackHit: this.lastOtrackHit,
+      polarOrtho: this.lastPolarOrtho,
+      m2pState: {
+        active: this.m2pActive,
+        firstPoint: this.m2pFirstPoint,
+        previewMid: m2pPreviewMid,
+      },
+      measureResult: this.lastMeasureResult,
+      arcPreview: this.lastArcPreview,
+      filletFirstEdgeId: this.filletFirstEdge?.id ?? null,
+      chamferFirstEdgeId: this.chamferFirstEdge?.id ?? null,
+      mergeFirstFaceId: this.mergeFirstFaceId,
+      transformTarget: this.transformTarget,
+      transformPreview: this.transformPreview,
+      transformMirrorLine: this.transformMirrorLine,
+      liveHud: this.lastLiveHud,
+      magicFillPreview: this.lastMagicPreview,
+      rectPreview: this.lastRectPreview,
+      offsetPreview: this.lastOffsetPreview,
+      activeVertexDrag: this.activeDrag
+        ? {
+            kind: this.activeDrag.kind,
+            id: this.activeDrag.id,
+            vertexIndex: this.activeDrag.vertexIndex,
+          }
+        : null,
+      statusMessage: this.statusMessage,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Grouped Undo / Redo (adapted from Floden webb/src/karta/historik.ts)
+  // ---------------------------------------------------------------------------
+
+  public canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  public canRedo(): boolean {
+    return this.redoStack.length > 0;
+  }
+
+  private pushHistory(entry: HistoryEntry): void {
+    this.undoStack.push(entry);
+    this.redoStack = [];
+    // Trim oldest grouped unit beyond HISTORY_LIMIT
+    while (this.countHistoryUnits(this.undoStack) > HISTORY_LIMIT) {
+      const firstGroup = this.undoStack[0]?.group;
+      if (!firstGroup) {
+        this.undoStack.shift();
+      } else {
+        while (this.undoStack[0]?.group === firstGroup) {
+          this.undoStack.shift();
+        }
+      }
+    }
+    this.snapDirty = true;
+    this.graphRevision += 1;
+  }
+
+  private countHistoryUnits(stack: readonly HistoryEntry[]): number {
+    let units = 0;
+    let i = 0;
+    while (i < stack.length) {
+      const grp = stack[i].group;
+      units += 1;
+      if (grp) {
+        while (i < stack.length && stack[i].group === grp) i++;
+      } else {
+        i++;
+      }
+    }
+    return units;
+  }
+
+  public recordMutation(label: string, fn: () => boolean, group?: string): boolean {
+    const before = this.graph.snapshot();
+    const ok = fn();
+    if (!ok) {
+      this.graph.restoreSnapshot(before);
+      return false;
+    }
+    const after = this.graph.snapshot();
+    this.pushHistory({ label, before, after, group });
+    this.emit();
+    return true;
+  }
+
+  public undo(): boolean {
+    const last = this.undoStack[this.undoStack.length - 1];
+    if (!last) return false;
+    const group = last.group;
+    const popped: HistoryEntry[] = [];
+    while (this.undoStack.length > 0) {
+      const top = this.undoStack[this.undoStack.length - 1];
+      if (group && top.group !== group) break;
+      popped.push(this.undoStack.pop()!);
+      if (!group) break;
+    }
+    const earliest = popped[popped.length - 1];
+    this.graph.restoreSnapshot(earliest.before);
+    this.redoStack.push(...popped);
+    this.snapDirty = true;
+    this.graphRevision += 1;
+    this.selection = null;
+    this.statusMessage = { kind: 'info', text: `Ångrade: ${earliest.label}` };
+    this.emit();
+    return true;
+  }
+
+  public redo(): boolean {
+    const last = this.redoStack[this.redoStack.length - 1];
+    if (!last) return false;
+    const group = last.group;
+    const popped: HistoryEntry[] = [];
+    while (this.redoStack.length > 0) {
+      const top = this.redoStack[this.redoStack.length - 1];
+      if (group && top.group !== group) break;
+      popped.push(this.redoStack.pop()!);
+      if (!group) break;
+    }
+    const latest = popped[popped.length - 1];
+    this.graph.restoreSnapshot(latest.after);
+    this.undoStack.push(...popped);
+    this.snapDirty = true;
+    this.graphRevision += 1;
+    this.statusMessage = { kind: 'info', text: `Gjorde om: ${latest.label}` };
+    this.emit();
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Coordinate resolution (Snap + Smart Guides + Angle Lock)
+  // ---------------------------------------------------------------------------
+
+  private pickToleranceM(meterPerPx: number, modifiers?: PointerModifiers): number {
+    const px = modifiers?.pointerType === 'touch' || modifiers?.pointerType === 'pen' ? 22 : 10;
+    return Math.max(GEOM_TOL_M, px * Math.max(1e-4, meterPerPx));
+  }
+
+  private resolvePoint(
+    rawPt: Coord2D,
+    meterPerPx: number,
+    modifiers?: PointerModifiers,
+    excludeEdgeIds?: ReadonlySet<string>,
+    excludeNodeIds?: ReadonlySet<string>,
+  ): {
+    readonly pt: Coord2D;
+    readonly snap: SnapHit | null;
+    readonly guide: SmartGuideSnap | null;
+    readonly otrack: OtrackHit | null;
+    readonly polarOrtho: PolarOrthoResult | null;
+  } {
+    const pickTolM = this.pickToleranceM(meterPerPx, modifiers);
+    const anchor =
+      this.draftPoints.length > 0 ? this.draftPoints[this.draftPoints.length - 1] : null;
+    const prev =
+      this.draftPoints.length > 1 ? this.draftPoints[this.draftPoints.length - 2] : null;
+
+    let snapHit: SnapHit | null = null;
+    if (this.snapEnabled) {
+      const idx = this.ensureSnapIndex();
+      snapHit = findBestSnap(idx, {
+        cursor: rawPt,
+        pickToleranceM: pickTolM,
+        enabledModes: this.enabledSnapModes,
+        anchor,
+        gridStepM: this.gridStepM,
+        draftPoints: this.draftPoints,
+        excludeEdgeIds,
+        excludeNodeIds,
+      });
+    }
+
+    // 1. Exact OSNAP point modes override free directional guides
+    if (
+      snapHit &&
+      (snapHit.mode === 'endpoint' ||
+        snapHit.mode === 'vertex' ||
+        snapHit.mode === 'intersection' ||
+        snapHit.mode === 'apparent_intersection' ||
+        snapHit.mode === 'midpoint' ||
+        snapHit.mode === 'quadrant' ||
+        snapHit.mode === 'center')
+    ) {
+      if (anchor) {
+        this.lastAngleRad = Math.atan2(snapHit.at[1] - anchor[1], snapHit.at[0] - anchor[0]);
+      }
+      return { pt: snapHit.at, snap: snapHit, guide: null, otrack: null, polarOrtho: null };
+    }
+
+    // 2. OTRACK (Object Snap Tracking from acquired reference points)
+    let otrackHit: OtrackHit | null = null;
+    if (this.otrackEnabled && this.otrackPoints.length > 0) {
+      otrackHit = computeOtrackSnap({
+        cursor: rawPt,
+        trackPoints: this.otrackPoints,
+        pickToleranceM: pickTolM,
+        polarStepDeg: this.polarEnabled ? this.polarStepDeg : 90,
+      });
+      if (otrackHit && otrackHit.isIntersection) {
+        if (anchor) {
+          this.lastAngleRad = Math.atan2(otrackHit.at[1] - anchor[1], otrackHit.at[0] - anchor[0]);
+        }
+        return { pt: otrackHit.at, snap: null, guide: null, otrack: otrackHit, polarOrtho: null };
+      }
+    }
+
+    const basePt = otrackHit ? otrackHit.at : snapHit ? snapHit.at : rawPt;
+    if (anchor) {
+      const polarOrtho = computePolarOrOrthoSnap({
+        anchor,
+        cursor: basePt,
+        orthoEnabled: this.orthoEnabled,
+        polarEnabled: this.polarEnabled,
+        polarStepDeg: this.polarStepDeg,
+        shiftPressed: Boolean(modifiers?.shift),
+      });
+
+      if (polarOrtho.kind === 'ortho' || polarOrtho.kind === 'shift_lock') {
+        this.lastAngleRad = (polarOrtho.angleDeg * Math.PI) / 180.0;
+        return {
+          pt: polarOrtho.snappedXy,
+          snap: snapHit,
+          guide: null,
+          otrack: otrackHit,
+          polarOrtho,
+        };
+      }
+
+      if (otrackHit) {
+        this.lastAngleRad = Math.atan2(otrackHit.at[1] - anchor[1], otrackHit.at[0] - anchor[0]);
+        return {
+          pt: otrackHit.at,
+          snap: null,
+          guide: null,
+          otrack: otrackHit,
+          polarOrtho: polarOrtho.kind === 'polar' ? polarOrtho : null,
+        };
+      }
+
+      if (polarOrtho.kind === 'polar') {
+        this.lastAngleRad = (polarOrtho.angleDeg * Math.PI) / 180.0;
+        return {
+          pt: polarOrtho.snappedXy,
+          snap: snapHit,
+          guide: null,
+          otrack: null,
+          polarOrtho,
+        };
+      }
+
+      const idx = this.ensureSnapIndex();
+      const refSegs = idx.allSegments
+        .slice(0, 120)
+        .map((s): readonly [Coord2D, Coord2D] => [[s.ax, s.ay], [s.bx, s.by]]);
+      const refVerts = idx.allVertices.slice(0, 200).map((v): Coord2D => [v.x, v.y]);
+      const guide = computeSmartGuideSnap({
+        anchorXy: anchor,
+        cursorXy: basePt,
+        prevXy: prev,
+        referenceSegments: refSegs,
+        referenceVertices: refVerts,
+        vertexToleranceM: pickTolM,
+        alignToleranceM: pickTolM,
+        forceOrtho45: false,
+      });
+      if (guide.kind !== 'free') {
+        this.lastAngleRad = (guide.angleDeg * Math.PI) / 180.0;
+        return { pt: guide.snappedXy, snap: snapHit, guide, otrack: null, polarOrtho: null };
+      }
+      this.lastAngleRad = Math.atan2(basePt[1] - anchor[1], basePt[0] - anchor[0]);
+      return { pt: basePt, snap: snapHit, guide, otrack: null, polarOrtho: null };
+    }
+
+    return { pt: basePt, snap: snapHit, guide: null, otrack: otrackHit, polarOrtho: null };
+  }
+
+  private buildLiveHud(
+    pt: Coord2D,
+    snap: SnapHit | null,
+    otrack: OtrackHit | null,
+    polarOrtho: PolarOrthoResult | null,
+    guide: SmartGuideSnap | null,
+  ): LiveCursorHudInfo | null {
+    const anchor =
+      this.draftPoints.length > 0 ? this.draftPoints[this.draftPoints.length - 1] : null;
+    const lengthM = anchor ? dist2D(anchor[0], anchor[1], pt[0], pt[1]) : null;
+    const angleDeg =
+      anchor && lengthM !== null && lengthM > 1e-9
+        ? (((Math.atan2(pt[1] - anchor[1], pt[0] - anchor[0]) * 180) / Math.PI) + 360) % 360
+        : null;
+
+    let snapLabel: string | null = null;
+    if (this.m2pActive) {
+      snapLabel = this.m2pFirstPoint ? 'M2P (punkt 2)' : 'M2P (punkt 1)';
+    } else if (snap) {
+      snapLabel = snap.labelSv;
+    } else if (otrack) {
+      snapLabel = otrack.labelSv;
+    } else if (polarOrtho && polarOrtho.labelSv) {
+      snapLabel = polarOrtho.labelSv;
+    } else if (guide && guide.kind !== 'free') {
+      snapLabel = guide.label.split(' · ').pop() ?? null;
+    }
+
+    let extraLabel: string | null = null;
+    if (this.tool === 'measure' && this.lastMeasureResult) {
+      const mr = this.lastMeasureResult;
+      extraLabel =
+        mr.closedAreaM2 > 1e-4
+          ? `Tot: ${formatera(mr.totalLengthM, 2)} m · Area: ${formatera(mr.closedAreaM2, 1)} m²`
+          : `Tot: ${formatera(mr.totalLengthM, 2)} m`;
+    } else if (this.tool === 'arc_3pt' && this.lastArcPreview) {
+      extraLabel = `R=${formatera(this.lastArcPreview.radiusM, 2)} m`;
+    }
+
+    if (lengthM === null && !snapLabel && !extraLabel) return null;
+    return {
+      at: pt,
+      lengthM,
+      angleDeg,
+      snapLabel,
+      extraLabel,
+    };
+  }
+
+  private resolveSelectionTarget(rawPt: Coord2D, pickTolM: number): TransformTarget | null {
+    const ptId = this.hitTestPoint(rawPt, pickTolM);
+    if (ptId) return { kind: 'point', id: ptId };
+    const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+    if (edgeHit) return { kind: 'edge', id: edgeHit.edgeId };
+    const faceId = this.hitTestFace(rawPt);
+    if (faceId) return { kind: 'face', id: faceId };
+    return null;
+  }
+
+  public applySelectedRotation(
+    origin: Coord2D,
+    angleDeg = this.transformAngleDeg,
+    copy = false,
+  ): boolean {
+    const target =
+      this.transformTarget ??
+      (this.selection &&
+      (this.selection.kind === 'face' ||
+        this.selection.kind === 'edge' ||
+        this.selection.kind === 'point')
+        ? this.selection
+        : null);
+    if (!target) {
+      this.statusMessage = { kind: 'err', text: 'Markera ett objekt att rotera först.' };
+      this.emit();
+      return false;
+    }
+    const spec: TransformSpec = { kind: 'rotate', origin, angleDeg, copy };
+    return this.recordMutation(`Rotera ${formatera(angleDeg, 1)}°`, () => {
+      const tr = transformGraphTarget(this.graph, target, spec);
+      if (!tr.ok) {
+        this.statusMessage = { kind: 'err', text: tr.message ?? 'Kunde inte rotera objektet.' };
+        return false;
+      }
+      if (tr.newTarget) {
+        this.transformTarget = tr.newTarget;
+        this.selection = tr.newTarget;
+      }
+      this.draftPoints = [];
+      this.transformPreview = null;
+      this.statusMessage = {
+        kind: 'info',
+        text: `Roterade objektet ${formatera(angleDeg, 1)}°.`,
+      };
+      return true;
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Hit testing in graph
+  // ---------------------------------------------------------------------------
+
+  private hitTestNode(pt: Coord2D, tolM: number): string | null {
+    let bestId: string | null = null;
+    let bestD = tolM;
+    for (const node of this.graph.nodes.values()) {
+      const d = dist2D(pt[0], pt[1], node.x, node.y);
+      if (d <= bestD) {
+        bestD = d;
+        bestId = node.id;
+      }
+    }
+    return bestId;
+  }
+
+  private hitTestPoint(pt: Coord2D, tolM: number): string | null {
+    let bestId: string | null = null;
+    let bestD = tolM;
+    for (const p of this.graph.points.values()) {
+      const d = dist2D(pt[0], pt[1], p.x, p.y);
+      if (d <= bestD) {
+        bestD = d;
+        bestId = p.id;
+      }
+    }
+    return bestId;
+  }
+
+  private hitTestEdge(
+    pt: Coord2D,
+    tolM: number,
+  ): { readonly edgeId: string; readonly segmentIndex: number; readonly vertexIndex: number | null; readonly proj: Coord2D } | null {
+    let best: {
+      edgeId: string;
+      segmentIndex: number;
+      vertexIndex: number | null;
+      proj: Coord2D;
+      dist: number;
+    } | null = null;
+
+    for (const edge of this.graph.edges.values()) {
+      const poly = this.graph.getEdgePolyline(edge.id);
+      let vHit: number | null = null;
+      let vDist = tolM;
+      for (let i = 0; i < poly.length; i++) {
+        const d = dist2D(pt[0], pt[1], poly[i][0], poly[i][1]);
+        if (d <= vDist) {
+          vDist = d;
+          vHit = i;
+        }
+      }
+
+      for (let i = 0; i < poly.length - 1; i++) {
+        const p = pointToSegmentDist(
+          pt[0],
+          pt[1],
+          poly[i][0],
+          poly[i][1],
+          poly[i + 1][0],
+          poly[i + 1][1],
+        );
+        if (p.dist <= tolM && (!best || p.dist < best.dist)) {
+          best = {
+            edgeId: edge.id,
+            segmentIndex: i,
+            vertexIndex: vHit,
+            proj: [p.x, p.y],
+            dist: p.dist,
+          };
+        }
+      }
+    }
+    if (!best) return null;
+    return {
+      edgeId: best.edgeId,
+      segmentIndex: best.segmentIndex,
+      vertexIndex: best.vertexIndex,
+      proj: best.proj,
+    };
+  }
+
+  private hitTestFace(pt: Coord2D, preferredLayer?: FaceLayerName): string | null {
+    const order: FaceLayerName[] = preferredLayer
+      ? [preferredLayer, 'egenskapsomrade', 'anvandningsomrade', 'planomrade', 'illustration_yta']
+      : ['egenskapsomrade', 'anvandningsomrade', 'planomrade', 'illustration_yta'];
+
+    for (const layer of order) {
+      for (const face of this.graph.faces.values()) {
+        if (face.layer !== layer) continue;
+        if (pointInFace2D(pt[0], pt[1], face.outer, face.holes)) {
+          return face.id;
+        }
+      }
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pointer interaction
+  // ---------------------------------------------------------------------------
+
+  public pointerMove(
+    rawPt: Coord2D,
+    meterPerPx = 0.25,
+    modifiers?: PointerModifiers,
+  ): void {
+    const excludeNodes =
+      this.activeDrag?.kind === 'node' ? new Set([this.activeDrag.id]) : undefined;
+    const res = this.resolvePoint(rawPt, meterPerPx, modifiers, undefined, excludeNodes);
+    this.cursorPoint = res.pt;
+    this.lastSnapHit = res.snap;
+    this.lastSmartGuide = res.guide;
+    this.lastOtrackHit = res.otrack;
+    this.lastPolarOrtho = res.polarOrtho;
+
+    if (this.altCopyDrag) {
+      this.altCopyDrag.current = res.pt;
+      const dx = res.pt[0] - this.altCopyDrag.origin[0];
+      const dy = res.pt[1] - this.altCopyDrag.origin[1];
+      this.transformPreview = previewTransformedCoords(this.graph, this.altCopyDrag.target, {
+        kind: 'translate',
+        dx,
+        dy,
+        copy: true,
+      });
+      this.lastLiveHud = this.buildLiveHud(res.pt, res.snap, res.otrack, res.polarOrtho, res.guide);
+      this.emit();
+      return;
+    }
+
+    if (this.activeDrag) {
+      if (this.activeDrag.kind === 'node') {
+        this.graph.moveNode(this.activeDrag.id, res.pt[0], res.pt[1]);
+      } else if (
+        this.activeDrag.kind === 'edge_vertex' &&
+        this.activeDrag.vertexIndex !== undefined
+      ) {
+        this.graph.moveEdgeVertex(
+          this.activeDrag.id,
+          this.activeDrag.vertexIndex,
+          res.pt[0],
+          res.pt[1],
+        );
+      } else if (this.activeDrag.kind === 'point') {
+        this.graph.movePointFeature(this.activeDrag.id, res.pt[0], res.pt[1]);
+      }
+      this.lastLiveHud = this.buildLiveHud(res.pt, res.snap, res.otrack, res.polarOrtho, res.guide);
+      this.emit();
+      return;
+    }
+
+    if (this.tool === 'magic_fill') {
+      this.lastMagicPreview = previewMagicFill(
+        this.graph,
+        res.pt,
+        this.targetFillLayer,
+        this.magicFillGapTolM,
+      );
+    } else if (this.tool === 'rect_3click' && this.draftPoints.length === 2) {
+      this.lastRectPreview = buildThreeClickRectangle(
+        this.draftPoints[0],
+        this.draftPoints[1],
+        res.pt,
+      );
+    } else if (this.tool === 'parallel_offset' && this.offsetSourceEdgeId) {
+      const edgePoly = this.graph.getEdgePolyline(this.offsetSourceEdgeId);
+      if (edgePoly.length >= 2) {
+        try {
+          this.lastOffsetPreview = parallelOffsetPolyline(
+            edgePoly,
+            this.parallelDistanceM,
+            res.pt,
+          );
+        } catch {
+          this.lastOffsetPreview = null;
+        }
+      }
+    } else if (this.tool === 'measure' && this.draftPoints.length >= 1 && !this.measureLocked) {
+      this.lastMeasureResult = measurePath([...this.draftPoints, res.pt]);
+    } else if (this.tool === 'arc_3pt') {
+      if (this.arcMode === 'arc' && this.draftPoints.length === 2) {
+        const arc = buildThreePointArc(this.draftPoints[0], this.draftPoints[1], res.pt);
+        this.lastArcPreview = arc.ok ? arc : null;
+      } else if (this.arcMode === 'circle' && this.draftPoints.length === 1) {
+        const circ = buildCircleFromCenterEdge(this.draftPoints[0], res.pt);
+        this.lastArcPreview = circ.ok ? circ : null;
+      } else {
+        this.lastArcPreview = null;
+      }
+    } else if (this.tool === 'transform' && this.transformTarget && this.draftPoints.length >= 1) {
+      if (this.transformMode === 'move' || this.transformMode === 'copy') {
+        const base = this.draftPoints[0];
+        this.transformPreview = previewTransformedCoords(this.graph, this.transformTarget, {
+          kind: 'translate',
+          dx: res.pt[0] - base[0],
+          dy: res.pt[1] - base[1],
+          copy: this.transformMode === 'copy',
+        });
+        this.transformMirrorLine = null;
+      } else if (this.transformMode === 'mirror') {
+        this.transformMirrorLine = [this.draftPoints[0], res.pt];
+        this.transformPreview = previewTransformedCoords(this.graph, this.transformTarget, {
+          kind: 'mirror',
+          lineA: this.draftPoints[0],
+          lineB: res.pt,
+          copy: this.transformMirrorKeepCopy,
+        });
+      } else if (this.transformMode === 'rotate') {
+        const pivot = this.draftPoints[0];
+        const angDeg =
+          this.draftPoints.length >= 2
+            ? (((Math.atan2(res.pt[1] - pivot[1], res.pt[0] - pivot[0]) -
+                Math.atan2(
+                  this.draftPoints[1][1] - pivot[1],
+                  this.draftPoints[1][0] - pivot[0],
+                )) *
+                180) /
+                Math.PI +
+                360) %
+              360
+            : this.transformAngleDeg;
+        this.transformPreview = previewTransformedCoords(this.graph, this.transformTarget, {
+          kind: 'rotate',
+          origin: pivot,
+          angleDeg: angDeg,
+        });
+        this.transformMirrorLine = null;
+      }
+    }
+
+    this.lastLiveHud = this.buildLiveHud(res.pt, res.snap, res.otrack, res.polarOrtho, res.guide);
+    this.emit();
+  }
+
+  public pointerDown(
+    rawPt: Coord2D,
+    meterPerPx = 0.25,
+    modifiers?: PointerModifiers,
+  ): void {
+    const pickTolM = this.pickToleranceM(meterPerPx, modifiers);
+    const res = this.resolvePoint(rawPt, meterPerPx, modifiers);
+    let pt = res.pt;
+    this.cursorPoint = pt;
+    this.lastSnapHit = res.snap;
+    this.lastSmartGuide = res.guide;
+    this.lastOtrackHit = res.otrack;
+    this.lastPolarOrtho = res.polarOrtho;
+
+    // 0. AutoCAD M2P one-shot midpoint-between-2-points capture
+    if (this.m2pActive) {
+      if (!this.m2pFirstPoint) {
+        this.m2pFirstPoint = pt;
+        this.statusMessage = {
+          kind: 'info',
+          text: 'M2P: klicka andra referenspunkten för exakt mittpunkt.',
+        };
+        this.emit();
+        return;
+      }
+      const midHit = computeMidBetweenTwoPoints(this.m2pFirstPoint, pt);
+      this.m2pActive = false;
+      this.m2pFirstPoint = null;
+      pt = midHit.at;
+      this.cursorPoint = pt;
+      this.lastSnapHit = midHit;
+      this.statusMessage = {
+        kind: 'info',
+        text: `M2P: mittpunkt (${formatera(pt[0], 2)}, ${formatera(pt[1], 2)}).`,
+      };
+    }
+
+    // 1. Select / Ctrl+click point edit / Alt+drag copy
+    if (this.tool === 'select') {
+      if (modifiers?.alt) {
+        const target = this.resolveSelectionTarget(rawPt, pickTolM);
+        if (target) {
+          this.selection = target;
+          this.altCopyDrag = { target, origin: pt, current: pt };
+          this.statusMessage = {
+            kind: 'info',
+            text: 'Alt-dra kopia: släpp på målposition.',
+          };
+          this.emit();
+          return;
+        }
+      }
+
+      if (modifiers?.ctrl) {
+        const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+        if (edgeHit) {
+          if (edgeHit.vertexIndex !== null) {
+            this.recordMutation('Ta bort hörn', () =>
+              this.graph.removeVertexFromEdge(edgeHit.edgeId, edgeHit.vertexIndex!),
+            );
+          } else {
+            this.recordMutation(
+              'Lägg till punkt',
+              () => this.graph.insertVertexOnEdge(edgeHit.edgeId, pt) !== null,
+            );
+          }
+          return;
+        }
+      }
+
+      const ptHit = this.hitTestPoint(rawPt, pickTolM);
+      if (ptHit) {
+        this.selection = { kind: 'point', id: ptHit };
+        this.emit();
+        return;
+      }
+      const nodeHit = this.hitTestNode(rawPt, pickTolM);
+      if (nodeHit) {
+        this.selection = { kind: 'node', id: nodeHit };
+        this.emit();
+        return;
+      }
+      const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+      if (edgeHit) {
+        this.selection = { kind: 'edge', id: edgeHit.edgeId };
+        this.emit();
+        return;
+      }
+      const faceHit = this.hitTestFace(rawPt);
+      this.selection = faceHit ? { kind: 'face', id: faceHit } : null;
+      this.emit();
+      return;
+    }
+
+    // 2. Boundary / line drawing tools
+    if (
+      this.tool === 'planomradesgrans' ||
+      this.tool === 'anvandningsgrans' ||
+      this.tool === 'egenskapsgrans' ||
+      this.tool === 'sekundar_egenskapsgrans' ||
+      this.tool === 'egenskapslinje'
+    ) {
+      const canCloseLoop =
+        this.tool !== 'egenskapslinje' &&
+        this.draftPoints.length >= 3 &&
+        dist2D(pt[0], pt[1], this.draftPoints[0][0], this.draftPoints[0][1]) <= pickTolM;
+      if (canCloseLoop) {
+        this.draftPoints.push([this.draftPoints[0][0], this.draftPoints[0][1]]);
+        this.confirmDraft();
+        return;
+      }
+      this.appendDraftPoint(pt, res.snap);
+      return;
+    }
+
+    // 3. Point placement
+    if (this.tool === 'egenskapspunkt') {
+      this.recordMutation('Lägg till punktbestämmelse', () => {
+        const id = this.graph.addPointFeature(
+          this.targetPointLayer,
+          pt[0],
+          pt[1],
+          this.defaultPointProps,
+        );
+        this.selection = { kind: 'point', id };
+        this.statusMessage = { kind: 'info', text: 'Egenskapspunkt placerad.' };
+        return true;
+      });
+      return;
+    }
+
+    // 4. Magic fill
+    if (this.tool === 'magic_fill') {
+      const resFill = this.commitMagicFillAt(pt);
+      if (!resFill.ok) {
+        this.lastMagicPreview = resFill;
+        this.statusMessage = { kind: 'err', text: resFill.reason };
+        this.emit();
+      } else {
+        this.lastMagicPreview = null;
+        this.statusMessage = {
+          kind: 'info',
+          text:
+            resFill.bridgedGaps.length > 0
+              ? `Fyllde yta (${resFill.bridgedGaps.length} glapp slutna).`
+              : 'Yta fylld.',
+        };
+        this.emit();
+      }
+      return;
+    }
+
+    // 5. Split area with line (forgiving: auto-detects crossed face even if line starts outside)
+    if (this.tool === 'split_area') {
+      if (this.draftPoints.length === 0) {
+        const fid = this.hitTestFace(pt);
+        if (fid) {
+          this.splitAreaFaceId = fid;
+        } else if (this.selection?.kind === 'face') {
+          this.splitAreaFaceId = this.selection.id;
+        } else {
+          this.splitAreaFaceId = null;
+        }
+      }
+      this.draftPoints.push(pt);
+      this.statusMessage = {
+        kind: 'info',
+        text:
+          this.draftPoints.length === 1
+            ? 'Dela yta: klicka nästa punkt tvärs över ytan och tryck Enter.'
+            : 'Dela yta: tryck Enter eller dubbelklicka för att dela ytan.',
+      };
+      this.emit();
+      return;
+    }
+
+    // 6. Fill over existing areas
+    if (this.tool === 'fill_over') {
+      this.draftPoints.push(pt);
+      if (
+        this.draftPoints.length >= 4 &&
+        dist2D(
+          pt[0],
+          pt[1],
+          this.draftPoints[0][0],
+          this.draftPoints[0][1],
+        ) <= pickTolM
+      ) {
+        this.draftPoints[this.draftPoints.length - 1] = this.draftPoints[0];
+        this.confirmDraft();
+        return;
+      }
+      this.emit();
+      return;
+    }
+
+    // 7. 3-click rectangle
+    if (this.tool === 'rect_3click') {
+      this.draftPoints.push(pt);
+      if (this.draftPoints.length === 3) {
+        const rect = buildThreeClickRectangle(
+          this.draftPoints[0],
+          this.draftPoints[1],
+          this.draftPoints[2],
+        );
+        this.draftPoints = [];
+        this.lastRectPreview = null;
+        if (!rect) {
+          this.statusMessage = { kind: 'err', text: 'Rektangeln är för smal.' };
+          this.emit();
+          return;
+        }
+        this.recordMutation('Rita rektangel (3 klick)', () => {
+          const fid = this.graph.addFace(
+            this.rectTargetLayer,
+            rect,
+            [],
+            this.defaultFillProps,
+            ROLE_BY_FACE_LAYER[this.rectTargetLayer],
+          );
+          this.selection = { kind: 'face', id: fid };
+          this.statusMessage = { kind: 'info', text: 'Rektangel ritad.' };
+          return true;
+        });
+      } else {
+        this.statusMessage = {
+          kind: 'info',
+          text:
+            this.draftPoints.length === 1
+              ? 'Rektangel (2/3): klicka andra hörnet längs baslinjen.'
+              : 'Rektangel (3/3): klicka bredden för rektangeln.',
+        };
+        this.emit();
+      }
+      return;
+    }
+
+    // 8. Move vertex
+    if (this.tool === 'move_vertex') {
+      const ptId = this.hitTestPoint(rawPt, pickTolM);
+      if (ptId) {
+        this.activeDrag = {
+          kind: 'point',
+          id: ptId,
+          beforeSnap: this.graph.snapshot(),
+        };
+        this.emit();
+        return;
+      }
+      const nodeId = this.hitTestNode(rawPt, pickTolM);
+      if (nodeId) {
+        this.activeDrag = {
+          kind: 'node',
+          id: nodeId,
+          beforeSnap: this.graph.snapshot(),
+        };
+        this.emit();
+        return;
+      }
+      const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+      if (edgeHit && edgeHit.vertexIndex !== null) {
+        this.activeDrag = {
+          kind: 'edge_vertex',
+          id: edgeHit.edgeId,
+          vertexIndex: edgeHit.vertexIndex,
+          beforeSnap: this.graph.snapshot(),
+        };
+        this.emit();
+        return;
+      }
+      this.statusMessage = {
+        kind: 'err',
+        text: 'Ingen hörnpunkt inom träffavstånd — klicka och dra ett hörn.',
+      };
+      this.emit();
+      return;
+    }
+
+    // 9. Add vertex on edge
+    if (this.tool === 'add_vertex') {
+      const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+      if (edgeHit) {
+        this.recordMutation('Lägg till punkt', () => {
+          const ok = this.graph.insertVertexOnEdge(edgeHit.edgeId, edgeHit.proj) !== null;
+          if (ok) this.statusMessage = { kind: 'info', text: 'Brytpunkt tillagd.' };
+          return ok;
+        });
+      } else {
+        this.statusMessage = { kind: 'err', text: 'Ingen kant inom träffavstånd.' };
+        this.emit();
+      }
+      return;
+    }
+
+    // 10. Remove vertex
+    if (this.tool === 'remove_vertex') {
+      const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+      if (edgeHit && edgeHit.vertexIndex !== null) {
+        this.recordMutation('Ta bort punkt', () => {
+          const ok = this.graph.removeVertexFromEdge(edgeHit.edgeId, edgeHit.vertexIndex!);
+          if (ok) this.statusMessage = { kind: 'info', text: 'Brytpunkt borttagen.' };
+          return ok;
+        });
+      } else {
+        this.statusMessage = { kind: 'err', text: 'Ingen hörnpunkt inom träffavstånd.' };
+        this.emit();
+      }
+      return;
+    }
+
+    // 11. Parallel offset (1st click selects source edge, 2nd click picks side)
+    if (this.tool === 'parallel_offset') {
+      if (!this.offsetSourceEdgeId) {
+        const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+        if (!edgeHit) {
+          this.statusMessage = { kind: 'err', text: 'Välj en linje att parallellförskjuta.' };
+          this.emit();
+          return;
+        }
+        this.offsetSourceEdgeId = edgeHit.edgeId;
+        this.statusMessage = {
+          kind: 'info',
+          text: `Klicka på den sida dit linjen ska förskjutas (${formatera(this.parallelDistanceM, 2)} m).`,
+        };
+        this.emit();
+      } else {
+        const srcId = this.offsetSourceEdgeId;
+        const srcEdge = this.graph.edges.get(srcId);
+        const poly = this.graph.getEdgePolyline(srcId);
+        this.offsetSourceEdgeId = null;
+        this.lastOffsetPreview = null;
+        if (!srcEdge || poly.length < 2) return;
+        const offsetVerts = parallelOffsetPolyline(poly, this.parallelDistanceM, pt);
+        this.recordMutation('Parallellförskjutning', () => {
+          const ids = this.graph.addEdge(offsetVerts, srcEdge.roles, srcEdge.properties);
+          if (ids.length > 0) {
+            this.selection = { kind: 'edge', id: ids[0] };
+            this.statusMessage = {
+              kind: 'info',
+              text: `Linje parallellförskjuten ${formatera(this.parallelDistanceM, 2)} m.`,
+            };
+          }
+          return ids.length > 0;
+        });
+      }
+      return;
+    }
+
+    // 12. Trim / Extend edge end
+    if (this.tool === 'trim_extend') {
+      const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+      if (!edgeHit) {
+        this.statusMessage = { kind: 'err', text: 'Ingen linje nära klickpunkten.' };
+        this.emit();
+        return;
+      }
+      const poly = this.graph.getEdgePolyline(edgeHit.edgeId);
+      const dStart = dist2D(rawPt[0], rawPt[1], poly[0][0], poly[0][1]);
+      const dEnd = dist2D(
+        rawPt[0],
+        rawPt[1],
+        poly[poly.length - 1][0],
+        poly[poly.length - 1][1],
+      );
+      const end: 'start' | 'end' = dStart <= dEnd ? 'start' : 'end';
+      const ok = this.recordMutation('Trimma / Förläng', () => {
+        const tr = trimOrExtendEdge(this.graph, edgeHit.edgeId, end);
+        if (!tr.ok) {
+          this.statusMessage = { kind: 'err', text: tr.message ?? 'Kunde inte trimma/förlänga.' };
+          return false;
+        }
+        this.statusMessage = { kind: 'info', text: 'Linje trimmad/förlängd.' };
+        return true;
+      });
+      if (!ok) this.emit();
+      return;
+    }
+
+    // 13. Split edge at point
+    if (this.tool === 'split_edge') {
+      const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+      if (!edgeHit) {
+        this.statusMessage = { kind: 'err', text: 'Ingen linje att dela här.' };
+        this.emit();
+        return;
+      }
+      this.recordMutation('Dela linje', () => {
+        const sp = splitEdgeAtPoint(this.graph, edgeHit.edgeId, pt, pickTolM);
+        return sp !== null && sp.edgeIds.length >= 2;
+      });
+      return;
+    }
+
+    // 14. Measure tool (non-mutating length, bearing, closed area)
+    if (this.tool === 'measure') {
+      if (this.measureLocked) {
+        this.draftPoints = [];
+        this.measureLocked = false;
+      }
+      this.draftPoints.push(pt);
+      const mr = measurePath(this.draftPoints);
+      this.lastMeasureResult = mr;
+      if (this.draftPoints.length === 1) {
+        this.statusMessage = {
+          kind: 'info',
+          text: 'Mät: klicka nästa punkt (Enter avslutar mätning, Esc rensar).',
+        };
+      } else {
+        const areaText =
+          mr.closedAreaM2 > 1e-4 ? ` · Sluten area: ${formatera(mr.closedAreaM2, 1)} m²` : '';
+        this.statusMessage = {
+          kind: 'info',
+          text: `Sträcka: ${formatera(mr.lastSegmentLengthM, 2)} m · Totalt: ${formatera(mr.totalLengthM, 2)} m · Bäring: ${formatera(mr.lastBearingDeg, 1)}°${areaText}`,
+        };
+      }
+      this.emit();
+      return;
+    }
+
+    // 15. 3-Point Arc / Circle tool
+    if (this.tool === 'arc_3pt') {
+      this.draftPoints.push(pt);
+      if (this.arcMode === 'circle') {
+        if (this.draftPoints.length === 1) {
+          this.statusMessage = {
+            kind: 'info',
+            text: 'Cirkel: klicka punkt på periferin (radie).',
+          };
+          this.emit();
+        } else if (this.draftPoints.length >= 2) {
+          const circ = buildCircleFromCenterEdge(this.draftPoints[0], this.draftPoints[1]);
+          this.draftPoints = [];
+          this.lastArcPreview = null;
+          if (!circ.ok) {
+            this.statusMessage = { kind: 'err', text: circ.error };
+            this.emit();
+            return;
+          }
+          this.recordMutation('Rita cirkel', () => {
+            const ids = this.graph.addEdge(circ.points, [this.arcTargetRole], circ.metadata, {
+              snapTolM: GEOM_TOL_M,
+              autoNodeIntersections: true,
+            });
+            if (ids.length > 0) this.selection = { kind: 'edge', id: ids[0] };
+            this.statusMessage = {
+              kind: 'info',
+              text: `Cirkel ritad (R=${formatera(circ.radiusM, 2)} m, pilhöjd ${formatera(circ.maxSagittaM * 1000, 1)} mm).`,
+            };
+            return ids.length > 0;
+          });
+        }
+      } else {
+        if (this.draftPoints.length === 1) {
+          this.statusMessage = {
+            kind: 'info',
+            text: '3-punktsbåge: klicka mellankurvpunkt (punkt 2 av 3).',
+          };
+          this.emit();
+        } else if (this.draftPoints.length === 2) {
+          this.statusMessage = {
+            kind: 'info',
+            text: '3-punktsbåge: klicka slutpunkt (punkt 3 av 3).',
+          };
+          this.emit();
+        } else if (this.draftPoints.length >= 3) {
+          const arc = buildThreePointArc(
+            this.draftPoints[0],
+            this.draftPoints[1],
+            this.draftPoints[2],
+          );
+          this.draftPoints = [];
+          this.lastArcPreview = null;
+          if (!arc.ok) {
+            this.statusMessage = { kind: 'err', text: arc.error };
+            this.emit();
+            return;
+          }
+          this.recordMutation('Rita 3-punktsbåge', () => {
+            const ids = this.graph.addEdge(arc.points, [this.arcTargetRole], arc.metadata, {
+              snapTolM: GEOM_TOL_M,
+              autoNodeIntersections: true,
+            });
+            if (ids.length > 0) this.selection = { kind: 'edge', id: ids[0] };
+            this.statusMessage = {
+              kind: 'info',
+              text: `Båge ritad (R=${formatera(arc.radiusM, 2)} m, pilhöjd ${formatera(arc.maxSagittaM * 1000, 1)} mm).`,
+            };
+            return ids.length > 0;
+          });
+        }
+      }
+      return;
+    }
+
+    // 16. Fillet (R = 0 sharp join or R > 0 circular arc)
+    if (this.tool === 'fillet') {
+      const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+      if (!edgeHit) {
+        this.statusMessage = { kind: 'err', text: 'Välj en kantlinje att avrunda/hörnkoppla.' };
+        this.emit();
+        return;
+      }
+      if (!this.filletFirstEdge) {
+        this.filletFirstEdge = { id: edgeHit.edgeId, pick: rawPt };
+        this.selection = { kind: 'edge', id: edgeHit.edgeId };
+        this.statusMessage = {
+          kind: 'info',
+          text:
+            this.filletRadiusM <= 1e-9
+              ? 'Hörnkoppla (R=0 m): välj andra kanten.'
+              : `Avrunda (R=${formatera(this.filletRadiusM, 2)} m): välj andra kanten.`,
+        };
+        this.emit();
+      } else {
+        const first = this.filletFirstEdge;
+        this.filletFirstEdge = null;
+        const r = this.filletRadiusM;
+        const ok = this.recordMutation(
+          r <= 1e-9 ? 'Hörnkoppla (R=0)' : `Avrunda (R=${formatera(r, 2)} m)`,
+          () => {
+            const resF = filletEdges(this.graph, first.id, edgeHit.edgeId, r, {
+              pickA: first.pick,
+              pickB: rawPt,
+            });
+            if (!resF.ok) {
+              this.statusMessage = { kind: 'err', text: resF.message ?? 'Kunde inte avrunda.' };
+              return false;
+            }
+            this.statusMessage = {
+              kind: 'info',
+              text:
+                r <= 1e-9
+                  ? 'Kanterna hörnkopplades skarpt (R=0 m).'
+                  : `Hörn avrundat med R=${formatera(r, 2)} m.`,
+            };
+            return true;
+          },
+        );
+        if (!ok) this.emit();
+      }
+      return;
+    }
+
+    // 17. Chamfer (D bevel)
+    if (this.tool === 'chamfer') {
+      const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+      if (!edgeHit) {
+        this.statusMessage = { kind: 'err', text: 'Välj en kantlinje att avfasa.' };
+        this.emit();
+        return;
+      }
+      if (!this.chamferFirstEdge) {
+        this.chamferFirstEdge = { id: edgeHit.edgeId, pick: rawPt };
+        this.selection = { kind: 'edge', id: edgeHit.edgeId };
+        this.statusMessage = {
+          kind: 'info',
+          text: `Avfasa (D=${formatera(this.chamferDistanceM, 2)} m): välj andra kanten.`,
+        };
+        this.emit();
+      } else {
+        const first = this.chamferFirstEdge;
+        this.chamferFirstEdge = null;
+        const d = this.chamferDistanceM;
+        const ok = this.recordMutation(`Avfasa (D=${formatera(d, 2)} m)`, () => {
+          const resC = chamferEdges(this.graph, first.id, edgeHit.edgeId, d, d, {
+            pickA: first.pick,
+            pickB: rawPt,
+          });
+          if (!resC.ok) {
+            this.statusMessage = { kind: 'err', text: resC.message ?? 'Kunde inte avfasa.' };
+            return false;
+          }
+          this.statusMessage = {
+            kind: 'info',
+            text: `Hörn avfasat med D=${formatera(d, 2)} m.`,
+          };
+          return true;
+        });
+        if (!ok) this.emit();
+      }
+      return;
+    }
+
+    // 18. Merge adjacent areas (Illustrator Pathfinder / Shape Builder)
+    if (this.tool === 'merge_areas') {
+      const faceId = this.hitTestFace(rawPt);
+      if (!faceId) {
+        this.statusMessage = { kind: 'err', text: 'Klicka inuti en yta att slå ihop.' };
+        this.emit();
+        return;
+      }
+      if (!this.mergeFirstFaceId) {
+        this.mergeFirstFaceId = faceId;
+        this.selection = { kind: 'face', id: faceId };
+        this.statusMessage = {
+          kind: 'info',
+          text: 'Slå ihop ytor: klicka på angränsande yta i samma lager.',
+        };
+        this.emit();
+      } else {
+        const firstId = this.mergeFirstFaceId;
+        this.mergeFirstFaceId = null;
+        const ok = this.recordMutation('Slå ihop ytor', () => {
+          const resM = mergeAdjacentFaces(this.graph, firstId, faceId);
+          if (!resM.ok) {
+            this.statusMessage = { kind: 'err', text: resM.message ?? 'Kunde inte slå ihop ytor.' };
+            return false;
+          }
+          if (resM.mergedFaceId) {
+            this.selection = { kind: 'face', id: resM.mergedFaceId };
+          }
+          this.statusMessage = {
+            kind: 'info',
+            text: `Ytor ihopslagna (${formatera(resM.areaM2 ?? 0, 1)} m²).`,
+          };
+          return true;
+        });
+        if (!ok) this.emit();
+      }
+      return;
+    }
+
+    // 19. Transform (Move / Copy / Rotate / Mirror)
+    if (this.tool === 'transform') {
+      if (!this.transformTarget) {
+        const picked = this.resolveSelectionTarget(rawPt, pickTolM);
+        if (!picked) {
+          this.statusMessage = {
+            kind: 'err',
+            text: 'Klicka på en yta, linje eller punkt att transformera.',
+          };
+          this.emit();
+          return;
+        }
+        this.transformTarget = picked;
+        this.selection = picked;
+        this.draftPoints = [];
+        this.statusMessage = {
+          kind: 'info',
+          text:
+            this.transformMode === 'rotate'
+              ? `Rotera (${formatera(this.transformAngleDeg, 1)}°): klicka rotationscentrum.`
+              : this.transformMode === 'mirror'
+                ? 'Spegla: klicka första punkten på speglingslinjen.'
+                : `${this.transformMode === 'copy' ? 'Kopiera' : 'Flytta'}: klicka baspunkt.`,
+        };
+        this.emit();
+        return;
+      }
+
+      if (this.transformMode === 'move' || this.transformMode === 'copy') {
+        this.draftPoints.push(pt);
+        if (this.draftPoints.length === 1) {
+          this.statusMessage = {
+            kind: 'info',
+            text: `${this.transformMode === 'copy' ? 'Kopiera' : 'Flytta'}: klicka målposition.`,
+          };
+          this.emit();
+        } else {
+          const target = this.transformTarget;
+          const base = this.draftPoints[0];
+          const dest = this.draftPoints[1];
+          const isCopy = this.transformMode === 'copy';
+          this.draftPoints = [];
+          this.transformPreview = null;
+          const ok = this.recordMutation(isCopy ? 'Kopiera objekt' : 'Flytta objekt', () => {
+            const tr = transformGraphTarget(this.graph, target, {
+              kind: 'translate',
+              dx: dest[0] - base[0],
+              dy: dest[1] - base[1],
+              copy: isCopy,
+            });
+            if (!tr.ok) {
+              this.statusMessage = { kind: 'err', text: tr.message ?? 'Kunde inte flytta objekt.' };
+              return false;
+            }
+            if (tr.newTarget) {
+              this.transformTarget = tr.newTarget;
+              this.selection = tr.newTarget;
+            }
+            this.statusMessage = {
+              kind: 'info',
+              text: isCopy ? 'Objekt kopierat.' : 'Objekt flyttat.',
+            };
+            return true;
+          });
+          if (!ok) this.emit();
+        }
+        return;
+      }
+
+      if (this.transformMode === 'rotate') {
+        // Click pivot -> immediately rotate by exact transformAngleDeg
+        this.applySelectedRotation(pt, this.transformAngleDeg, false);
+        return;
+      }
+
+      if (this.transformMode === 'mirror') {
+        this.draftPoints.push(pt);
+        if (this.draftPoints.length === 1) {
+          this.statusMessage = {
+            kind: 'info',
+            text: 'Spegla: klicka andra punkten på speglingslinjen.',
+          };
+          this.emit();
+        } else {
+          const target = this.transformTarget;
+          const lineA = this.draftPoints[0];
+          const lineB = this.draftPoints[1];
+          const keepCopy = this.transformMirrorKeepCopy;
+          this.draftPoints = [];
+          this.transformPreview = null;
+          this.transformMirrorLine = null;
+          const ok = this.recordMutation(keepCopy ? 'Spegla (kopia)' : 'Spegla objekt', () => {
+            const tr = transformGraphTarget(this.graph, target, {
+              kind: 'mirror',
+              lineA,
+              lineB,
+              copy: keepCopy,
+            });
+            if (!tr.ok) {
+              this.statusMessage = { kind: 'err', text: tr.message ?? 'Kunde inte spegla objekt.' };
+              return false;
+            }
+            if (tr.newTarget) {
+              this.transformTarget = tr.newTarget;
+              this.selection = tr.newTarget;
+            }
+            this.statusMessage = { kind: 'info', text: 'Objekt speglat.' };
+            return true;
+          });
+          if (!ok) this.emit();
+        }
+        return;
+      }
+    }
+
+    // 20. Delete
+    if (this.tool === 'delete') {
+      const ptId = this.hitTestPoint(rawPt, pickTolM);
+      if (ptId) {
+        this.recordMutation('Ta bort punkt', () => {
+          const ok = this.graph.deletePointFeature(ptId);
+          if (ok) this.statusMessage = { kind: 'info', text: 'Punkt borttagen.' };
+          return ok;
+        });
+        return;
+      }
+      const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+      if (edgeHit) {
+        this.recordMutation('Ta bort linje', () => {
+          const ok = this.graph.deleteEdge(edgeHit.edgeId);
+          if (ok) this.statusMessage = { kind: 'info', text: 'Linje borttagen.' };
+          return ok;
+        });
+        return;
+      }
+      const faceId = this.hitTestFace(rawPt);
+      if (faceId) {
+        this.recordMutation('Ta bort yta', () => {
+          const ok = this.graph.deleteFace(faceId);
+          if (ok) this.statusMessage = { kind: 'info', text: 'Yta borttagen.' };
+          return ok;
+        });
+        return;
+      }
+      this.statusMessage = { kind: 'err', text: 'Inget objekt inom träffavstånd att ta bort.' };
+      this.emit();
+    }
+  }
+
+  public pointerUp(
+    rawPt: Coord2D,
+    meterPerPx = 0.25,
+    modifiers?: PointerModifiers,
+  ): void {
+    if (this.altCopyDrag) {
+      const drag = this.altCopyDrag;
+      this.altCopyDrag = null;
+      this.transformPreview = null;
+      const res = this.resolvePoint(rawPt, meterPerPx, modifiers);
+      const dx = res.pt[0] - drag.origin[0];
+      const dy = res.pt[1] - drag.origin[1];
+      if (Math.hypot(dx, dy) > 1e-4) {
+        this.recordMutation('Kopiera (Alt-dra)', () => {
+          const tr = transformGraphTarget(this.graph, drag.target, {
+            kind: 'translate',
+            dx,
+            dy,
+            copy: true,
+          });
+          if (tr.ok && tr.newTarget) {
+            this.selection = tr.newTarget;
+          }
+          return tr.ok;
+        });
+      }
+      this.emit();
+      return;
+    }
+
+    if (!this.activeDrag) return;
+    const before = this.activeDrag.beforeSnap;
+    const after = this.graph.snapshot();
+    this.activeDrag = null;
+    this.pushHistory({ label: 'Flytta hörn', before, after });
+    this.statusMessage = { kind: 'info', text: 'Hörn flyttat.' };
+    this.emit();
+  }
+
+  private appendDraftPoint(pt: Coord2D, snap: SnapHit | null): void {
+    if (
+      this.followEdge &&
+      this.draftPoints.length > 0 &&
+      snap?.target.edgeId &&
+      snap.target.source === 'graph'
+    ) {
+      const edgePoly = this.graph.getEdgePolyline(snap.target.edgeId);
+      const prev = this.draftPoints[this.draftPoints.length - 1];
+      const followed = followEdgePath(edgePoly, false, prev, pt, 0.25);
+      if (followed && followed.length > 0) {
+        for (const fp of followed) {
+          this.draftPoints.push(fp);
+        }
+        this.emit();
+        return;
+      }
+    }
+    this.draftPoints.push(pt);
+    this.emit();
+  }
+
+  public commitMagicFillAt(
+    pt: Coord2D,
+    properties: FeatureProperties = this.defaultFillProps,
+    gapTolOverrideM?: number,
+  ): MagicFillCommitResult {
+    let result: MagicFillCommitResult = {
+      ok: false,
+      targetLayer: this.targetFillLayer,
+      reason: 'Kunde inte fylla yta.',
+      openGaps: [],
+      looseEnds: [],
+    };
+    const tol = gapTolOverrideM ?? this.magicFillGapTolM;
+    this.recordMutation(`Fyll yta (${this.targetFillLayer})`, () => {
+      const committed = commitMagicFill(
+        this.graph,
+        pt,
+        this.targetFillLayer,
+        properties,
+        tol,
+        true,
+      );
+      result = committed;
+      if (!committed.ok) return false;
+      this.selection = { kind: 'face', id: committed.faceId };
+      return true;
+    });
+    return result;
+  }
+
+  public submitNumericInput(
+    rawInput: string,
+    _meterPerPx = 0.25,
+  ): { readonly ok: boolean; readonly message?: string } {
+    if (rawInput.trim().toLowerCase() === 'm2p') {
+      this.startM2p();
+      return { ok: true, message: 'M2P aktiverat: klicka två referenspunkter.' };
+    }
+    const anchor =
+      this.draftPoints.length > 0 ? this.draftPoints[this.draftPoints.length - 1] : null;
+    const parsed = parseCadNumericInput(rawInput, anchor, this.lastAngleRad, this.angleUnit);
+    if (!parsed.ok) {
+      this.statusMessage = { kind: 'err', text: parsed.error };
+      this.emit();
+      return { ok: false, message: parsed.error };
+    }
+
+    if (
+      this.tool === 'planomradesgrans' ||
+      this.tool === 'anvandningsgrans' ||
+      this.tool === 'egenskapsgrans' ||
+      this.tool === 'sekundar_egenskapsgrans' ||
+      this.tool === 'egenskapslinje' ||
+      this.tool === 'split_area' ||
+      this.tool === 'fill_over' ||
+      this.tool === 'rect_3click' ||
+      this.tool === 'measure' ||
+      this.tool === 'arc_3pt'
+    ) {
+      if (anchor) {
+        this.lastAngleRad = Math.atan2(
+          parsed.point[1] - anchor[1],
+          parsed.point[0] - anchor[0],
+        );
+      }
+      this.draftPoints.push(parsed.point);
+      if (this.tool === 'measure') {
+        this.lastMeasureResult = measurePath(this.draftPoints);
+      } else if (this.tool === 'arc_3pt') {
+        if (this.arcMode === 'circle' && this.draftPoints.length === 2) {
+          const circ = buildCircleFromCenterEdge(this.draftPoints[0], this.draftPoints[1]);
+          this.draftPoints = [];
+          this.lastArcPreview = null;
+          if (circ.ok) {
+            this.recordMutation('Rita cirkel (numeriskt)', () => {
+              const ids = this.graph.addEdge(circ.points, [this.arcTargetRole], circ.metadata);
+              if (ids.length > 0) this.selection = { kind: 'edge', id: ids[0] };
+              this.statusMessage = {
+                kind: 'info',
+                text: `Cirkel ritad (R=${formatera(circ.radiusM, 2)} m, pilhöjd ${formatera(circ.maxSagittaM * 1000, 1)} mm).`,
+              };
+              return ids.length > 0;
+            });
+            return { ok: true, message: this.statusMessage?.text };
+          }
+        } else if (this.arcMode === 'arc' && this.draftPoints.length === 3) {
+          const arc = buildThreePointArc(
+            this.draftPoints[0],
+            this.draftPoints[1],
+            this.draftPoints[2],
+          );
+          this.draftPoints = [];
+          this.lastArcPreview = null;
+          if (arc.ok) {
+            this.recordMutation('Rita 3-punktsbåge (numeriskt)', () => {
+              const ids = this.graph.addEdge(arc.points, [this.arcTargetRole], arc.metadata);
+              if (ids.length > 0) this.selection = { kind: 'edge', id: ids[0] };
+              this.statusMessage = {
+                kind: 'info',
+                text: `Båge ritad (R=${formatera(arc.radiusM, 2)} m, pilhöjd ${formatera(arc.maxSagittaM * 1000, 1)} mm).`,
+              };
+              return ids.length > 0;
+            });
+            return { ok: true, message: this.statusMessage?.text };
+          }
+        }
+      } else if (this.tool === 'rect_3click' && this.draftPoints.length === 3) {
+        const rect = buildThreeClickRectangle(
+          this.draftPoints[0],
+          this.draftPoints[1],
+          this.draftPoints[2],
+        );
+        this.draftPoints = [];
+        this.lastRectPreview = null;
+        if (rect) {
+          this.recordMutation('Rita rektangel (numeriskt)', () => {
+            const fid = this.graph.addFace(
+              this.rectTargetLayer,
+              rect,
+              [],
+              this.defaultFillProps,
+              ROLE_BY_FACE_LAYER[this.rectTargetLayer],
+            );
+            this.selection = { kind: 'face', id: fid };
+            return true;
+          });
+        }
+      }
+      this.statusMessage = { kind: 'info', text: parsed.description };
+      this.emit();
+      return { ok: true, message: parsed.description };
+    }
+
+    if (this.tool === 'egenskapspunkt') {
+      this.recordMutation('Lägg till punkt (numeriskt)', () => {
+        const id = this.graph.addPointFeature(
+          this.targetPointLayer,
+          parsed.point[0],
+          parsed.point[1],
+          this.defaultPointProps,
+        );
+        this.selection = { kind: 'point', id };
+        return true;
+      });
+      return { ok: true, message: parsed.description };
+    }
+
+    this.statusMessage = { kind: 'info', text: parsed.description };
+    this.emit();
+    return { ok: true, message: parsed.description };
+  }
+
+  public confirmDraft(): boolean {
+    if (this.tool === 'planomradesgrans' && this.draftPoints.length >= 2) {
+      const pts = [...this.draftPoints];
+      this.draftPoints = [];
+      const closed = pts.length >= 3 ? ensureClosedRing(pts) : pts;
+      const areaM2 = closed.length >= 4 ? Math.abs(signedRingArea(closed)) : 0;
+
+      if (closed.length >= 4 && areaM2 > 0.01) {
+        return this.recordMutation('Rita plangräns (planområde)', () => {
+          // Preserve existing planomrade metadata properties if replacing an existing planomrade
+          const existingPlanFaces = Array.from(this.graph.faces.values()).filter(
+            (f) => f.layer === 'planomrade',
+          );
+          const preservedProps: FeatureProperties =
+            existingPlanFaces.length > 0
+              ? { ...existingPlanFaces[0].properties }
+              : { ...this.defaultFillProps };
+          for (const oldPlan of existingPlanFaces) {
+            this.graph.deleteFace(oldPlan.id);
+          }
+          const fid = this.graph.addFace(
+            'planomrade',
+            closed,
+            [],
+            preservedProps,
+            'planomradesgrans',
+          );
+          this.selection = { kind: 'face', id: fid };
+          this.statusMessage = {
+            kind: 'info',
+            text: `Plangräns / planområde ritad (${formatera(areaM2, 1)} m²).`,
+          };
+          return true;
+        });
+      }
+
+      return this.recordMutation('Rita Plangräns', () => {
+        const ids = this.graph.addEdge(pts, ['planomradesgrans'], {}, {
+          snapTolM: GEOM_TOL_M,
+          autoNodeIntersections: true,
+        });
+        if (ids.length > 0) {
+          this.selection = { kind: 'edge', id: ids[0] };
+          this.statusMessage = { kind: 'info', text: 'Plangränslinje ritad.' };
+        }
+        return ids.length > 0;
+      });
+    }
+
+    if (
+      (this.tool === 'anvandningsgrans' ||
+        this.tool === 'egenskapsgrans' ||
+        this.tool === 'sekundar_egenskapsgrans' ||
+        this.tool === 'egenskapslinje') &&
+      this.draftPoints.length >= 2
+    ) {
+      const pts = [...this.draftPoints];
+      this.draftPoints = [];
+      const role: BoundaryRole = this.tool;
+      const props = this.tool === 'egenskapslinje' ? this.defaultLineProps : {};
+      const toolLabel = CAD_TOOL_LABELS_SV[this.tool];
+      return this.recordMutation(`Rita ${toolLabel}`, () => {
+        const ids = this.graph.addEdge(pts, [role], props, {
+          snapTolM: GEOM_TOL_M,
+          autoNodeIntersections: true,
+        });
+        if (ids.length > 0) {
+          this.selection = { kind: 'edge', id: ids[0] };
+          this.statusMessage = {
+            kind: 'info',
+            text:
+              this.tool === 'egenskapslinje'
+                ? 'Egenskapslinje ritad.'
+                : `${toolLabel} ritad — använd «Fyll yta» för att fylla slutna områden.`,
+          };
+        }
+        return ids.length > 0;
+      });
+    }
+
+    if (this.tool === 'split_area' && this.draftPoints.length >= 2) {
+      let faceId = this.splitAreaFaceId;
+      const pts = [...this.draftPoints];
+      if (!faceId) {
+        // Auto-detect face crossed by any segment midpoint or sample point of cut line
+        for (let i = 0; i < pts.length - 1 && !faceId; i++) {
+          for (const t of [0.5, 0.25, 0.75]) {
+            const sx = pts[i][0] + t * (pts[i + 1][0] - pts[i][0]);
+            const sy = pts[i][1] + t * (pts[i + 1][1] - pts[i][1]);
+            faceId = this.hitTestFace([sx, sy]);
+            if (faceId) break;
+          }
+        }
+      }
+      this.draftPoints = [];
+      this.splitAreaFaceId = null;
+      if (!faceId) {
+        this.statusMessage = {
+          kind: 'err',
+          text: 'Delningslinjen träffar ingen yta att dela.',
+        };
+        this.emit();
+        return false;
+      }
+      const targetFaceId = faceId;
+      return this.recordMutation('Dela yta med linje', () => {
+        const sp = splitAreaWithLine(this.graph, targetFaceId, pts);
+        if (!sp.ok) {
+          this.statusMessage = { kind: 'err', text: sp.message ?? 'Kunde inte dela yta.' };
+          return false;
+        }
+        if (sp.newFaceIds && sp.newFaceIds.length > 0) {
+          this.selection = { kind: 'face', id: sp.newFaceIds[0] };
+          this.statusMessage = {
+            kind: 'info',
+            text: `Ytan delades i ${sp.newFaceIds.length} delar.`,
+          };
+        }
+        return true;
+      });
+    }
+
+    if (this.tool === 'fill_over' && this.draftPoints.length >= 3) {
+      const pts = [...this.draftPoints];
+      this.draftPoints = [];
+      return this.recordMutation('Fyll över', () => {
+        const fo = fillOverArea(
+          this.graph,
+          this.targetFillLayer,
+          pts,
+          [],
+          this.defaultFillProps,
+        );
+        this.selection = { kind: 'face', id: fo.createdFaceId };
+        this.statusMessage = { kind: 'info', text: 'Yta ritad (eventuella överlapp klippta).' };
+        return true;
+      });
+    }
+
+    if (this.tool === 'measure' && this.draftPoints.length >= 2) {
+      this.lastMeasureResult = measurePath(this.draftPoints);
+      this.measureLocked = true;
+      this.emit();
+      return true;
+    }
+
+    return false;
+  }
+
+  public backspace(): boolean {
+    if (this.draftPoints.length === 0) return false;
+    this.draftPoints = this.draftPoints.slice(0, -1);
+    this.lastRectPreview = null;
+    this.lastArcPreview = null;
+    if (this.tool === 'measure') {
+      this.lastMeasureResult = this.draftPoints.length >= 2 ? measurePath(this.draftPoints) : null;
+    }
+    this.emit();
+    return true;
+  }
+
+  public cancel(): void {
+    if (this.activeDrag) {
+      this.graph.restoreSnapshot(this.activeDrag.beforeSnap);
+      this.activeDrag = null;
+    }
+    this.altCopyDrag = null;
+    this.draftPoints = [];
+    this.lastSnapHit = null;
+    this.lastSmartGuide = null;
+    this.lastOtrackHit = null;
+    this.lastPolarOrtho = null;
+    this.otrackPoints = [];
+    this.m2pActive = false;
+    this.m2pFirstPoint = null;
+    this.lastMeasureResult = null;
+    this.measureLocked = false;
+    this.lastArcPreview = null;
+    this.filletFirstEdge = null;
+    this.chamferFirstEdge = null;
+    this.mergeFirstFaceId = null;
+    this.transformTarget = null;
+    this.transformPreview = null;
+    this.transformMirrorLine = null;
+    this.lastLiveHud = null;
+    this.lastMagicPreview = null;
+    this.lastRectPreview = null;
+    this.lastOffsetPreview = null;
+    this.offsetSourceEdgeId = null;
+    this.splitAreaFaceId = null;
+    this.emit();
+  }
+
+  public deleteSelected(): boolean {
+    if (!this.selection) return false;
+    const sel = this.selection;
+    this.selection = null;
+    if (sel.kind === 'face') {
+      return this.recordMutation('Ta bort yta', () => this.graph.deleteFace(sel.id));
+    }
+    if (sel.kind === 'edge') {
+      return this.recordMutation('Ta bort linje', () => this.graph.deleteEdge(sel.id));
+    }
+    if (sel.kind === 'point') {
+      return this.recordMutation('Ta bort punkt', () => this.graph.deletePointFeature(sel.id));
+    }
+    if (sel.kind === 'admin') {
+      return this.recordMutation('Ta bort administrativ bestämmelse', () =>
+        this.graph.deleteAdminFeature(sel.id),
+      );
+    }
+    return false;
+  }
+
+  public handleKey(ev: KeyEventLike): boolean {
+    const key = ev.key;
+    const lower = key.toLowerCase();
+    const mod = Boolean(ev.ctrlKey || ev.metaKey);
+
+    if (mod && lower === 'z') {
+      return ev.shiftKey ? this.redo() : this.undo();
+    }
+    if (mod && lower === 'y') {
+      return this.redo();
+    }
+    if (key === 'Escape') {
+      this.cancel();
+      return true;
+    }
+    if (key === 'Enter') {
+      return this.confirmDraft();
+    }
+    if (key === 'Backspace') {
+      return this.backspace();
+    }
+    if (key === 'Delete') {
+      return this.deleteSelected();
+    }
+    if (key === 'F3') {
+      this.setSnapEnabled(!this.snapEnabled);
+      return true;
+    }
+    if (key === 'F8') {
+      this.setOrthoEnabled(!this.orthoEnabled);
+      return true;
+    }
+    if (key === 'F10') {
+      this.setPolarEnabled(!this.polarEnabled);
+      return true;
+    }
+    if (key === 'F11') {
+      this.setOtrackEnabled(!this.otrackEnabled);
+      return true;
+    }
+
+    if (mod || ev.altKey) return false;
+    switch (lower) {
+      case 'q':
+        this.setTool('select');
+        return true;
+      case 'w':
+        this.setTool('anvandningsgrans');
+        return true;
+      case 'e':
+        this.setTool('egenskapslinje');
+        return true;
+      case 'a':
+        this.setTool('add_vertex');
+        return true;
+      case 's':
+        this.setTool('remove_vertex');
+        return true;
+      case 'm':
+        if (ev.shiftKey) {
+          this.startM2p();
+        } else {
+          this.setTool('measure');
+        }
+        return true;
+      case 't': {
+        const pt = this.lastSnapHit?.at ?? this.cursorPoint;
+        if (pt && this.otrackEnabled) {
+          let tangRad: number | undefined;
+          if (this.lastSnapHit?.target.from && this.lastSnapHit?.target.to) {
+            tangRad = Math.atan2(
+              this.lastSnapHit.target.to[1] - this.lastSnapHit.target.from[1],
+              this.lastSnapHit.target.to[0] - this.lastSnapHit.target.from[0],
+            );
+          }
+          this.acquireOtrackPoint(pt, tangRad);
+          this.statusMessage = {
+            kind: 'info',
+            text: `OTRACK: ${this.otrackPoints.length} spårpunkt${this.otrackPoints.length === 1 ? '' : 'er'} aktiv.`,
+          };
+          this.emit();
+        } else {
+          this.setOtrackEnabled(!this.otrackEnabled);
+        }
+        return true;
+      }
+      case 'r':
+        this.setOrthoEnabled(!this.orthoEnabled);
+        return true;
+      case 'f':
+        this.setFollowEdge(!this.followEdge);
+        return true;
+      case 'z':
+        return ev.shiftKey ? this.redo() : this.undo();
+      default:
+        return false;
+    }
+  }
+}

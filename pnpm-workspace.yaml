@@ -1,0 +1,5 @@
+minimumReleaseAgeExclude:
+  - '@fontsource/arimo@5.3.1'
+  - fflate@0.8.4
+publicHoistPattern:
+  - '@types/node'

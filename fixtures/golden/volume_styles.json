@@ -1,0 +1,521 @@
+{
+ "summary": {
+  "feature_count": 6,
+  "total_footprint_m2": 1832.0,
+  "total_volume_m3": 21382.0
+ },
+ "height_classes": [
+  [
+   0.0,
+   6.0,
+   "#F7E9B7",
+   "upp till 6 m"
+  ],
+  [
+   6.0,
+   12.0,
+   "#F2C27B",
+   "6–12 m"
+  ],
+  [
+   12.0,
+   20.0,
+   "#E58B5B",
+   "12–20 m"
+  ],
+  [
+   20.0,
+   32.0,
+   "#C2554E",
+   "20–32 m"
+  ],
+  [
+   32.0,
+   1000000000.0,
+   "#7E3350",
+   "över 32 m"
+  ]
+ ],
+ "styles": {
+  "material": {
+   "style_id": "material",
+   "label": "Material",
+   "description": "Fasad- och takmaterial enligt f-bestämmelserna mot en illustrerad mark.",
+   "color_mode": "material",
+   "background": "#F4F2EE",
+   "facade": "#F3F1EC",
+   "roof": "#E2DED6",
+   "accessory": "#ECE9E3",
+   "under_mark": null,
+   "facade_opacity": 1.0,
+   "roof_opacity": 1.0,
+   "ambient": 0.64,
+   "edges": [
+    true,
+    "#2E2B28",
+    0.8
+   ],
+   "roof_darken": 0.95,
+   "ground": "illustration",
+   "ground_style": "arkitekt",
+   "accent": "#A64428"
+  },
+  "vit_modell": {
+   "style_id": "vit_modell",
+   "label": "Vit modell",
+   "description": "Arkitektmodell i vitt – form och skala utan materialval.",
+   "color_mode": "uniform",
+   "background": "#FFFFFF",
+   "facade": "#F7F5F0",
+   "roof": "#EFEBE4",
+   "accessory": "#EFECE6",
+   "under_mark": null,
+   "facade_opacity": 1.0,
+   "roof_opacity": 1.0,
+   "ambient": 0.86,
+   "edges": [
+    true,
+    "#5A5852",
+    0.9
+   ],
+   "roof_darken": 0.95,
+   "ground": "illustration",
+   "ground_style": "minimal",
+   "accent": "#38352F"
+  },
+  "hojd": {
+   "style_id": "hojd",
+   "label": "Höjdskala",
+   "description": "Volymerna färgade efter högsta tillåtna höjd över mark.",
+   "color_mode": "height",
+   "background": "#FAFAF8",
+   "facade": "#F3F1EC",
+   "roof": "#E2DED6",
+   "accessory": "#ECE9E3",
+   "under_mark": null,
+   "facade_opacity": 1.0,
+   "roof_opacity": 1.0,
+   "ambient": 0.68,
+   "edges": [
+    true,
+    "#3B2A2A",
+    0.8
+   ],
+   "roof_darken": 0.95,
+   "ground": "grundkarta",
+   "ground_style": "minimal",
+   "accent": "#C2554E"
+  },
+  "anvandning": {
+   "style_id": "anvandning",
+   "label": "Användning",
+   "description": "Färg efter användning i plankartans färger (B, C, K …).",
+   "color_mode": "use",
+   "background": "#FBFAF7",
+   "facade": "#F3F1EC",
+   "roof": "#E2DED6",
+   "accessory": "#ECE9E3",
+   "under_mark": null,
+   "facade_opacity": 1.0,
+   "roof_opacity": 1.0,
+   "ambient": 0.68,
+   "edges": [
+    true,
+    "#3A3A3A",
+    0.8
+   ],
+   "roof_darken": 0.95,
+   "ground": "plan",
+   "ground_style": "minimal",
+   "accent": "#7A6A2E"
+  },
+  "byggratt": {
+   "style_id": "byggratt",
+   "label": "Byggrätt (glas)",
+   "description": "Genomskinliga byggrättsvolymer ovanpå plankartan.",
+   "color_mode": "uniform",
+   "background": "#FFFFFF",
+   "facade": "#3AA6B9",
+   "roof": "#2C8A9C",
+   "accessory": "#7CC4D1",
+   "under_mark": "#8D99AE",
+   "facade_opacity": 0.38,
+   "roof_opacity": 0.5,
+   "ambient": 0.6,
+   "edges": [
+    true,
+    "#11606E",
+    1.2
+   ],
+   "roof_darken": 0.95,
+   "ground": "plan",
+   "ground_style": "minimal",
+   "accent": "#11606E"
+  }
+ },
+ "colors_per_feature": {
+  "material": [
+   {
+    "objekt_uuid": "7aabb9b9-3dc8-42a8-aeef-052cff6e832f",
+    "part_type": "facade",
+    "color": [
+     "#ECE8DF",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "fa04d1ac-bb32-4de6-a551-f1d7dfbf8295",
+    "part_type": "roof",
+    "color": [
+     "#B54A35",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "c4a87109-2dba-449f-93ba-7b3556d03bd8",
+    "part_type": "gable",
+    "color": [
+     "#ECE8DF",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "62ac4041-a587-4355-9f07-d735423a02bd",
+    "part_type": "korsmark_accessory",
+    "color": [
+     "#D4CFC4",
+     0.9
+    ]
+   },
+   {
+    "objekt_uuid": "87f6052b-837b-40dc-abbe-740f07ec41a0",
+    "part_type": "facade",
+    "color": [
+     "#A84B38",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "7184b6fa-0637-446b-8b4d-0844d422220f",
+    "part_type": "roof",
+    "color": [
+     "#5E8048",
+     1.0
+    ]
+   }
+  ],
+  "vit_modell": [
+   {
+    "objekt_uuid": "7aabb9b9-3dc8-42a8-aeef-052cff6e832f",
+    "part_type": "facade",
+    "color": [
+     "#F7F5F0",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "fa04d1ac-bb32-4de6-a551-f1d7dfbf8295",
+    "part_type": "roof",
+    "color": [
+     "#EFEBE4",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "c4a87109-2dba-449f-93ba-7b3556d03bd8",
+    "part_type": "gable",
+    "color": [
+     "#F7F5F0",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "62ac4041-a587-4355-9f07-d735423a02bd",
+    "part_type": "korsmark_accessory",
+    "color": [
+     "#EFECE6",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "87f6052b-837b-40dc-abbe-740f07ec41a0",
+    "part_type": "facade",
+    "color": [
+     "#F7F5F0",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "7184b6fa-0637-446b-8b4d-0844d422220f",
+    "part_type": "roof",
+    "color": [
+     "#EFEBE4",
+     1.0
+    ]
+   }
+  ],
+  "hojd": [
+   {
+    "objekt_uuid": "7aabb9b9-3dc8-42a8-aeef-052cff6e832f",
+    "part_type": "facade",
+    "color": [
+     "#E58B5B",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "fa04d1ac-bb32-4de6-a551-f1d7dfbf8295",
+    "part_type": "roof",
+    "color": [
+     "#DA8456",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "c4a87109-2dba-449f-93ba-7b3556d03bd8",
+    "part_type": "gable",
+    "color": [
+     "#E58B5B",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "62ac4041-a587-4355-9f07-d735423a02bd",
+    "part_type": "korsmark_accessory",
+    "color": [
+     "#FFF7C2",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "87f6052b-837b-40dc-abbe-740f07ec41a0",
+    "part_type": "facade",
+    "color": [
+     "#E58B5B",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "7184b6fa-0637-446b-8b4d-0844d422220f",
+    "part_type": "roof",
+    "color": [
+     "#DA8456",
+     1.0
+    ]
+   }
+  ],
+  "anvandning": [
+   {
+    "objekt_uuid": "7aabb9b9-3dc8-42a8-aeef-052cff6e832f",
+    "part_type": "facade",
+    "color": [
+     "#FFE485",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "fa04d1ac-bb32-4de6-a551-f1d7dfbf8295",
+    "part_type": "roof",
+    "color": [
+     "#F2D97E",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "c4a87109-2dba-449f-93ba-7b3556d03bd8",
+    "part_type": "gable",
+    "color": [
+     "#FFE485",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "62ac4041-a587-4355-9f07-d735423a02bd",
+    "part_type": "korsmark_accessory",
+    "color": [
+     "#FFF28D",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "87f6052b-837b-40dc-abbe-740f07ec41a0",
+    "part_type": "facade",
+    "color": [
+     "#E3D2B0",
+     1.0
+    ]
+   },
+   {
+    "objekt_uuid": "7184b6fa-0637-446b-8b4d-0844d422220f",
+    "part_type": "roof",
+    "color": [
+     "#D8C8A7",
+     1.0
+    ]
+   }
+  ],
+  "byggratt": [
+   {
+    "objekt_uuid": "7aabb9b9-3dc8-42a8-aeef-052cff6e832f",
+    "part_type": "facade",
+    "color": [
+     "#3AA6B9",
+     0.38
+    ]
+   },
+   {
+    "objekt_uuid": "fa04d1ac-bb32-4de6-a551-f1d7dfbf8295",
+    "part_type": "roof",
+    "color": [
+     "#2C8A9C",
+     0.5
+    ]
+   },
+   {
+    "objekt_uuid": "c4a87109-2dba-449f-93ba-7b3556d03bd8",
+    "part_type": "gable",
+    "color": [
+     "#3AA6B9",
+     0.38
+    ]
+   },
+   {
+    "objekt_uuid": "62ac4041-a587-4355-9f07-d735423a02bd",
+    "part_type": "korsmark_accessory",
+    "color": [
+     "#7CC4D1",
+     0.38
+    ]
+   },
+   {
+    "objekt_uuid": "87f6052b-837b-40dc-abbe-740f07ec41a0",
+    "part_type": "facade",
+    "color": [
+     "#3AA6B9",
+     0.38
+    ]
+   },
+   {
+    "objekt_uuid": "7184b6fa-0637-446b-8b4d-0844d422220f",
+    "part_type": "roof",
+    "color": [
+     "#2C8A9C",
+     0.5
+    ]
+   }
+  ]
+ },
+ "legend": {
+  "material": [
+   [
+    "Fasad: ljus puts",
+    "#ECE8DF",
+    1.0
+   ],
+   [
+    "Tak: tegelrött tak",
+    "#B54A35",
+    1.0
+   ],
+   [
+    "Komplementbyggnad",
+    "#D4CFC4",
+    1.0
+   ],
+   [
+    "Fasad: rött tegel",
+    "#A84B38",
+    1.0
+   ],
+   [
+    "Tak: sedumtak",
+    "#5E8048",
+    1.0
+   ]
+  ],
+  "vit_modell": [
+   [
+    "Fasad (byggrätt)",
+    "#F7F5F0",
+    1.0
+   ],
+   [
+    "Tak",
+    "#EFEBE4",
+    1.0
+   ],
+   [
+    "Komplementbyggnad",
+    "#EFECE6",
+    1.0
+   ]
+  ],
+  "hojd": [
+   [
+    "upp till 6 m",
+    "#F7E9B7",
+    1.0
+   ],
+   [
+    "12–20 m",
+    "#E58B5B",
+    1.0
+   ]
+  ],
+  "anvandning": [
+   [
+    "B",
+    "#FFE485",
+    1.0
+   ],
+   [
+    "C",
+    "#E3D2B0",
+    1.0
+   ]
+  ],
+  "byggratt": [
+   [
+    "Fasad (byggrätt)",
+    "#3AA6B9",
+    0.38
+   ],
+   [
+    "Tak",
+    "#2C8A9C",
+    0.5
+   ],
+   [
+    "Komplementbyggnad",
+    "#7CC4D1",
+    0.38
+   ]
+  ]
+ },
+ "key_figures": [
+  {
+   "beteckning": "B",
+   "del": "Huvudbyggnad",
+   "byggnadsarea_m2": 1200,
+   "hojd_m": 16.5,
+   "volym_m3": 15340.0,
+   "takform": "sadeltak"
+  },
+  {
+   "beteckning": "B",
+   "del": "Komplementbyggnad",
+   "byggnadsarea_m2": 182,
+   "hojd_m": 3.5,
+   "volym_m3": 640.0,
+   "takform": "platt"
+  },
+  {
+   "beteckning": "C",
+   "del": "Huvudbyggnad",
+   "byggnadsarea_m2": 450,
+   "hojd_m": 12.0,
+   "volym_m3": 5340.0,
+   "takform": "platt"
+  }
+ ]
+}

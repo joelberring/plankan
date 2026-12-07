@@ -1,0 +1,71 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142386.0,
+     6582389.0
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "e26311fa-b795-4c47-a117-3d080b34158a",
+    "anvandningsform": "Allmän plats",
+    "kategori": "Utformning av allmän plats",
+    "beteckning": "",
+    "katalog_uuid": "9e2d6352-1bdd-45ea-a0ae-44ec4dfe946a",
+    "bestammelsekod": "DP_AP_Eg_UtformAP_Mark_Plushojd",
+    "formulering": "Markens höjd över nollplanet ska vara 22,5 meter.",
+    "symbol_typ": "hojd_rh2000",
+    "varde_numeriskt": 22.5,
+    "parameter_json": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142390.0,
+     6582364.0
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "fde0c162-7c34-4ccc-b912-0bbc86504d55",
+    "anvandningsform": "Allmän plats",
+    "kategori": "Utformning av allmän plats",
+    "beteckning": "",
+    "katalog_uuid": "9e2d6352-1bdd-45ea-a0ae-44ec4dfe946a",
+    "bestammelsekod": "DP_AP_Eg_UtformAP_Mark_Plushojd",
+    "formulering": "Markens höjd över nollplanet ska vara 22,1 meter.",
+    "symbol_typ": "hojd_rh2000",
+    "varde_numeriskt": 22.1,
+    "parameter_json": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     142346.0,
+     6582410.0
+    ]
+   },
+   "properties": {
+    "objekt_uuid": "68012ff1-5d2a-4754-8e56-11b2a45b93c8",
+    "anvandningsform": "Kvartersmark",
+    "kategori": "Markens anordnande och vegetation",
+    "beteckning": "",
+    "katalog_uuid": "ecd36c78-0b55-4133-a458-ee9f6af9bb9c",
+    "bestammelsekod": "DP_KM_Eg_MarkensAnordOchVeg_Markforhallanden_MarkhojdNollplan",
+    "formulering": "Markens höjd över nollplanet ska vara 23 meter.",
+    "symbol_typ": "hojd_rh2000",
+    "varde_numeriskt": 23.0,
+    "parameter_json": null
+   }
+  }
+ ]
+}

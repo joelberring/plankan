@@ -1,0 +1,130 @@
+{
+ "lead_text": "Följande gäller inom områden med nedanstående beteckningar. Bestämmelse utan beteckning gäller inom hela planområdet. Endast angiven användning och utformning är tillåten. I plankartan redovisas färgen för det huvudsakliga ändamålet inom respektive område.",
+ "section_heads": {
+  "1": "GRÄNSBETECKNINGAR",
+  "2": "ANVÄNDNING AV MARK OCH VATTEN",
+  "3": "EGENSKAPSBESTÄMMELSER FÖR ALLMÄN PLATS",
+  "4": "EGENSKAPSBESTÄMMELSER FÖR KVARTERSMARK",
+  "5": "EGENSKAPSBESTÄMMELSER FÖR VATTENOMRÅDE",
+  "6": "ADMINISTRATIVA BESTÄMMELSER"
+ },
+ "skede_handling": {
+  "samråd": "SAMRÅDSHANDLING",
+  "granskning": "GRANSKNINGSHANDLING",
+  "utställning": "UTSTÄLLNINGSHANDLING",
+  "antagande": "ANTAGANDEHANDLING",
+  "laga kraft": "ANTAGANDEHANDLING"
+ },
+ "font_pt_at_B2": {
+  "body": 11.5,
+  "h1": 18.0,
+  "h2": 15.0,
+  "h3": 11.5,
+  "h4": 12.5,
+  "code": 11.5,
+  "swatch": 10.0,
+  "tb_handling": 16.0,
+  "tb_lead": 15.0,
+  "tb_name": 35.0,
+  "tb_where": 15.0,
+  "tb_small": 10.0,
+  "tb_dnr": 36.0,
+  "gk_head": 20.0,
+  "gk_row": 9.5,
+  "gk_info": 10.5,
+  "up_head": 15.0,
+  "up_body": 10.0
+ },
+ "html_zoom_qgis_only": 1.1025,
+ "split_plan_title": {
+  "Detaljplan för Kvarteret Eken": [
+   "Detaljplan för kvarteret",
+   "Eken"
+  ],
+  "Detaljplan för fastigheten Örnsberg 2": [
+   "Detaljplan för fastigheten",
+   "Örnsberg 2"
+  ],
+  "Detaljplan för del av fastigheten Traneberg 1:13": [
+   "Detaljplan för del av fastigheten",
+   "Traneberg 1:13"
+  ],
+  "Rosteriet 6 m.fl.": [
+   "Detaljplan för",
+   "Rosteriet 6 m.fl."
+  ]
+ },
+ "case_number": {
+  "2026-00412": "S-Dp 2026-00412",
+  "Dp 2024-07910": "S-Dp 2024-07910"
+ },
+ "scalebar_m": {
+  "400": 20.0,
+  "500": 25.0,
+  "1000": 50.0,
+  "2000": 100.0
+ },
+ "provisions_text": "PLANBESTÄMMELSER\nFöljande gäller inom områden med nedanstående beteckningar. Bestämmelse utan beteckning gäller inom hela planområdet. Endast angiven användning och utformning är tillåten. I plankartan redovisas färgen för det huvudsakliga ändamålet inom respektive område.\nGRÄNSBETECKNINGAR\nPlanområdesgräns\nAnvändningsgräns\nEgenskapsgräns\nANVÄNDNING AV MARK OCH VATTEN\nAllmän plats\nGata\nNatur\nPark\nKvartersmark\nBostäder\nCentrum\nEGENSKAPSBESTÄMMELSER FÖR ALLMÄN PLATS\nAllmänna platsers anordnande\n+0.0 Föreskriven höjd över nollplanet.\nEGENSKAPSBESTÄMMELSER FÖR KVARTERSMARK\nBegränsning av markens utnyttjande\nMarken får inte förses med byggnad.\nö₁ Marken får endast förses med komplementbyggnad och andra anläggningar än byggnader.\nHöjd på byggnadsverk\nh₁ Högsta nockhöjd är 16,5 meter.\nh₂ Högsta totalhöjd är 12 meter.\nUtnyttjandegrad\ne₁ Största byggnadsarea är 1200 m².\ne₂ Största byggnadsarea är 450 m².\nUtformning\nf₁ Sadeltak med takvinkel 28 grader, tegelrött tak och ljus putsad fasad.\nf₂ Platt tak med sedum, fasad i rött tegel.\nStängsel, utfart och annan utgång\nUtfartsförbud\nMarkens anordnande och vegetation\n+0.0 Föreskriven höjd över nollplanet.\nADMINISTRATIVA BESTÄMMELSER\nUtökad bygglovsplikt\na₁ Bygglov krävs även för plank och mur högre än 1,2 meter mot gata.\nGenomförandetid\nGenomförandetiden är 10 år och börjar gälla från den dag planen vinner laga kraft.",
+ "titleblock_text": "SAMRÅDSHANDLING\nDetaljplan för kvarteret\nEken\ni Stockholm\nStockholms stadsbyggnadskontor Planavdelningen\n2026-03-15\nPåbörjad av SBN 2026-01-10\nGodkänd av SBN\nAntagen av\nLaga kraft\nS-Dp 2026-00412",
+ "upplysningar_text": "UPPLYSNINGAR\nPlanen består av:\n- plankarta med bestämmelser\nTill planen hör:\n- planbeskrivning\nPlanen är upprättad enligt plan- och bygglagen (PBL 2010:900), standardförfarande.",
+ "grundkarta_legend_rows": [
+  [
+   "stadsdel",
+   "Stadsdelsgräns"
+  ],
+  [
+   "kvarter",
+   "Kvarter enligt detaljplan, Allmän plats-gräns"
+  ],
+  [
+   "fastighet",
+   "Fastighetsgräns<br/><span class=\"sm\">(Kvartersstraktgräns, Traktgräns, Fastighetsområdesgräns)</span>"
+  ],
+  [
+   "fastbet",
+   "Fastighetsbeteckning"
+  ],
+  [
+   "ga",
+   "Gemensamhetsanläggning"
+  ],
+  [
+   "servitut",
+   "Servitutsområde"
+  ],
+  [
+   "ledning",
+   "Ledningsrättsområde"
+  ],
+  [
+   "byggnad",
+   "Byggnad"
+  ],
+  [
+   "vag",
+   "Väg/gångbanekant"
+  ],
+  [
+   "staket",
+   "Staket"
+  ],
+  [
+   "mur",
+   "Mur"
+  ],
+  [
+   "trad",
+   "Träd"
+  ],
+  [
+   "kurva",
+   "Nivåkurvor"
+  ],
+  [
+   "trafo",
+   "Transformatorbyggnad"
+  ]
+ ],
+ "grundkarta_legend_text": "GRUNDKARTA\nStadsdelsgräns\nKvarter enligt detaljplan, Allmän plats-gräns\nFastighetsgräns\n(Kvartersstraktgräns, Traktgräns, Fastighetsområdesgräns)\nFastighetsbeteckning\nGemensamhetsanläggning\nServitutsområde\nLedningsrättsområde\nByggnad\nVäg/gångbanekant\nStaket\nMur\nTräd\nNivåkurvor\nTransformatorbyggnad\nKoordinatsystem: Sweref 99 18 00 i plan och RH2000 i höjd.\nUpprättad av Stadsmätningsavdelningen\nAktualitetsdatum 2026-02-15",
+ "north_arrow_svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 400\" width=\"120\" height=\"400\">\n  <line x1=\"96\" y1=\"6\" x2=\"96\" y2=\"396\" stroke=\"#000\" stroke-width=\"3.2\"/>\n  <polyline points=\"80,44 96,6 112,44\" fill=\"none\" stroke=\"#000\" stroke-width=\"3.2\" stroke-linejoin=\"miter\"/>\n  <text x=\"2\" y=\"132\" font-family=\"Arial, Helvetica, sans-serif\" font-size=\"30\" fill=\"#000\">NORR</text>\n</svg>\n"
+}

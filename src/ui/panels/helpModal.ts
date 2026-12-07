@@ -1,0 +1,208 @@
+import { createElement, HelpCircle, X } from 'lucide';
+import { I18N_SV } from '../i18n-sv';
+
+export type HelpStepId = 1 | 2 | 3 | 4 | 5;
+
+interface StepHelpEntry {
+  readonly title: string;
+  readonly summary: string;
+  readonly bullets: readonly string[];
+}
+
+const STEP_HELP: Record<HelpStepId, StepHelpEntry> = {
+  1: {
+    title: 'Steg 1 — Underlag och projekt',
+    summary:
+      'Börja med att öppna ett befintligt planprojekt (.gpkg) eller importera en grundkarta från CAD (.dwg / .dxf) eller GeoPackage (.gpkg).',
+    bullets: [
+      'Planprojekt och grundkarta hålls alltid strikt åtskilda — grundkartans lager sparas aldrig i planens .gpkg.',
+      'Vid DWG- eller DXF-import väljs koordinatsystem (t.ex. SWEREF 99 18 00 eller RT 90) och tolkning sker 100 % offline i bakgrunden.',
+      'Du kan spara omvandlad grundkarta som en separat grundkarta.gpkg för snabbare öppning nästa gång.',
+    ],
+  },
+  2: {
+    title: 'Steg 2 — Rita plan',
+    summary:
+      'Skapa en ny detaljplan eller rita och redigera plangräns, användningsområden, egenskapsytor, bågar, linjer och punkter med exakt CAD-precision.',
+    bullets: [
+      'Planområdet delas upp utan luckor eller överlapp via gemensamma topologiska kanter.',
+      'Använd OSNAP-panelen (F3), OTRACK-spårpunkter (F11 / T), M2P (Shift+M), Orto (F8) och Polär spårning (F10) för AutoCAD-/Illustrator-precision.',
+      'Mät sträckor och slutna areor med Mätverktyget (M), runda/fasa hörn med Avrunda/Avfasa, slå ihop grannytor och transformera objekt (även Alt-dra kopia).',
+      'Koppla aktiva planbestämmelser från Boverkets Planbestämmelsekatalog (Release 7) och redigera planegenskaper till höger.',
+    ],
+  },
+  3: {
+    title: 'Steg 3 — Granska',
+    summary:
+      'Kontrollera planens PBL- och NGP v4.1-krav innan export: täckning utan luckor/överlapp, 1-till-1-tabell, genomförandetid och metadata.',
+    bullets: [
+      'Klicka på ett fel i listan för att zooma direkt till objektet eller hoppa in i «Rita plan» för att rätta.',
+      'Alla fel (röd ikon) bör vara 0 innan slutlig leverans i NGP v4.1.',
+    ],
+  },
+  4: {
+    title: 'Steg 4 — Blad (Plankarta, Illustrationsplan, Volymstudie & Solstudie)',
+    summary:
+      'Förhandsgranska, stilsätt och exportera ritningsblad i skala 1:200–1:5000 samt kompletterande underlag.',
+    bullets: [
+      'Plankarta: välj pappersformat (A0–A4, B1–B3), riktning, kommunal stilprofil, automatisk skala och fyll i namnrutan.',
+      'Illustrationsplan: välj bland 5 icke-bindande arkitektstilar och exportera separat blad märkt «EJ JURIDISKT BINDANDE».',
+      'Volymstudie: inspektera 3D maximal byggrätt, byt kameravy/volymstil och exportera 3-vy PDF eller .obj/.mtl.',
+      'Solstudie: välj datum, klockslag (svensk tid) och befintliga byggnadshöjder eller rivning och exportera vektor-PDF.',
+    ],
+  },
+  5: {
+    title: 'Steg 5 — Leverera',
+    summary:
+      'Samlad leveransvy för färdig detaljplan: kontrollera beredskap, spara GeoPackage-filer, ritningsblad, NGP v4.1 GeoJSON eller komplett leveranspaket (.zip).',
+    bullets: [
+      'NGP v4.1 (.geojson) innehåller enbart juridiskt bindande planlager (aldrig illustration_*, byggratt_3d eller gk_*).',
+      'Leveranspaketet (.zip) samlar detaljplan.gpkg, detaljplan_ngp_v4.geojson, plankarta.pdf och manifest.json med SHA-256-kontrollsummor.',
+      'Utkast sparas automatiskt i webbläsaren så att arbete kan återställas efter omladdning.',
+    ],
+  },
+};
+
+const KEYBOARD_SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
+  ['Q', 'Markera / välj objekt (Alt+dra kopierar)'],
+  ['W', 'Rita användningsgräns'],
+  ['E', 'Rita egenskapslinje'],
+  ['M', 'Mät sträcka, bäring och area (utan att ändra planen)'],
+  ['Shift+M', 'M2P — mittpunkt mellan 2 valda punkter'],
+  ['A', 'Lägg till brytpunkt på linje'],
+  ['S', 'Ta bort brytpunkt från linje eller yta'],
+  ['F3', 'Växla objektfästning (OSNAP)'],
+  ['F8 / R', 'Växla Orto-lås (0°/90°/180°/270°)'],
+  ['F10', 'Växla Polär spårning (15°/30°/45°/90°)'],
+  ['F11 / T', 'Växla OTRACK / sätt eller ta bort spårpunkt vid markör'],
+  ['Shift (håll)', 'Tillfälligt 45°/90°-vinkellås under ritning'],
+  ['F', 'Växla följ kant'],
+  ['Del', 'Ta bort markerat objekt'],
+  ['Enter', 'Slutför pågående linje, båge eller yta'],
+  ['Backspace', 'Ta bort senaste punkt under ritning'],
+  ['Esc', 'Avbryt aktivt ritverktyg eller rensa spårpunkter'],
+  ['Z / Ctrl+Z', 'Ångra senaste ändring'],
+  ['Shift+Z / Ctrl+Y', 'Gör om ångrad ändring'],
+];
+
+function makeIcon(iconNode: Parameters<typeof createElement>[0]): SVGElement {
+  const el = createElement(iconNode);
+  el.setAttribute('width', '16');
+  el.setAttribute('height', '16');
+  el.setAttribute('aria-hidden', 'true');
+  return el;
+}
+
+export function renderHelpModal(
+  activeStep: HelpStepId,
+  onClose: () => void,
+  onOpenAbout: () => void,
+): HTMLElement {
+  const backdrop = document.createElement('div');
+  backdrop.className = 'pv-modal-backdrop';
+  backdrop.setAttribute('role', 'dialog');
+  backdrop.setAttribute('aria-modal', 'true');
+  backdrop.setAttribute('aria-labelledby', 'help-modal-title');
+  backdrop.setAttribute('data-testid', 'help-modal');
+
+  backdrop.addEventListener('click', (ev) => {
+    if (ev.target === backdrop) onClose();
+  });
+
+  const modal = document.createElement('div');
+  modal.className = 'pv-modal pv-help-modal';
+
+  const header = document.createElement('div');
+  header.className = 'pv-modal-header';
+
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'pv-help-title-wrap';
+  const title = document.createElement('h2');
+  title.id = 'help-modal-title';
+  title.className = 'pv-modal-title';
+  title.textContent = 'Hjälp — Planverktyget';
+  titleWrap.append(makeIcon(HelpCircle), title);
+
+  const closeIconBtn = document.createElement('button');
+  closeIconBtn.type = 'button';
+  closeIconBtn.className = 'pv-btn pv-btn-sm';
+  closeIconBtn.setAttribute('aria-label', I18N_SV.aboutModal.close);
+  closeIconBtn.appendChild(makeIcon(X));
+  closeIconBtn.addEventListener('click', onClose);
+  header.append(titleWrap, closeIconBtn);
+
+  const body = document.createElement('div');
+  body.className = 'pv-modal-body';
+
+  const stepInfo = STEP_HELP[activeStep];
+  const stepBox = document.createElement('section');
+  stepBox.className = 'pv-help-section';
+
+  const stepHeading = document.createElement('h3');
+  stepHeading.className = 'pv-help-heading';
+  stepHeading.textContent = stepInfo.title;
+
+  const stepSummary = document.createElement('p');
+  stepSummary.className = 'pv-help-summary';
+  stepSummary.textContent = stepInfo.summary;
+
+  const list = document.createElement('ul');
+  list.className = 'pv-help-list';
+  for (const item of stepInfo.bullets) {
+    const li = document.createElement('li');
+    li.textContent = item;
+    list.appendChild(li);
+  }
+  stepBox.append(stepHeading, stepSummary, list);
+
+  const keysSection = document.createElement('section');
+  keysSection.className = 'pv-help-section';
+  const keysHeading = document.createElement('h3');
+  keysHeading.className = 'pv-help-heading';
+  keysHeading.textContent = 'Snabbtangenter';
+
+  const keysTable = document.createElement('table');
+  keysTable.className = 'pv-table pv-help-keys-table';
+  const tbody = document.createElement('tbody');
+  for (const [keyCombo, desc] of KEYBOARD_SHORTCUTS) {
+    const tr = document.createElement('tr');
+    const tdKey = document.createElement('td');
+    const kbd = document.createElement('kbd');
+    kbd.className = 'pv-kbd';
+    kbd.textContent = keyCombo;
+    tdKey.appendChild(kbd);
+    const tdDesc = document.createElement('td');
+    tdDesc.textContent = desc;
+    tr.append(tdKey, tdDesc);
+    tbody.appendChild(tr);
+  }
+  keysTable.appendChild(tbody);
+  keysSection.append(keysHeading, keysTable);
+
+  const attrNote = document.createElement('p');
+  attrNote.className = 'pv-muted';
+  attrNote.textContent = `${I18N_SV.aboutModal.catalogAttribution} · 100 % offline i webbläsaren.`;
+
+  body.append(stepBox, keysSection, attrNote);
+
+  const footer = document.createElement('div');
+  footer.className = 'pv-modal-footer';
+
+  const aboutBtn = document.createElement('button');
+  aboutBtn.type = 'button';
+  aboutBtn.className = 'pv-btn';
+  aboutBtn.textContent = I18N_SV.status.aboutButton;
+  aboutBtn.addEventListener('click', onOpenAbout);
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'pv-btn pv-btn-primary';
+  closeBtn.textContent = I18N_SV.aboutModal.close;
+  closeBtn.addEventListener('click', onClose);
+
+  footer.append(aboutBtn, closeBtn);
+
+  modal.append(header, body, footer);
+  backdrop.appendChild(modal);
+  return backdrop;
+}

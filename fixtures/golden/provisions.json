@@ -1,0 +1,372 @@
+{
+ "sections": [
+  {
+   "num": 1,
+   "title": "Gränsbeteckningar",
+   "items": [
+    {
+     "beteckning": "— · —",
+     "formulering": "Planområdesgräns",
+     "kategori": "Gränsbeteckningar",
+     "swatch_kind": "plangrans"
+    },
+    {
+     "beteckning": "———",
+     "formulering": "Användningsgräns",
+     "kategori": "Gränsbeteckningar",
+     "swatch_kind": "anvandningsgrans"
+    },
+    {
+     "beteckning": "– – –",
+     "formulering": "Egenskapsgräns",
+     "kategori": "Gränsbeteckningar",
+     "swatch_kind": "egenskapsgrans"
+    }
+   ]
+  },
+  {
+   "num": 2,
+   "title": "Användning av mark och vatten",
+   "items": [
+    {
+     "beteckning": "GATA",
+     "katalog_uuid": "7f46c19a-343d-433e-9ff8-59679eed36d8",
+     "formulering": "Gata",
+     "bfs_sektion": 2,
+     "bestammelsekod": "DP_AP_Gata",
+     "anvandningsform": "Allmän plats",
+     "bestammelsetyp": "Användningsbestämmelse",
+     "kategori": "Gata",
+     "farg_namn": "Ljusgrå",
+     "primar_beteckning": "GATA",
+     "symbol_typ": "",
+     "varde_numeriskt": null,
+     "lagrum_ref": "4 kap. 5 § 1 st 2 p.",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    },
+    {
+     "beteckning": "NATUR",
+     "katalog_uuid": "494ba693-e059-4557-8004-2a53363ea080",
+     "formulering": "Natur",
+     "bfs_sektion": 2,
+     "bestammelsekod": "DP_AP_Natur",
+     "anvandningsform": "Allmän plats",
+     "bestammelsetyp": "Användningsbestämmelse",
+     "kategori": "Natur",
+     "farg_namn": "Ljusgrön",
+     "primar_beteckning": "NATUR",
+     "symbol_typ": "",
+     "varde_numeriskt": null,
+     "lagrum_ref": "4 kap. 5 § 1 st 2 p.",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    },
+    {
+     "beteckning": "PARK",
+     "katalog_uuid": "72d5f850-eae5-4cdc-afff-6bf8e1042d52",
+     "formulering": "Park",
+     "bfs_sektion": 2,
+     "bestammelsekod": "DP_AP_Park",
+     "anvandningsform": "Allmän plats",
+     "bestammelsetyp": "Användningsbestämmelse",
+     "kategori": "Park",
+     "farg_namn": "Ljusgrön",
+     "primar_beteckning": "PARK",
+     "symbol_typ": "",
+     "varde_numeriskt": null,
+     "lagrum_ref": "4 kap. 5 § 1 st 2 p.",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    },
+    {
+     "beteckning": "B",
+     "katalog_uuid": "f9e056a6-cda8-4b92-a15d-dc70d61dfa36",
+     "formulering": "Bostäder",
+     "bfs_sektion": 2,
+     "bestammelsekod": "DP_KM_B2",
+     "anvandningsform": "Kvartersmark",
+     "bestammelsetyp": "Användningsbestämmelse",
+     "kategori": "Bostäder",
+     "farg_namn": "Gul",
+     "primar_beteckning": "B",
+     "symbol_typ": "",
+     "varde_numeriskt": null,
+     "lagrum_ref": "4 kap. 5 § 1 st 3 p.",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    },
+    {
+     "beteckning": "C",
+     "katalog_uuid": "5df5c910-50b0-4b57-80a4-d139115c3b73",
+     "formulering": "Centrum",
+     "bfs_sektion": 2,
+     "bestammelsekod": "DP_KM_C2",
+     "anvandningsform": "Kvartersmark",
+     "bestammelsetyp": "Användningsbestämmelse",
+     "kategori": "Centrum",
+     "farg_namn": "Brun",
+     "primar_beteckning": "C",
+     "symbol_typ": "",
+     "varde_numeriskt": null,
+     "lagrum_ref": "4 kap. 5 § 1 st 3 p.",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    }
+   ]
+  },
+  {
+   "num": 3,
+   "title": "Egenskapsbestämmelser för allmän plats",
+   "items": [
+    {
+     "beteckning": "",
+     "katalog_uuid": "9e2d6352-1bdd-45ea-a0ae-44ec4dfe946a",
+     "formulering": "Markens höjd över nollplanet ska vara 22,1 meter.",
+     "bfs_sektion": 3,
+     "bestammelsekod": "DP_AP_Eg_UtformAP_Mark_Plushojd",
+     "anvandningsform": "Allmän plats",
+     "bestammelsetyp": "Egenskapsbestämmelse",
+     "kategori": "Utformning av allmän plats",
+     "farg_namn": null,
+     "primar_beteckning": "",
+     "symbol_typ": "hojd_rh2000",
+     "varde_numeriskt": 22.1,
+     "lagrum_ref": "4 kap. 5 § 1 st 2 p.",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    },
+    {
+     "beteckning": "",
+     "katalog_uuid": "9e2d6352-1bdd-45ea-a0ae-44ec4dfe946a",
+     "formulering": "Markens höjd över nollplanet ska vara 22,5 meter.",
+     "bfs_sektion": 3,
+     "bestammelsekod": "DP_AP_Eg_UtformAP_Mark_Plushojd",
+     "anvandningsform": "Allmän plats",
+     "bestammelsetyp": "Egenskapsbestämmelse",
+     "kategori": "Utformning av allmän plats",
+     "farg_namn": null,
+     "primar_beteckning": "",
+     "symbol_typ": "hojd_rh2000",
+     "varde_numeriskt": 22.5,
+     "lagrum_ref": "4 kap. 5 § 1 st 2 p.",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    }
+   ]
+  },
+  {
+   "num": 4,
+   "title": "Egenskapsbestämmelser för kvartersmark",
+   "items": [
+    {
+     "beteckning": "",
+     "katalog_uuid": "f63321f7-04a1-4e2c-9ab1-467a2f24a9bb",
+     "formulering": "Marken får inte förses med byggnad.",
+     "bfs_sektion": 4,
+     "bestammelsekod": "DP_KM_Eg_BegransningAvMarkensUtnyttjande_EjByggnadsverk_Prickmark",
+     "anvandningsform": "Kvartersmark",
+     "bestammelsetyp": "Egenskapsbestämmelse",
+     "kategori": "Begränsning av markens utnyttjande",
+     "farg_namn": null,
+     "primar_beteckning": "",
+     "symbol_typ": "prickmark",
+     "varde_numeriskt": null,
+     "lagrum_ref": "4 kap. 11 § 1 st 1 p.",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    },
+    {
+     "beteckning": "ö₁",
+     "katalog_uuid": "1250470c-c0f9-4fc4-a4f2-0e507aeedb0d",
+     "formulering": "Marken får endast förses med komplementbyggnad och andra anläggningar än byggnader.",
+     "bfs_sektion": 4,
+     "bestammelsekod": "DP_KM_Eg_BegransningAvMarkensUtnyttjande_TypByggnadsverk_Korsmark_KomplementOchAndra",
+     "anvandningsform": "Kvartersmark",
+     "bestammelsetyp": "Egenskapsbestämmelse",
+     "kategori": "Begränsning av markens utnyttjande",
+     "farg_namn": null,
+     "primar_beteckning": "ö₁",
+     "symbol_typ": "korsmark",
+     "varde_numeriskt": null,
+     "lagrum_ref": "4 kap. 11 § 1 st 1 p.",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    },
+    {
+     "beteckning": "h₁",
+     "katalog_uuid": "ee5f8de3-89b0-479a-a5cb-7439d40623e8",
+     "formulering": "Högsta nockhöjd är 16,5 meter.",
+     "bfs_sektion": 4,
+     "bestammelsekod": "DP_KM_Eg_Hojd_HogstaHojd_Nockhojd",
+     "anvandningsform": "Kvartersmark",
+     "bestammelsetyp": "Egenskapsbestämmelse",
+     "kategori": "Höjd på byggnadsverk",
+     "farg_namn": null,
+     "primar_beteckning": "h₁",
+     "symbol_typ": "ingen",
+     "varde_numeriskt": null,
+     "lagrum_ref": "4 kap. 11 § 1 st 1 p.",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    },
+    {
+     "beteckning": "h₂",
+     "katalog_uuid": "05c9ec9d-65e2-4a64-a711-3fde76f1c4f8",
+     "formulering": "Högsta totalhöjd är 12 meter.",
+     "bfs_sektion": 4,
+     "bestammelsekod": "DP_KM_Eg_Hojd_HogstaHojd_Totalhojd",
+     "anvandningsform": "Kvartersmark",
+     "bestammelsetyp": "Egenskapsbestämmelse",
+     "kategori": "Höjd på byggnadsverk",
+     "farg_namn": null,
+     "primar_beteckning": "h₂",
+     "symbol_typ": "ingen",
+     "varde_numeriskt": null,
+     "lagrum_ref": "4 kap. 11 § 1 st 1 p.",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    },
+    {
+     "beteckning": "e₁",
+     "katalog_uuid": "2bd7f01b-ac79-45b4-a24d-093620e7e2f2",
+     "formulering": "Största byggnadsarea är 1200 m².",
+     "bfs_sektion": 4,
+     "bestammelsekod": "DP_KM_Eg_Utnytt_StorstaAreaKvm_Byggnadsarea",
+     "anvandningsform": "Kvartersmark",
+     "bestammelsetyp": "Egenskapsbestämmelse",
+     "kategori": "Utnyttjandegrad",
+     "farg_namn": null,
+     "primar_beteckning": "e₁",
+     "symbol_typ": "ingen",
+     "varde_numeriskt": null,
+     "lagrum_ref": "4 kap. 11 § 1 st 1 p.",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    },
+    {
+     "beteckning": "e₂",
+     "katalog_uuid": "2bd7f01b-ac79-45b4-a24d-093620e7e2f2",
+     "formulering": "Största byggnadsarea är 450 m².",
+     "bfs_sektion": 4,
+     "bestammelsekod": "DP_KM_Eg_Utnytt_StorstaAreaKvm_Byggnadsarea",
+     "anvandningsform": "Kvartersmark",
+     "bestammelsetyp": "Egenskapsbestämmelse",
+     "kategori": "Utnyttjandegrad",
+     "farg_namn": null,
+     "primar_beteckning": "e₂",
+     "symbol_typ": "ingen",
+     "varde_numeriskt": null,
+     "lagrum_ref": "4 kap. 11 § 1 st 1 p.",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    },
+    {
+     "beteckning": "f₁",
+     "katalog_uuid": "e26a5c6c-3697-45b3-9025-4459db3dede1",
+     "formulering": "Sadeltak med takvinkel 28 grader, tegelrött tak och ljus putsad fasad.",
+     "bfs_sektion": 4,
+     "bestammelsekod": "DP_KM_Eg_Utform_Form_Annan",
+     "anvandningsform": "Kvartersmark",
+     "bestammelsetyp": "Egenskapsbestämmelse",
+     "kategori": "Utformning",
+     "farg_namn": null,
+     "primar_beteckning": "f₁",
+     "symbol_typ": "ingen",
+     "varde_numeriskt": null,
+     "lagrum_ref": "4 kap. 16 § 1 st 1 p.",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    },
+    {
+     "beteckning": "f₂",
+     "katalog_uuid": "e26a5c6c-3697-45b3-9025-4459db3dede1",
+     "formulering": "Platt tak med sedum, fasad i rött tegel.",
+     "bfs_sektion": 4,
+     "bestammelsekod": "DP_KM_Eg_Utform_Form_Annan",
+     "anvandningsform": "Kvartersmark",
+     "bestammelsetyp": "Egenskapsbestämmelse",
+     "kategori": "Utformning",
+     "farg_namn": null,
+     "primar_beteckning": "f₂",
+     "symbol_typ": "ingen",
+     "varde_numeriskt": null,
+     "lagrum_ref": "4 kap. 16 § 1 st 1 p.",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    },
+    {
+     "beteckning": "",
+     "katalog_uuid": "ecd36c78-0b55-4133-a458-ee9f6af9bb9c",
+     "formulering": "Markens höjd över nollplanet ska vara 23 meter.",
+     "bfs_sektion": 4,
+     "bestammelsekod": "DP_KM_Eg_MarkensAnordOchVeg_Markforhallanden_MarkhojdNollplan",
+     "anvandningsform": "Kvartersmark",
+     "bestammelsetyp": "Egenskapsbestämmelse",
+     "kategori": "Markens anordnande och vegetation",
+     "farg_namn": null,
+     "primar_beteckning": "",
+     "symbol_typ": "hojd_rh2000",
+     "varde_numeriskt": 23.0,
+     "lagrum_ref": "4 kap. 10 §",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    },
+    {
+     "beteckning": "",
+     "katalog_uuid": "623a21a0-5d27-4b55-889f-b0841409894d",
+     "formulering": "Utfartsförbud",
+     "bfs_sektion": 4,
+     "bestammelsekod": "DP_KM_Eg_StangselUtfart_Utfart_UtfartForbud",
+     "anvandningsform": "Kvartersmark",
+     "bestammelsetyp": "Egenskapsbestämmelse",
+     "kategori": "Stängsel, utfart och annan utgång",
+     "farg_namn": null,
+     "primar_beteckning": "",
+     "symbol_typ": "utfartsforbud",
+     "varde_numeriskt": null,
+     "lagrum_ref": "4 kap. 9 §",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    }
+   ]
+  },
+  {
+   "num": 5,
+   "title": "Egenskapsbestämmelser för vattenområde",
+   "items": []
+  },
+  {
+   "num": 6,
+   "title": "Administrativa bestämmelser",
+   "items": [
+    {
+     "beteckning": "a₁",
+     "katalog_uuid": "832d702d-e110-4b8d-ab87-07478a2de018",
+     "formulering": "Bygglov krävs även för plank och mur högre än 1,2 meter mot gata.",
+     "bfs_sektion": 6,
+     "bestammelsekod": "DP_KM_Eg_UtokadLovplikt_UtokadeKrav_Bygglov",
+     "anvandningsform": "Kvartersmark",
+     "bestammelsetyp": "Administrativ bestämmelse",
+     "kategori": "Utökad bygglovsplikt",
+     "farg_namn": null,
+     "primar_beteckning": "a₁",
+     "symbol_typ": "",
+     "varde_numeriskt": null,
+     "lagrum_ref": "4 kap. 15 §",
+     "kalla_text": "Källa: Boverket, Planbestämmelsekatalogen"
+    }
+   ]
+  },
+  {
+   "num": 7,
+   "title": "Upplysningar",
+   "items": [
+    {
+     "beteckning": "Grundkarta",
+     "formulering": "Grundkarta upprättad/aktuell 2026-02-15.",
+     "kategori": "Upplysningar"
+    },
+    {
+     "beteckning": "Koordinatsystem",
+     "formulering": "Koordinatsystem i plan: SWEREF 99 18 00 (EPSG:3011). Höjdsystem: RH 2000.",
+     "kategori": "Upplysningar"
+    },
+    {
+     "beteckning": "Katalog",
+     "formulering": "Källa: Boverket, Planbestämmelsekatalogen",
+     "kategori": "Upplysningar"
+    },
+    {
+     "beteckning": "Illustration",
+     "formulering": "Illustrationer på kartan är inte juridiskt bindande.",
+     "kategori": "Upplysningar"
+    }
+   ]
+  }
+ ],
+ "is_1to1_consistent": true
+}
