@@ -850,6 +850,15 @@ textarea {
   padding: 0 8px;
 }
 
+.pv-input.pv-textarea {
+  height: auto;
+  min-height: 54px;
+  padding: 6px 8px;
+  line-height: 1.4;
+  font-family: inherit;
+  resize: vertical;
+}
+
 .pv-num-input {
   width: 78px;
   height: 26px;

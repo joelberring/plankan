@@ -637,11 +637,16 @@ function drawProvisionsAndUpplysningar(
       });
       y += upHeadPt * PT_TO_MM * 1.15 + 2.0 * fs;
 
-      const paras = [
-        ['Planen består av:', ...up.consistsOf].join('\n'),
-        ['Till planen hör:', ...up.attached].join('\n'),
-        up.pblLine,
-      ];
+      const paras: string[] = [];
+      if (up.consistsOf.length > 0) {
+        paras.push(['Planen består av:', ...up.consistsOf].join('\n'));
+      }
+      if (up.attached.length > 0) {
+        paras.push(['Till planen hör:', ...up.attached].join('\n'));
+      }
+      if (up.pblLine.trim()) {
+        paras.push(up.pblLine);
+      }
       if (up.extraParagraph) paras.push(up.extraParagraph);
 
       painter.setFont(upBodyPt, { bold: false, family: 'Arimo' });

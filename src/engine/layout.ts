@@ -670,9 +670,16 @@ export function measureUpplysningarHeightMm(
   const paraGap = 1.6 * fs;
 
   let h = headPt * PT_TO_MM * 1.15 + 2.0 * fs;
-  const p1 = ['Planen består av:', ...data.consistsOf].join('\n');
-  const p2 = ['Till planen hör:', ...data.attached].join('\n');
-  const paras = [p1, p2, data.pblLine];
+  const paras: string[] = [];
+  if (data.consistsOf.length > 0) {
+    paras.push(['Planen består av:', ...data.consistsOf].join('\n'));
+  }
+  if (data.attached.length > 0) {
+    paras.push(['Till planen hör:', ...data.attached].join('\n'));
+  }
+  if (data.pblLine.trim()) {
+    paras.push(data.pblLine);
+  }
   if (data.extraParagraph) paras.push(data.extraParagraph);
 
   for (const p of paras) {
@@ -764,7 +771,7 @@ export function buildSheetModel(
   const fs = fontScaleForPage(pageMm[0], pageMm[1]);
   const meta = project.metadata;
   const formatted = formatProvisions(project.layers, meta, project.crs || 'EPSG:3011');
-  const blocks = buildSbkProvisionBlocks(formatted, meta, config.profileId);
+  const blocks = buildSbkProvisionBlocks(formatted, meta, config.profileId, displayOptions);
 
   const hasIll =
     hasIllustrationsplan ||
@@ -784,7 +791,8 @@ export function buildSheetModel(
 
   const colW = roundTo(140.0 * fs, 1);
   const bodyPt = (SBK_PT.body ?? 11.5) * fs;
-  const leadLines = wrapParagraphLines(SBK_LEAD_TEXT, colW, bodyPt, measurer);
+  const leadText = String(displayOptions.lead_text ?? '').trim() || SBK_LEAD_TEXT;
+  const leadLines = wrapParagraphLines(leadText, colW, bodyPt, measurer);
   const upHeightMm = measureUpplysningarHeightMm(upplysningar, colW, fs, measurer);
 
   const tryColumns = (cand: 1 | 2 | 3) => {

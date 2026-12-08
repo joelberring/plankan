@@ -366,7 +366,7 @@ export class PlanverktygetApp {
       isHelpModalOpen: false,
       isPanelCollapsed: false,
       isUnderlagDetailCollapsed: false,
-      collapsedPanelSections: new Set<string>(),
+      collapsedPanelSections: new Set<string>(['step4:standardtexts']),
       planLegend: [],
       legendBrowserUi: createDefaultLegendBrowserUiState(),
       activeLegendItemId: null,

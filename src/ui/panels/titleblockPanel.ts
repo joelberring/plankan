@@ -1,4 +1,5 @@
 import {
+  SBK_LEAD_TEXT,
   STANDARD_SCALES,
   getProfile,
   listProfiles,
@@ -318,5 +319,197 @@ export function renderTitleblockPanel(
   );
 
   tbBody.appendChild(tbForm);
-  container.replaceChildren(sheetCard, tbCard);
+
+  // Collapsible card: Standardtexter & upplysningar (collapsed by default)
+  const stTitle = document.createElement('h3');
+  stTitle.className = 'pv-card-title';
+  stTitle.textContent = 'Standardtexter & upplysningar';
+  const { card: stCard, body: stBody } = makeCollapsibleCard(
+    stTitle,
+    'step4:standardtexts',
+    state.collapsedSections,
+    { testId: 'standardtexts-card' },
+  );
+
+  const stForm = document.createElement('div');
+  stForm.className = 'pv-form-grid';
+
+  const addTextareaField = (
+    id: string,
+    testId: string,
+    label: string,
+    value: string,
+    rows: number,
+    placeholder: string,
+    onChange: (val: string) => void,
+  ): HTMLTextAreaElement => {
+    const field = document.createElement('div');
+    field.className = 'pv-field';
+    const lbl = document.createElement('label');
+    lbl.htmlFor = id;
+    lbl.textContent = label;
+    const ta = document.createElement('textarea');
+    ta.id = id;
+    ta.rows = rows;
+    ta.className = 'pv-input pv-textarea';
+    ta.setAttribute('data-testid', testId);
+    ta.placeholder = placeholder;
+    ta.value = value;
+    ta.addEventListener('input', () => {
+      onChange(ta.value);
+    });
+    field.append(lbl, ta);
+    stForm.appendChild(field);
+    return ta;
+  };
+
+  const leadTa = addTextareaField(
+    'pv-st-lead',
+    'sheet-lead-text',
+    'Ingress (PLANBESTÄMMELSER)',
+    state.displayOptions.lead_text ?? SBK_LEAD_TEXT,
+    4,
+    SBK_LEAD_TEXT,
+    (v) => callbacks.onDisplayOptionsChanged({ lead_text: v }),
+  );
+
+  const genomfArField = document.createElement('div');
+  genomfArField.className = 'pv-field';
+  const genomfArLbl = document.createElement('label');
+  genomfArLbl.htmlFor = 'pv-st-genomf-ar';
+  genomfArLbl.textContent = 'Genomförandetid (år, 5–15)';
+  const genomfArInp = document.createElement('input');
+  genomfArInp.id = 'pv-st-genomf-ar';
+  genomfArInp.type = 'number';
+  genomfArInp.min = '5';
+  genomfArInp.max = '15';
+  genomfArInp.className = 'pv-input';
+  genomfArInp.setAttribute('data-testid', 'sheet-genomforandetid-ar');
+  genomfArInp.value = String(state.metadata?.genomforandetid_ar ?? 10);
+  const autoGenomfPlaceholder = (): string =>
+    `Genomförandetiden är ${genomfArInp.value || '10'} år och börjar gälla från den dag planen vinner laga kraft.`;
+  let genomfTextTa: HTMLTextAreaElement | null = null;
+  genomfArInp.addEventListener('input', () => {
+    const num = Number(genomfArInp.value);
+    if (Number.isFinite(num)) {
+      const clamped = Math.max(5, Math.min(15, Math.trunc(num)));
+      callbacks.onMetadataChanged({ genomforandetid_ar: clamped });
+      if (genomfTextTa) genomfTextTa.placeholder = autoGenomfPlaceholder();
+    }
+  });
+  genomfArField.append(genomfArLbl, genomfArInp);
+  stForm.appendChild(genomfArField);
+
+  genomfTextTa = addTextareaField(
+    'pv-st-genomf-text',
+    'sheet-genomforandetid-text',
+    'Genomförandetidstext (valfri egen)',
+    state.displayOptions.genomforandetid_text ?? '',
+    2,
+    autoGenomfPlaceholder(),
+    (v) => callbacks.onDisplayOptionsChanged({ genomforandetid_text: v }),
+  );
+
+  const consistsTa = addTextareaField(
+    'pv-st-consists',
+    'sheet-consists-of',
+    'Planen består av (en rad/handling)',
+    state.displayOptions.planen_bestar_av ?? '- plankarta med bestämmelser',
+    2,
+    '- plankarta med bestämmelser',
+    (v) => callbacks.onDisplayOptionsChanged({ planen_bestar_av: v }),
+  );
+
+  const attachedTa = addTextareaField(
+    'pv-st-attached',
+    'sheet-attached',
+    'Till planen hör (en rad/handling)',
+    state.displayOptions.till_planen_hor ?? '- planbeskrivning',
+    2,
+    '- planbeskrivning',
+    (v) => callbacks.onDisplayOptionsChanged({ till_planen_hor: v }),
+  );
+
+  const forfarandeField = document.createElement('div');
+  forfarandeField.className = 'pv-field';
+  const forfarandeLbl = document.createElement('label');
+  forfarandeLbl.htmlFor = 'pv-st-forfarande';
+  forfarandeLbl.textContent = 'Förfarande';
+  const forfarandeSel = document.createElement('select');
+  forfarandeSel.id = 'pv-st-forfarande';
+  forfarandeSel.className = 'pv-select';
+  forfarandeSel.setAttribute('data-testid', 'sheet-forfarande-select');
+  const FORFARANDEN = [
+    'standardförfarande',
+    'utökat förfarande',
+    'begränsat standardförfarande',
+    'samordnat förfarande',
+  ] as const;
+  const curForf = state.displayOptions.forfarande ?? 'standardförfarande';
+  for (const ff of FORFARANDEN) {
+    const opt = document.createElement('option');
+    opt.value = ff;
+    opt.textContent = ff;
+    if (curForf === ff) opt.selected = true;
+    forfarandeSel.appendChild(opt);
+  }
+  const autoPblPlaceholder = (): string =>
+    `Planen är upprättad enligt plan- och bygglagen (PBL 2010:900), ${forfarandeSel.value || 'standardförfarande'}.`;
+  let pblTa: HTMLTextAreaElement | null = null;
+  forfarandeSel.addEventListener('change', () => {
+    callbacks.onDisplayOptionsChanged({ forfarande: forfarandeSel.value });
+    if (pblTa) pblTa.placeholder = autoPblPlaceholder();
+  });
+  forfarandeField.append(forfarandeLbl, forfarandeSel);
+  stForm.appendChild(forfarandeField);
+
+  pblTa = addTextareaField(
+    'pv-st-pbl',
+    'sheet-pbl-text',
+    'Lagrum / förfaranderad (valfri egen)',
+    state.displayOptions.pbl_text ?? '',
+    2,
+    autoPblPlaceholder(),
+    (v) => callbacks.onDisplayOptionsChanged({ pbl_text: v }),
+  );
+
+  const extraUppTa = addTextareaField(
+    'pv-st-extra',
+    'sheet-extra-upplysningar',
+    'Extra upplysningar',
+    state.displayOptions.upplysningar ?? '',
+    2,
+    'Valfritt tillägg längst ned under UPPLYSNINGAR',
+    (v) => callbacks.onDisplayOptionsChanged({ upplysningar: v }),
+  );
+
+  const resetBtn = document.createElement('button');
+  resetBtn.type = 'button';
+  resetBtn.className = 'pv-btn pv-btn-sm';
+  resetBtn.setAttribute('data-testid', 'sheet-reset-standardtexts-btn');
+  resetBtn.textContent = 'Återställ standardtexter';
+  resetBtn.addEventListener('click', () => {
+    leadTa.value = SBK_LEAD_TEXT;
+    genomfTextTa!.value = '';
+    consistsTa.value = '- plankarta med bestämmelser';
+    attachedTa.value = '- planbeskrivning';
+    forfarandeSel.value = 'standardförfarande';
+    pblTa!.value = '';
+    pblTa!.placeholder = autoPblPlaceholder();
+    extraUppTa.value = '';
+    callbacks.onDisplayOptionsChanged({
+      lead_text: undefined,
+      genomforandetid_text: undefined,
+      planen_bestar_av: undefined,
+      till_planen_hor: undefined,
+      forfarande: undefined,
+      pbl_text: undefined,
+      upplysningar: undefined,
+    });
+  });
+
+  stForm.appendChild(resetBtn);
+  stBody.appendChild(stForm);
+
+  container.replaceChildren(sheetCard, tbCard, stCard);
 }

@@ -90,6 +90,11 @@ export interface PlanMetadata {
 export interface SheetDisplayOptions {
   forfarande?: string;
   upplysningar?: string;
+  lead_text?: string;
+  genomforandetid_text?: string;
+  planen_bestar_av?: string;
+  till_planen_hor?: string;
+  pbl_text?: string;
   datum_handling?: string;
   stadsplanerare?: string;
   datum_godkannande?: string;

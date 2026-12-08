@@ -270,6 +270,35 @@ test('Teckenförklaring (kategorival + klick-och-rita) och manuell flytt av text
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('autosave-popover')).toBeHidden();
 
+  // Visit Step 5 (Blad) -> expand Standardtexter & upplysningar, edit standard texts, export PDF & reset
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="5"]').click();
+  await expect(page.getByTestId('sheet-preview-canvas')).toBeVisible();
+  const stdToggle = page.getByTestId('section-toggle-step4:standardtexts');
+  await expect(stdToggle).toHaveAttribute('aria-expanded', 'false');
+  await stdToggle.click();
+  await expect(stdToggle).toHaveAttribute('aria-expanded', 'true');
+
+  await page.getByTestId('sheet-lead-text').fill('Egen ingress för denna detaljplan.');
+  await page.getByTestId('sheet-genomforandetid-text').fill('Egen genomförandetid 7 år.');
+  await page.getByTestId('sheet-attached').fill('- planbeskrivning\n- gestaltningsprogram');
+  await page.getByTestId('sheet-forfarande-select').selectOption('utökat förfarande');
+  await page.getByTestId('sheet-pbl-text').fill('Upprättad med utökat förfarande.');
+  await page.getByTestId('sheet-extra-upplysningar').fill('Extra testupplysning.');
+
+  const pdfBytesLen = await page.evaluate(async () => {
+    const fn = (window as unknown as { __planverktygetExportSheetPdf?: () => Promise<Uint8Array> })
+      .__planverktygetExportSheetPdf;
+    if (!fn) return 0;
+    const bytes = await fn();
+    return bytes.byteLength;
+  });
+  expect(pdfBytesLen).toBeGreaterThan(1000);
+
+  await page.getByTestId('sheet-reset-standardtexts-btn').click();
+  await expect(page.getByTestId('sheet-genomforandetid-text')).toHaveValue('');
+  await expect(page.getByTestId('sheet-pbl-text')).toHaveValue('');
+  await expect(page.getByTestId('sheet-forfarande-select')).toHaveValue('standardförfarande');
+
   expect(failedRequests).toEqual([]);
   expect(pageErrors).toEqual([]);
 });

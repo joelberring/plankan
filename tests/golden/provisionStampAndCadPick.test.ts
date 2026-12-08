@@ -7,14 +7,19 @@ import {
   BoverketCatalog,
   build3dEnvelope,
   buildPlanBoundaryFromUseAreas,
+  buildSbkProvisionBlocks,
+  buildSbkUpplysningarData,
+  buildSheetModel,
   exportDetaljplanNgpV4,
   findInteriorPointInFace,
   findNearestCadFeature,
+  formatProvisions,
   getOverlappingFacesAtPoint,
   getOverlappingFacesForFace,
   inferEgenskapSymbol,
   inspectCellProvisions,
   PlanarGraph,
+  SBK_LEAD_TEXT,
   validateDetaljplan,
   type Coord2D,
   type EngineFeature,
@@ -1417,5 +1422,94 @@ describe('Round 2 UX & Topology: buildPlanBoundaryFromUseAreas, instant HUD refr
     ctrl.pointerMove([10, 10], 0.25);
     ctrl.clearHoverPreview();
     expect(ctrl.getDraftState().liveHud).toBeNull();
+  });
+
+  it('supports overriding SBK standard texts (lead_text, genomforandetid_text, upplysningar, pbl_text) while keeping defaults intact', () => {
+    const emptyLayers = {
+      planomrade: [],
+      anvandningsomrade: [],
+      egenskapsomrade: [],
+      egenskapslinje: [],
+      egenskapspunkt: [],
+      administrativ_bestammelse: [],
+      planbestammelser: [],
+      illustration_yta: [],
+      illustration_linje: [],
+      illustration_punkt: [],
+      byggratt_3d: [],
+    };
+    const meta = {
+      plan_uuid: 'p-1',
+      kommunkod: '0180',
+      kommunnamn: 'Stockholm',
+      plannamn: 'Testplan',
+      diarienummer: '2026-0001',
+      aktbeteckning: null,
+      lagrum: 'PBL (2010:900)',
+      status: 'Påbörjad',
+      skede: 'Samråd',
+      datum_paborjad: null,
+      datum_beslut: '2026-03-15',
+      datum_laga_kraft: null,
+      genomforandetid_ar: 10,
+      huvudmannaskap: 'Kommunalt',
+      crs_plan: 'EPSG:3011',
+      crs_hojd: 'RH 2000',
+      grundkarta_datum: null,
+      upprattad_av: null,
+      katalog_release: '7 (20251201)',
+      stadsdel: null,
+      planchef: null,
+      planhandlaggare: null,
+      kartingenjor: null,
+    };
+
+    const defaultUpp = buildSbkUpplysningarData({}, false);
+    expect(defaultUpp.consistsOf).toEqual(['- plankarta med bestämmelser']);
+    expect(defaultUpp.attached).toEqual(['- planbeskrivning']);
+    expect(defaultUpp.pblLine).toContain('standardförfarande');
+
+    const customOpts = {
+      lead_text: 'Anpassad ingress för denna detaljplan.',
+      genomforandetid_text: 'Genomförandetiden är 5 år efter antagande.',
+      planen_bestar_av: '- plankarta med bestämmelser\n- plankarta blad 2',
+      till_planen_hor: '- planbeskrivning\n- gestaltningsprogram',
+      forfarande: 'utökat förfarande',
+      pbl_text: 'Upprättad med utökat förfarande enligt PBL.',
+      upplysningar: 'Särskild upplysning om dagvatten.',
+    };
+
+    const customUpp = buildSbkUpplysningarData(customOpts, false);
+    expect(customUpp.consistsOf).toEqual(['- plankarta med bestämmelser', '- plankarta blad 2']);
+    expect(customUpp.attached).toEqual(['- planbeskrivning', '- gestaltningsprogram']);
+    expect(customUpp.pblLine).toBe('Upprättad med utökat förfarande enligt PBL.');
+    expect(customUpp.extraParagraph).toBe('Särskild upplysning om dagvatten.');
+
+    const formatted = formatProvisions(emptyLayers, meta, 'EPSG:3011');
+    const customBlocks = buildSbkProvisionBlocks(formatted, meta, 'boverket_standard', customOpts);
+    const sec6Rows = customBlocks.flatMap((b) => b.subgroups).flatMap((sg) => sg.rows);
+    expect(sec6Rows.some((r) => r.text === 'Genomförandetiden är 5 år efter antagande.')).toBe(true);
+
+    const stubMeasurer = {
+      measureWidthMm: (text: string, sizePt: number) => text.length * sizePt * 0.2,
+    };
+    const modelDefault = buildSheetModel(
+      { layers: emptyLayers, metadata: meta, crs: 'EPSG:3011' },
+      false,
+      { pageFormat: 'B2', orientation: 'landscape', scale: 500, profileId: 'boverket_standard' },
+      {},
+      stubMeasurer,
+    );
+    expect(modelDefault.provisionsLeadLines.join(' ')).toContain(SBK_LEAD_TEXT.slice(0, 30));
+
+    const modelCustom = buildSheetModel(
+      { layers: emptyLayers, metadata: meta, crs: 'EPSG:3011' },
+      false,
+      { pageFormat: 'B2', orientation: 'landscape', scale: 500, profileId: 'boverket_standard' },
+      customOpts,
+      stubMeasurer,
+    );
+    expect(modelCustom.provisionsLeadLines.join(' ')).toBe('Anpassad ingress för denna detaljplan.');
+    expect(modelCustom.upplysningar.pblLine).toBe('Upprättad med utökat förfarande enligt PBL.');
   });
 });
