@@ -361,8 +361,13 @@ function buildOverlayFromController(
   const openGaps = draft.magicFillPreview && !draft.magicFillPreview.ok
     ? draft.magicFillPreview.openGaps
     : undefined;
-  const looseEnds = draft.magicFillPreview && !draft.magicFillPreview.ok
-    ? draft.magicFillPreview.looseEnds
+  const looseEnds = draft.magicFillPreview
+    ? !draft.magicFillPreview.ok
+      ? draft.magicFillPreview.looseEnds
+      : draft.magicFillPreview.interiorLooseEnds &&
+          draft.magicFillPreview.interiorLooseEnds.length > 0
+        ? draft.magicFillPreview.interiorLooseEnds
+        : undefined
     : undefined;
 
   if (draft.magicFillPreview?.ok) {
@@ -2432,6 +2437,47 @@ export function renderStep2Rita(
           syncActiveLegendBanner();
         });
         modeWrap.append(repBtn, combBtn);
+      }
+      if (item.targetLayer === 'egenskapsomrade' && curMode === 'stamp') {
+        const hasSecondaryBoundaries =
+          Boolean(state.extraLayerToggles?.sekundarEgenskapsgrans) ||
+          Array.from(controller.graph.edges.values()).some((e) =>
+            e.roles.includes('sekundar_egenskapsgrans'),
+          );
+        if (hasSecondaryBoundaries) {
+          const curFilter = controller.getEgenskapsBoundaryFilter();
+          for (const [fId, fLbl, fDesc] of [
+            [
+              'all',
+              'Alla gränser',
+              'Fyllningen stannar mot både primära (- - -) och sekundära (+) egenskapsgränser.',
+            ],
+            [
+              'primary',
+              'Bara - - -',
+              'Ignorera sekundära (+) gränser så att egenskapen fyller rakt över dem.',
+            ],
+            [
+              'secondary',
+              'Bara +',
+              'Ignorera primära (- - -) egenskapsgränser och stanna mot sekundära (+) gränser.',
+            ],
+          ] as const) {
+            const fb = document.createElement('button');
+            fb.type = 'button';
+            fb.className = curFilter === fId ? 'pv-btn pv-btn-sm is-toggled' : 'pv-btn pv-btn-sm';
+            fb.setAttribute('data-testid', `legend-eg-boundary-${fId}`);
+            fb.textContent = fLbl;
+            setElementTooltip(fb, { title: fLbl, desc: fDesc, side: 'bottom' });
+            fb.addEventListener('click', () => {
+              controller.setEgenskapsBoundaryFilter(fId);
+              syncActiveLegendBanner();
+            });
+            modeWrap.appendChild(fb);
+          }
+        } else if (controller.getEgenskapsBoundaryFilter() !== 'all') {
+          controller.setEgenskapsBoundaryFilter('all');
+        }
       }
     } else if (item.targetLayer === 'egenskapslinje') {
       const curMode = controller.getLegendLineMode();

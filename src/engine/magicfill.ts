@@ -29,6 +29,12 @@ import type { Coord2D, FeatureProperties } from './types';
 export const DEFAULT_MAGIC_FILL_GAP_TOL_M = 0.01;
 const SHORTCUT_FACTOR = 2.0;
 
+export type EgenskapsBoundaryFilter = 'all' | 'primary' | 'secondary';
+
+export interface MagicFillOptions {
+  readonly boundaryFilter?: EgenskapsBoundaryFilter;
+}
+
 export const FILL_TARGET_ROLES: Readonly<Record<FaceLayerName, readonly BoundaryRole[]>> = {
   planomrade: ['planomradesgrans'],
   anvandningsomrade: ['planomradesgrans', 'anvandningsgrans'],
@@ -46,6 +52,21 @@ export const FILL_TARGET_ROLES: Readonly<Record<FaceLayerName, readonly Boundary
     'illustration',
   ],
 };
+
+export function resolveFillRoles(
+  targetLayer: FaceLayerName,
+  boundaryFilter: EgenskapsBoundaryFilter = 'all',
+): readonly BoundaryRole[] {
+  if (targetLayer === 'egenskapsomrade') {
+    if (boundaryFilter === 'primary') {
+      return ['planomradesgrans', 'anvandningsgrans', 'egenskapsgrans'];
+    }
+    if (boundaryFilter === 'secondary') {
+      return ['planomradesgrans', 'anvandningsgrans', 'sekundar_egenskapsgrans'];
+    }
+  }
+  return FILL_TARGET_ROLES[targetLayer];
+}
 
 const PRIMARY_ROLE_FOR_FACE: Readonly<Record<FaceLayerName, BoundaryRole>> = {
   planomrade: 'planomradesgrans',
@@ -70,6 +91,7 @@ export interface MagicFillPreviewOk {
   readonly edgeIds: string[];
   readonly bridgedGaps: readonly MagicFillGapSegment[];
   readonly areaM2: number;
+  readonly interiorLooseEnds?: readonly Coord2D[];
 }
 
 export interface MagicFillPreviewFail {
@@ -249,8 +271,9 @@ function closePlanarGaps(
 function collectBoundarySegments(
   graph: PlanarGraph,
   targetLayer: FaceLayerName,
+  options?: MagicFillOptions,
 ): { segments: PlanarSegment[]; edgeIdsByIndex: string[] } {
-  const allowed = new Set<BoundaryRole>(FILL_TARGET_ROLES[targetLayer]);
+  const allowed = new Set<BoundaryRole>(resolveFillRoles(targetLayer, options?.boundaryFilter));
   const segments: PlanarSegment[] = [];
   const edgeIdsByIndex: string[] = [];
 
@@ -336,13 +359,52 @@ function findContainingFace(
   return best;
 }
 
+function collectInteriorLooseEnds(
+  noded: NodedGraph,
+  looseNodeIds: readonly number[],
+  faceOuter: readonly Coord2D[],
+  faceHoles: readonly (readonly Coord2D[])[],
+): Coord2D[] {
+  if (looseNodeIds.length === 0) return [];
+  const res: Coord2D[] = [];
+  for (const nid of looseNodeIds) {
+    const x = noded.xs[nid];
+    const y = noded.ys[nid];
+    if (pointInFace2D(x, y, faceOuter, faceHoles)) {
+      res.push([x, y]);
+      continue;
+    }
+    let nearOuter = false;
+    for (let i = 0; i < faceOuter.length - 1; i++) {
+      if (
+        pointToSegmentDist(
+          x,
+          y,
+          faceOuter[i][0],
+          faceOuter[i][1],
+          faceOuter[i + 1][0],
+          faceOuter[i + 1][1],
+        ).dist <= 0.5
+      ) {
+        nearOuter = true;
+        break;
+      }
+    }
+    if (nearOuter) {
+      res.push([x, y]);
+    }
+  }
+  return res;
+}
+
 export function previewMagicFill(
   graph: PlanarGraph,
   clickPt: Coord2D,
   targetLayer: FaceLayerName,
   gapToleranceM: number = DEFAULT_MAGIC_FILL_GAP_TOL_M,
+  options?: MagicFillOptions,
 ): MagicFillPreviewResult {
-  const { segments, edgeIdsByIndex } = collectBoundarySegments(graph, targetLayer);
+  const { segments, edgeIdsByIndex } = collectBoundarySegments(graph, targetLayer, options);
   if (segments.length === 0) {
     return {
       ok: false,
@@ -356,6 +418,62 @@ export function previewMagicFill(
   const baseNoded = nodeSegments(segments, GEOM_TOL_M);
   const direct = findContainingFace(baseNoded, clickPt, edgeIdsByIndex);
   if (direct) {
+    const { looseEnds: baseLooseNodeIds } = closePlanarGaps(baseNoded, 0, GEOM_TOL_M);
+    if (baseLooseNodeIds.length > 0) {
+      const interiorTol = Math.max(gapToleranceM, 0.25);
+      const { closures } = closePlanarGaps(baseNoded, interiorTol, GEOM_TOL_M);
+      if (closures.length > 0) {
+        const bridgedNoded = nodeSegments([...segments, ...closures], GEOM_TOL_M);
+        const bridged = findContainingFace(bridgedNoded, clickPt, edgeIdsByIndex);
+        if (bridged && bridged.areaM2 < direct.areaM2 - 1e-3) {
+          const bridgedGaps: MagicFillGapSegment[] = bridged.usedClosureEdges.map((eIdx) => {
+            const ne = bridgedNoded.edges[eIdx];
+            const ax = bridgedNoded.xs[ne.u];
+            const ay = bridgedNoded.ys[ne.u];
+            const bx = bridgedNoded.xs[ne.v];
+            const by = bridgedNoded.ys[ne.v];
+            return { ax, ay, bx, by, distanceM: dist2D(ax, ay, bx, by) };
+          });
+          const { looseEnds: remainingLooseNodeIds } = closePlanarGaps(bridgedNoded, 0, GEOM_TOL_M);
+          const remainingInteriorLooseEnds = collectInteriorLooseEnds(
+            bridgedNoded,
+            remainingLooseNodeIds,
+            bridged.outer,
+            bridged.holes,
+          );
+          return {
+            ok: true,
+            targetLayer,
+            outer: bridged.outer,
+            holes: bridged.holes,
+            edgeIds: bridged.edgeIds,
+            bridgedGaps,
+            areaM2: bridged.areaM2,
+            ...(remainingInteriorLooseEnds.length > 0
+              ? { interiorLooseEnds: remainingInteriorLooseEnds }
+              : {}),
+          };
+        }
+      }
+      const interiorLooseEnds = collectInteriorLooseEnds(
+        baseNoded,
+        baseLooseNodeIds,
+        direct.outer,
+        direct.holes,
+      );
+      if (interiorLooseEnds.length > 0) {
+        return {
+          ok: true,
+          targetLayer,
+          outer: direct.outer,
+          holes: direct.holes,
+          edgeIds: direct.edgeIds,
+          bridgedGaps: [],
+          areaM2: direct.areaM2,
+          interiorLooseEnds,
+        };
+      }
+    }
     return {
       ok: true,
       targetLayer,
@@ -430,8 +548,9 @@ export function commitMagicFill(
   properties: FeatureProperties,
   gapToleranceM: number = DEFAULT_MAGIC_FILL_GAP_TOL_M,
   allowBridge = true,
+  options?: MagicFillOptions,
 ): MagicFillCommitResult {
-  const preview = previewMagicFill(graph, clickPt, targetLayer, gapToleranceM);
+  const preview = previewMagicFill(graph, clickPt, targetLayer, gapToleranceM, options);
   if (!preview.ok) return preview;
 
   if (preview.bridgedGaps.length > 0 && !allowBridge) {
@@ -444,7 +563,10 @@ export function commitMagicFill(
     };
   }
 
-  const role = PRIMARY_ROLE_FOR_FACE[targetLayer];
+  const role: BoundaryRole =
+    targetLayer === 'egenskapsomrade' && options?.boundaryFilter === 'secondary'
+      ? 'sekundar_egenskapsgrans'
+      : PRIMARY_ROLE_FOR_FACE[targetLayer];
   for (const gap of preview.bridgedGaps) {
     graph.addEdge([[gap.ax, gap.ay], [gap.bx, gap.by]], [role], {}, {
       snapTolM: GEOM_TOL_M,

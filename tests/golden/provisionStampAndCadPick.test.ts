@@ -19,6 +19,7 @@ import {
   inferEgenskapSymbol,
   inspectCellProvisions,
   PlanarGraph,
+  previewMagicFill,
   SBK_LEAD_TEXT,
   validateDetaljplan,
   type Coord2D,
@@ -1959,5 +1960,100 @@ describe('AutoCAD box selection, Mac Backspace/Delete + orphan cleanup, stacked 
     ctrl.setSelection({ kind: 'point', id: illPt!.id });
     expect(ctrl.handleKey({ key: 'Delete' })).toBe(true);
     expect(Array.from(graph.points.values()).filter((p) => p.layer === 'illustration_punkt')).toHaveLength(0);
+  });
+
+  it('previewMagicFill bridges small interior gaps inside a closed use polygon and flags wider interior loose ends', () => {
+    const graph = new PlanarGraph();
+    graph.addFace(
+      'anvandningsomrade',
+      [
+        [0, 0],
+        [40, 0],
+        [40, 20],
+        [0, 20],
+        [0, 0],
+      ],
+      [],
+      { beteckning: 'B', objekt_uuid: 'u-b' },
+      'anvandningsgrans',
+    );
+
+    // Interior divider at x=15 with a 0.12 m gap at top (y=19.88 instead of 20)
+    graph.addEdge([[15, 0], [15, 19.88]], ['egenskapsgrans'], {}, { snapTolM: 0.001 });
+    const bridged = previewMagicFill(graph, [8, 10], 'egenskapsomrade', 0.01);
+    expect(bridged.ok).toBe(true);
+    if (bridged.ok) {
+      expect(bridged.areaM2).toBeCloseTo(300, 0);
+      expect(bridged.bridgedGaps.length).toBeGreaterThan(0);
+    }
+
+    // Add a wider unbridgeable 2 m dangling divider at x=30 inside the right cell
+    graph.addEdge([[30, 0], [30, 18]], ['egenskapsgrans'], {}, { snapTolM: 0.001 });
+    const withLoose = previewMagicFill(graph, [35, 10], 'egenskapsomrade', 0.01);
+    expect(withLoose.ok).toBe(true);
+    if (withLoose.ok) {
+      expect(withLoose.areaM2).toBeCloseTo(500, 0);
+      expect(withLoose.interiorLooseEnds?.length ?? 0).toBeGreaterThan(0);
+    }
+  });
+
+  it('supports EgenskapsBoundaryFilter (all / primary / secondary) in Magic Fill and DrawController', () => {
+    const graph = new PlanarGraph();
+    graph.addFace(
+      'anvandningsomrade',
+      [
+        [0, 0],
+        [30, 0],
+        [30, 10],
+        [0, 10],
+        [0, 0],
+      ],
+      [],
+      { beteckning: 'BC', objekt_uuid: 'u-bc' },
+      'anvandningsgrans',
+    );
+    graph.addEdge([[10, 0], [10, 10]], ['egenskapsgrans'], {}, { snapTolM: 0.001 });
+    graph.addEdge([[20, 0], [20, 10]], ['sekundar_egenskapsgrans'], {}, { snapTolM: 0.001 });
+
+    // 'all' stops at both x=10 and x=20 => center strip [10..20] = 100 m²
+    const pAll = previewMagicFill(graph, [15, 5], 'egenskapsomrade', 0.01, { boundaryFilter: 'all' });
+    expect(pAll.ok).toBe(true);
+    if (pAll.ok) expect(pAll.areaM2).toBeCloseTo(100, 1);
+
+    // 'primary' ignores x=20 (+) => [10..30] = 200 m²
+    const pPrimary = previewMagicFill(graph, [15, 5], 'egenskapsomrade', 0.01, {
+      boundaryFilter: 'primary',
+    });
+    expect(pPrimary.ok).toBe(true);
+    if (pPrimary.ok) expect(pPrimary.areaM2).toBeCloseTo(200, 1);
+
+    // 'secondary' ignores x=10 (- - -) => [0..20] = 200 m²
+    const pSec = previewMagicFill(graph, [15, 5], 'egenskapsomrade', 0.01, {
+      boundaryFilter: 'secondary',
+    });
+    expect(pSec.ok).toBe(true);
+    if (pSec.ok) expect(pSec.areaM2).toBeCloseTo(200, 1);
+
+    // DrawController state & live HUD reflects boundary filter
+    const ctrl = new DrawController(graph);
+    ctrl.activateLegendPlacement(
+      {
+        id: 'eg-prick',
+        title: 'Prickmark',
+        formulering: 'Marken får inte förses med byggnad.',
+        targetLayer: 'egenskapsomrade',
+        anvandningsform: 'Kvartersmark',
+      },
+      { symbol_typ: 'prickmark', formulering: 'Marken får inte förses med byggnad.' },
+      'stamp',
+    );
+    ctrl.setEgenskapsBoundaryFilter('primary');
+    expect(ctrl.getEgenskapsBoundaryFilter()).toBe('primary');
+    ctrl.pointerMove([15, 5], 0.25);
+    const hoverPreview = ctrl.getDraftState().magicFillPreview;
+    expect(hoverPreview?.ok).toBe(true);
+    if (hoverPreview?.ok) {
+      expect(hoverPreview.areaM2).toBeCloseTo(200, 1);
+    }
   });
 });

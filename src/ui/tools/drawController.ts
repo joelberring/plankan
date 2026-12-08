@@ -57,6 +57,7 @@ import {
   type CadPickHit,
   type CellInspectionResult,
   type Coord2D,
+  type EgenskapsBoundaryFilter,
   type EngineFeature,
   type FaceLayerName,
   type FeatureProperties,
@@ -425,6 +426,7 @@ export class DrawController {
   private legendAreaMode: LegendAreaMode = 'stamp';
   private legendLineMode: LegendLineMode = 'edge';
   private combineUseMode = false;
+  private egenskapsBoundaryFilter: EgenskapsBoundaryFilter = 'all';
   private pickCadTargetRole: BoundaryRole = 'planomradesgrans';
   private lastPickedCadLayer: string | null = null;
   private lastStampInspection: CellInspectionResult | null = null;
@@ -895,6 +897,19 @@ export class DrawController {
     this.combineUseMode = enabled;
     if (this.tool === 'magic_fill' && this.cursorPoint) {
       this.refreshMagicFillPreviewAt(this.cursorPoint);
+    }
+    this.emit();
+  }
+
+  public getEgenskapsBoundaryFilter(): EgenskapsBoundaryFilter {
+    return this.egenskapsBoundaryFilter;
+  }
+
+  public setEgenskapsBoundaryFilter(filter: EgenskapsBoundaryFilter): void {
+    if (this.egenskapsBoundaryFilter === filter) return;
+    this.egenskapsBoundaryFilter = filter;
+    if (this.tool === 'magic_fill') {
+      this.refreshHoverPreviewAfterGraphChange();
     }
     this.emit();
   }
@@ -1693,6 +1708,7 @@ export class DrawController {
       pt,
       this.targetFillLayer,
       this.magicFillGapTolM,
+      { boundaryFilter: this.egenskapsBoundaryFilter },
     );
     this.lastMagicPreview = nextPreview;
     this.lastStampInspection =
@@ -1943,9 +1959,14 @@ export class DrawController {
             : insp.underlyingUse?.beteckning
               ? ` · på ${insp.underlyingUse.beteckning}`
               : '';
+        const looseTxt =
+          this.lastMagicPreview.interiorLooseEnds &&
+          this.lastMagicPreview.interiorLooseEnds.length > 0
+            ? ' · öppen inre gräns'
+            : '';
         extraLabel = insp.formMismatchWarning
-          ? `${verb} (${areaTxt}) · ${insp.formMismatchWarning}`
-          : `${verb} (${areaTxt})${alreadyTxt}`;
+          ? `${verb} (${areaTxt}) · ${insp.formMismatchWarning}${looseTxt}`
+          : `${verb} (${areaTxt})${alreadyTxt}${looseTxt}`;
       } else {
         extraLabel = 'Ingen avgränsad yta här — rita gräns eller byt till «Rita ny yta»';
       }
@@ -2616,6 +2637,7 @@ export class DrawController {
         rawPt,
         this.targetFillLayer,
         this.magicFillGapTolM,
+        { boundaryFilter: this.egenskapsBoundaryFilter },
       );
       if (this.activeLegendMeta && this.lastMagicPreview.ok) {
         this.lastStampInspection = inspectCellProvisions(
@@ -2738,6 +2760,7 @@ export class DrawController {
         res.pt,
         this.targetFillLayer,
         this.magicFillGapTolM,
+        { boundaryFilter: this.egenskapsBoundaryFilter },
       );
       if (this.activeLegendMeta && this.lastMagicPreview.ok) {
         this.lastStampInspection = inspectCellProvisions(
@@ -3188,6 +3211,7 @@ export class DrawController {
           clickPt,
           this.targetFillLayer,
           this.magicFillGapTolM,
+          { boundaryFilter: this.egenskapsBoundaryFilter },
         );
         if (!preview.ok) {
           this.lastMagicPreview = preview;
@@ -3204,7 +3228,11 @@ export class DrawController {
           return;
         }
         this.recordMutation(`Sätt ${meta.title} på yta`, () => {
-          const role = ROLE_BY_FACE_LAYER[this.targetFillLayer];
+          const role: BoundaryRole =
+            this.targetFillLayer === 'egenskapsomrade' &&
+            this.egenskapsBoundaryFilter === 'secondary'
+              ? 'sekundar_egenskapsgrans'
+              : ROLE_BY_FACE_LAYER[this.targetFillLayer];
           for (const gap of preview.bridgedGaps) {
             this.graph.addEdge([[gap.ax, gap.ay], [gap.bx, gap.by]], [role], {}, {
               snapTolM: GEOM_TOL_M,
@@ -3999,12 +4027,18 @@ export class DrawController {
         : `Fyll yta (${this.targetFillLayer})`,
       () => {
         if (useSmartApply) {
-          const preview = previewMagicFill(this.graph, pt, this.targetFillLayer, tol);
+          const preview = previewMagicFill(this.graph, pt, this.targetFillLayer, tol, {
+            boundaryFilter: this.egenskapsBoundaryFilter,
+          });
           if (!preview.ok) {
             result = preview;
             return false;
           }
-          const role = ROLE_BY_FACE_LAYER[this.targetFillLayer];
+          const role: BoundaryRole =
+            this.targetFillLayer === 'egenskapsomrade' &&
+            this.egenskapsBoundaryFilter === 'secondary'
+              ? 'sekundar_egenskapsgrans'
+              : ROLE_BY_FACE_LAYER[this.targetFillLayer];
           for (const gap of preview.bridgedGaps) {
             this.graph.addEdge([[gap.ax, gap.ay], [gap.bx, gap.by]], [role], {}, {
               snapTolM: GEOM_TOL_M,
@@ -4044,6 +4078,7 @@ export class DrawController {
           ),
           tol,
           true,
+          { boundaryFilter: this.egenskapsBoundaryFilter },
         );
         result = committed;
         if (!committed.ok) return false;
