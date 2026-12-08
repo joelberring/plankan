@@ -150,13 +150,18 @@ test('F2 offline Edge E2E: Canvas 2D 1:500 render vs reference/provtryck/karta_1
       requestAnimationFrame(tick);
     });
 
+    await page.evaluate(() => {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    });
     await page.mouse.move(cx, cy);
+    await page.keyboard.down('Space');
     await page.mouse.down();
     for (let step = 1; step <= 25; step += 1) {
       await page.mouse.move(cx + step * 3, cy + step * 1.5);
       await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
     }
     await page.mouse.up();
+    await page.keyboard.up('Space');
 
     const fpsStats = await page.evaluate(() => {
       const w = window as unknown as { __rafTimes?: number[]; __rafStop?: boolean };

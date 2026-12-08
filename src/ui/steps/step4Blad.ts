@@ -1,11 +1,28 @@
-import { Box, Camera, createElement, FileDown, Image as ImageIcon, Maximize2, Sun } from 'lucide';
+import {
+  ArrowLeftRight,
+  Box,
+  Camera,
+  createElement,
+  FileCode2,
+  FileDown,
+  Image as ImageIcon,
+  Maximize2,
+  PenTool,
+  Scissors,
+  Sun,
+  X,
+} from 'lucide';
 import {
   build3dEnvelope,
+  computeDefaultSectionLine,
+  computePlanRawBounds,
+  computeSectionProfile,
   computeVolumeKeyFigures,
   DEFAULT_EXISTING_BUILDING_HEIGHT_M,
   extractExistingBuildings,
   extractGkBuildingFeatures,
   extractPlanMetadata,
+  extractPolygons2D,
   formatera,
   getIllustrationStyle,
   getVolumeStyle,
@@ -15,17 +32,23 @@ import {
   listVolumeStyles,
   NON_BINDING_BANNER,
   NON_BINDING_SUBTITLE,
+  resolveFillColor,
   SOL_DATE_PRESETS,
   SOL_DEFAULT_HOURS,
   volumeLegend,
+  type LegendEntry,
   type PlanLayersMap,
   type PlanMetadata,
   type PlanProject,
+  type SectionGrundkartaInput,
+  type SectionLineDef,
+  type SectionMode,
+  type SectionProfile,
   type ShadowOverrides,
   type SheetDisplayOptions,
   type SheetLayoutConfig,
 } from '../../engine';
-import type { SolstudieOverridesRecord } from '../../io/draftStore';
+import type { ExtraLayerToggles, SolstudieOverridesRecord } from '../../io/draftStore';
 import { saveBinaryFile } from '../../io/files';
 import { setElementTooltip } from '../tooltip';
 import {
@@ -42,8 +65,18 @@ import {
   renderIllustrationsplanPngDataUrl,
   renderIllustrationsplanSheetToCanvas,
 } from '../../sheet/illustrationSheet';
+import {
+  exportSectionPdfBytes,
+  exportSectionPngBytes,
+  exportSectionSvg,
+  renderSectionCanvas,
+} from '../../sheet/sectionSheet';
 import { createSbkSheetModel } from '../../sheet/sheetModel';
-import { exportPlankartaPdfBytes, renderSheetToCanvas } from '../../sheet/sheetPdf';
+import {
+  exportPlankartaPdfBytes,
+  renderSheetToCanvas,
+  type SheetRenderExtras,
+} from '../../sheet/sheetPdf';
 import {
   exportSolstudiePdfBytes,
   renderSolstudieSheetToCanvas,
@@ -52,6 +85,7 @@ import { exportVolymstudiePdfBytes } from '../../sheet/volumeSheet';
 import { buildVolumeObjMtl } from '../../three/objExport';
 import {
   mountVolumeScene,
+  renderVolumeSnapshot,
   type CameraPresetId,
   type VolumeSceneController,
 } from '../../three/volumeScene';
@@ -60,7 +94,12 @@ import type { GrundkartaLayerState } from '../panels/layerPanel';
 import { renderTitleblockPanel } from '../panels/titleblockPanel';
 import { classifyWheelNav } from '../tools/wheelNav';
 
-export type Step4TabId = 'plankarta' | 'illustrationsplan' | 'volymstudie' | 'solstudie';
+export type Step4TabId =
+  | 'plankarta'
+  | 'illustrationsplan'
+  | 'volymstudie'
+  | 'solstudie'
+  | 'sektioner';
 
 export interface Step4State {
   readonly planDoc: GpkgDocument | null;
@@ -69,6 +108,7 @@ export interface Step4State {
   readonly grundkartaLayers: readonly GrundkartaLayerState[];
   readonly sheetConfig: SheetLayoutConfig;
   readonly displayOptions: SheetDisplayOptions;
+  readonly extraLayerToggles?: ExtraLayerToggles;
   readonly collapsedPanelSections?: Set<string>;
   readonly labelPositions?: LabelPositionOverrides;
   readonly feedback: { kind: 'ok' | 'err'; message: string } | null;
@@ -79,6 +119,8 @@ export interface Step4State {
   readonly solstudieDates?: readonly string[];
   readonly solstudieHours?: readonly (number | string)[];
   readonly solstudieOverrides?: SolstudieOverridesRecord;
+  readonly sectionLines?: readonly SectionLineDef[];
+  readonly activeSectionId?: string | null;
 }
 
 export interface Step4Callbacks {
@@ -93,6 +135,7 @@ export interface Step4Callbacks {
   onSolstudieDatesChanged?: (dates: string[]) => void;
   onSolstudieHoursChanged?: (hours: Array<number | string>) => void;
   onSolstudieOverridesChanged?: (overrides: SolstudieOverridesRecord) => void;
+  onSectionLinesChanged?: (lines: SectionLineDef[], activeId: string | null) => void;
 }
 
 function makeIcon(iconNode: Parameters<typeof createElement>[0]): SVGElement {
@@ -241,6 +284,7 @@ function buildTabStrip(
     ['illustrationsplan', I18N_SV.step4.tabIllustrationsplan],
     ['volymstudie', I18N_SV.step4.tabVolymstudie],
     ['solstudie', I18N_SV.step4.tabSolstudie],
+    ['sektioner', I18N_SV.step4.tabSektioner],
   ];
   const bar = document.createElement('div');
   bar.className = 'pv-blad-tabs';
@@ -439,6 +483,91 @@ function renderVolumeInfoPanel(
   panelEl.replaceChildren(sec);
 }
 
+export function buildEffectiveDisplayOptions(
+  display: SheetDisplayOptions,
+  toggles?: ExtraLayerToggles,
+  sectionLines?: readonly SectionLineDef[],
+  activeSectionId?: string | null,
+): SheetDisplayOptions {
+  const entries: LegendEntry[] = [...(display.grans_entries ?? [])];
+  if (toggles?.administrativGrans && !entries.some((e) => e.kind === 'administrativ_grans')) {
+    entries.push({
+      kind: 'administrativ_grans',
+      label: 'Administrativ gräns',
+      enabled: true,
+    });
+  }
+  if (toggles?.sekundarEgenskapsgrans && !entries.some((e) => e.kind === 'sekundar_egenskapsgrans')) {
+    entries.push({
+      kind: 'sekundar_egenskapsgrans',
+      label: 'Sekundär egenskapsgräns',
+      enabled: true,
+    });
+  }
+  return {
+    ...display,
+    show_administrativ_grans: toggles?.administrativGrans ?? display.show_administrativ_grans,
+    show_sekundar_egenskapsgrans:
+      toggles?.sekundarEgenskapsgrans ?? display.show_sekundar_egenskapsgrans,
+    show_illustration_linje: toggles?.illustrationLinjer ?? display.show_illustration_linje,
+    show_illustration_text: toggles?.illustrationText ?? display.show_illustration_text,
+    section_lines: sectionLines ? [...sectionLines] : display.section_lines,
+    active_section_id:
+      activeSectionId !== undefined ? (activeSectionId ?? undefined) : display.active_section_id,
+    grans_entries: entries.length > 0 ? entries : display.grans_entries,
+  };
+}
+
+function buildSectionGrundkartaInput(
+  gkItems: readonly GrundkartaLayerRenderItem[],
+  project: PlanProject,
+): SectionGrundkartaInput {
+  const layers = gkItems
+    .filter((l) => l.visible && l.opacity > 0)
+    .map((l) => ({
+      tableName: l.tableName,
+      kind: l.tableName,
+      features: l.features,
+    }));
+  const existingBuildings = extractGkBuildingFeatures(gkItems, project.layers);
+  return {
+    layers,
+    existingBuildings,
+  };
+}
+
+function nextSectionLabel(existing: readonly SectionLineDef[]): { id: string; label: string } {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const usedLetters = new Set(
+    existing.map((l) => l.label.trim().charAt(0).toUpperCase()).filter(Boolean),
+  );
+  let letter = '';
+  for (let i = 0; i < alphabet.length; i++) {
+    if (!usedLetters.has(alphabet[i])) {
+      letter = alphabet[i];
+      break;
+    }
+  }
+  if (!letter) {
+    letter = `S${existing.length + 1}`;
+  }
+  return {
+    id: `sec-${letter.toLowerCase()}-${Date.now().toString(36)}`,
+    label: `${letter}\u2013${letter}'`,
+  };
+}
+
+function sanitizeFileSlug(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[åä]/g, 'a')
+    .replace(/ö/g, 'o')
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned || 'sektion';
+}
+
 export function renderStep4Blad(
   railEl: HTMLElement,
   stageEl: HTMLElement,
@@ -470,10 +599,106 @@ export function renderStep4Blad(
         buildingHeightById: {},
         demolishedBuildingIds: [],
       };
+  let currentSectionLines: SectionLineDef[] = state.sectionLines
+    ? state.sectionLines.map((l) => ({
+        ...l,
+        a: [l.a[0], l.a[1]],
+        b: [l.b[0], l.b[1]],
+      }))
+    : [];
+  let currentActiveSectionId: string | null = state.activeSectionId ?? null;
 
+  let disposed = false;
   let rafId: number | null = null;
   let volController: VolumeSceneController | null = null;
   let resizeHandler: (() => void) | null = null;
+  let subViewAbort: AbortController | null = null;
+
+  let cached3dInset: {
+    signature: string;
+    pngBytes: Uint8Array;
+    image: HTMLImageElement;
+    loaded: boolean;
+  } | null = null;
+
+  const resolveSectionLinesForProject = (project: PlanProject): SectionLineDef[] => {
+    if (currentSectionLines.length === 0) {
+      const def = computeDefaultSectionLine(project);
+      currentSectionLines = [def];
+      currentActiveSectionId = def.id;
+    } else if (
+      !currentActiveSectionId ||
+      !currentSectionLines.some((l) => l.id === currentActiveSectionId)
+    ) {
+      currentActiveSectionId = currentSectionLines[0].id;
+    }
+    return currentSectionLines;
+  };
+
+  const ensure3dInsetSnapshot = (
+    project: PlanProject,
+    gkItems: readonly GrundkartaLayerRenderItem[],
+    onImageReady: () => void,
+  ): { pngBytes: Uint8Array; image: HTMLImageElement | undefined } => {
+    const sig = [
+      currentConfig.profileId,
+      currentVolStyle,
+      project.layers.anvandningsomrade.length,
+      project.layers.egenskapsomrade.length,
+      project.layers.byggratt_3d.length,
+      gkItems.filter((g) => g.visible).length,
+      state.planFileName ?? '',
+    ].join('|');
+
+    if (cached3dInset && cached3dInset.signature === sig) {
+      return {
+        pngBytes: cached3dInset.pngBytes,
+        image:
+          cached3dInset.loaded && cached3dInset.image.complete && cached3dInset.image.naturalWidth > 0
+            ? cached3dInset.image
+            : undefined,
+      };
+    }
+
+    const snap = renderVolumeSnapshot(
+      {
+        planLayers: project.layers,
+        grundkartaLayers: gkItems,
+        profileId: currentConfig.profileId,
+        styleId: currentVolStyle,
+      },
+      {
+        widthPx: 960,
+        heightPx: 600,
+        preset: currentCamPreset === 'top' ? 'sw' : currentCamPreset,
+      },
+    );
+
+    const img = new Image();
+    const entry = {
+      signature: sig,
+      pngBytes: snap.pngBytes,
+      image: img,
+      loaded: false,
+    };
+    cached3dInset = entry;
+    img.onload = () => {
+      entry.loaded = true;
+      if (!disposed && activeTab === 'plankarta') {
+        onImageReady();
+      }
+    };
+    img.src = snap.dataUrl;
+
+    if (img.complete && img.naturalWidth > 0) {
+      entry.loaded = true;
+    }
+
+    return {
+      pngBytes: snap.pngBytes,
+      image: entry.loaded ? img : undefined,
+    };
+  };
 
   const disposeActiveSubView = (): void => {
     if (rafId !== null) {
@@ -483,6 +708,10 @@ export function renderStep4Blad(
     if (resizeHandler) {
       window.removeEventListener('resize', resizeHandler);
       resizeHandler = null;
+    }
+    if (subViewAbort) {
+      subViewAbort.abort();
+      subViewAbort = null;
     }
     if (volController) {
       volController.dispose();
@@ -536,9 +765,38 @@ export function renderStep4Blad(
       viewport.appendChild(previewCanvas);
       const previewZoomCtl = attachSheetPreviewZoom(viewport, previewCanvas);
 
+      const buildPlankartaExtras = (
+        latestProject: PlanProject,
+        redrawCb: () => void,
+      ): SheetRenderExtras => {
+        const showSec = Boolean(currentDisplay.show_section_lines);
+        const show3d = Boolean(currentDisplay.show_3d_inset);
+        const lines = showSec ? resolveSectionLinesForProject(latestProject) : undefined;
+        let inset3dPngBytes: Uint8Array | undefined;
+        let inset3dImage: HTMLImageElement | undefined;
+        if (show3d) {
+          const snap = ensure3dInsetSnapshot(latestProject, gkItems, redrawCb);
+          inset3dPngBytes = snap.pngBytes;
+          inset3dImage = snap.image;
+        }
+        return {
+          showSectionLines: showSec,
+          sectionLines: lines,
+          show3dInset: show3d,
+          inset3dPngBytes,
+          inset3dImage,
+        };
+      };
+
       const redrawPreview = (): void => {
         const latest = buildPlanProjectForSheet(state.planDoc);
-        const model = createSbkSheetModel(latest.project, currentConfig, currentDisplay);
+        const effDisplay = buildEffectiveDisplayOptions(
+          currentDisplay,
+          state.extraLayerToggles,
+          currentSectionLines,
+          currentActiveSectionId,
+        );
+        const model = createSbkSheetModel(latest.project, currentConfig, effDisplay);
         const [pageW, pageH] = model.pageMm;
         const orientLabel =
           currentConfig.orientation === 'portrait'
@@ -554,9 +812,22 @@ export function renderStep4Blad(
         previewCanvas.height = Math.round(cssH * dpr);
         previewZoomCtl.setBaseSize(cssW, cssH);
 
-        renderSheetToCanvas(previewCanvas, model, latest.project, gkItems, cssPxPerMm * dpr, {
-          labelPositions: state.labelPositions,
-        });
+        const extras = buildPlankartaExtras(latest.project, redrawPreview);
+        previewCanvas.dataset.showSectionLines = String(Boolean(extras.showSectionLines));
+        previewCanvas.dataset.show3dInset = String(Boolean(extras.show3dInset));
+        previewCanvas.dataset.has3dInsetImage = String(Boolean(extras.inset3dImage));
+
+        renderSheetToCanvas(
+          previewCanvas,
+          model,
+          latest.project,
+          gkItems,
+          cssPxPerMm * dpr,
+          {
+            labelPositions: state.labelPositions,
+          },
+          extras,
+        );
       };
 
       let isExporting = false;
@@ -573,10 +844,23 @@ export function renderStep4Blad(
         exportBtn.textContent = I18N_SV.step4.exportingPdf;
         try {
           const latest = buildPlanProjectForSheet(state.planDoc);
-          const model = createSbkSheetModel(latest.project, currentConfig, currentDisplay);
-          const bytes = await exportPlankartaPdfBytes(model, latest.project, gkItems, {
-            labelPositions: state.labelPositions,
-          });
+          const effDisplay = buildEffectiveDisplayOptions(
+            currentDisplay,
+            state.extraLayerToggles,
+            currentSectionLines,
+            currentActiveSectionId,
+          );
+          const model = createSbkSheetModel(latest.project, currentConfig, effDisplay);
+          const extras = buildPlankartaExtras(latest.project, redrawPreview);
+          const bytes = await exportPlankartaPdfBytes(
+            model,
+            latest.project,
+            gkItems,
+            {
+              labelPositions: state.labelPositions,
+            },
+            extras,
+          );
           const filename = `${baseName}_${model.pageFormatLabel}_${currentConfig.orientation}.pdf`;
           await saveBinaryFile(bytes, filename, 'PDF-dokument', '.pdf');
           callbacks.onFeedback({
@@ -1018,7 +1302,8 @@ export function renderStep4Blad(
     // -----------------------------------------------------------------
     // Tab 4: Solstudie (F6S)
     // -----------------------------------------------------------------
-    const solCanvas = document.createElement('canvas');
+    if (activeTab === 'solstudie') {
+      const solCanvas = document.createElement('canvas');
     solCanvas.className = 'pv-sheet-canvas';
     solCanvas.setAttribute('data-testid', 'solstudie-preview-canvas');
 
@@ -1313,11 +1598,805 @@ export function renderStep4Blad(
       rafId = null;
       redrawSolstudie();
     });
+    return;
+  }
+
+    // -----------------------------------------------------------------
+    // Tab 5: Sektioner (Interaktiv nyckelkarta + live sektion + PDF/PNG/SVG)
+    // -----------------------------------------------------------------
+    subViewAbort = new AbortController();
+    const signal = subViewAbort.signal;
+
+    const latestForInit = buildPlanProjectForSheet(state.planDoc);
+    resolveSectionLinesForProject(latestForInit.project);
+
+    const getActiveLine = (): SectionLineDef => {
+      const found = currentSectionLines.find((l) => l.id === currentActiveSectionId);
+      if (found) return found;
+      return currentSectionLines[0];
+    };
+
+    const commitLines = (): void => {
+      callbacks.onSectionLinesChanged?.(
+        currentSectionLines.map((l) => ({
+          ...l,
+          a: [l.a[0], l.a[1]],
+          b: [l.b[0], l.b[1]],
+        })),
+        currentActiveSectionId,
+      );
+    };
+
+    const secCanvas = document.createElement('canvas');
+    secCanvas.className = 'pv-sheet-canvas';
+    secCanvas.setAttribute('data-testid', 'sektion-preview-canvas');
+
+    const viewport = document.createElement('div');
+    viewport.className = 'pv-sheet-viewport';
+    viewport.appendChild(secCanvas);
+    const secZoomCtl = attachSheetPreviewZoom(viewport, secCanvas);
+
+    const metaEl = document.createElement('span');
+    metaEl.className = 'pv-sheet-meta';
+    metaEl.setAttribute('data-testid', 'sektion-summary-meta');
+
+    let lastProfile: SectionProfile | null = null;
+
+    const computeActiveProfile = (): {
+      project: PlanProject;
+      line: SectionLineDef;
+      profile: SectionProfile;
+    } => {
+      const latest = buildPlanProjectForSheet(state.planDoc);
+      const line = getActiveLine();
+      const gkInput = buildSectionGrundkartaInput(gkItems, latest.project);
+      const profile = computeSectionProfile(latest.project, line, gkInput, {
+        profileId: currentConfig.profileId,
+        shadowOverrides: {
+          defaultExistingHeightM: currentSolOverrides.defaultExistingHeightM,
+          buildingHeightById: currentSolOverrides.buildingHeightById,
+          demolishedBuildingIds: currentSolOverrides.demolishedBuildingIds,
+        },
+      });
+      lastProfile = profile;
+      return { project: latest.project, line, profile };
+    };
+
+    const redrawSection = (): void => {
+      const { project: proj, line, profile } = computeActiveProfile();
+      const mode: SectionMode = line.mode ?? 'combined';
+      const vScale = line.verticalScale ?? 1;
+      const pageFmt = currentConfig.pageFormat === 'A4' ? 'A4' : 'A3';
+      const orient = 'landscape' as const;
+      const cssPxPerMm = 2.0;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+
+      renderSectionCanvas(secCanvas, profile, {
+        mode,
+        verticalScale: vScale,
+        project: proj,
+        pageFormat: pageFmt,
+        orientation: orient,
+        profileId: currentConfig.profileId,
+        pxPerMm: cssPxPerMm * dpr,
+        showGrid: true,
+        showDimensions: true,
+        showLegend: true,
+        showKeymap: true,
+      });
+      secZoomCtl.setBaseSize(
+        Math.round(secCanvas.width / dpr),
+        Math.round(secCanvas.height / dpr),
+      );
+      secCanvas.dataset.sectionLabel = line.label;
+      secCanvas.dataset.sectionMode = mode;
+      secCanvas.dataset.sectionVscale = String(vScale);
+      secCanvas.dataset.sectionFlip = String(Boolean(line.flip));
+      metaEl.textContent = `${line.label} · ${formatera(profile.lengthM, 1)} m · V-skala ${formatera(vScale, 1)}×`;
+    };
+
+    const secSelect = document.createElement('select');
+    secSelect.className = 'pv-select';
+    secSelect.setAttribute('data-testid', 'sektion-select');
+
+    const syncSectionSelect = (): void => {
+      secSelect.replaceChildren();
+      for (const l of currentSectionLines) {
+        const opt = document.createElement('option');
+        opt.value = l.id;
+        opt.textContent = l.label;
+        if (l.id === currentActiveSectionId) opt.selected = true;
+        secSelect.appendChild(opt);
+      }
+    };
+
+    const flipBtn = document.createElement('button');
+    flipBtn.type = 'button';
+    flipBtn.className = 'pv-btn pv-btn-sm';
+    flipBtn.setAttribute('data-testid', 'sektion-flip-btn');
+    flipBtn.append(makeIcon(ArrowLeftRight), document.createTextNode(I18N_SV.step4.sektionFlipBtn));
+
+    const modeGroup = document.createElement('div');
+    modeGroup.className = 'pv-btn-group';
+    const modeButtons = new Map<SectionMode, HTMLButtonElement>();
+    for (const [mId, mLabel] of [
+      ['legal', I18N_SV.step4.sektionModeLegal],
+      ['illustrative', I18N_SV.step4.sektionModeIllustrative],
+      ['combined', I18N_SV.step4.sektionModeCombined],
+    ] as const) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('data-testid', `sektion-mode-${mId}`);
+      btn.textContent = mLabel;
+      modeButtons.set(mId, btn);
+      modeGroup.appendChild(btn);
+    }
+
+    const vScaleSel = document.createElement('select');
+    vScaleSel.className = 'pv-select';
+    vScaleSel.setAttribute('data-testid', 'sektion-vscale-select');
+    for (const [val, lbl] of [
+      ['1', '1×'],
+      ['1.5', '1,5×'],
+      ['2', '2×'],
+    ] as const) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = lbl;
+      vScaleSel.appendChild(opt);
+    }
+
+    const syncControlsFromActiveLine = (): void => {
+      const line = getActiveLine();
+      const mode: SectionMode = line.mode ?? 'combined';
+      const vScale = line.verticalScale ?? 1;
+      syncSectionSelect();
+      for (const [mId, btn] of modeButtons) {
+        btn.className = mId === mode ? 'pv-btn pv-btn-sm is-active' : 'pv-btn pv-btn-sm';
+      }
+      vScaleSel.value = String(vScale);
+      flipBtn.setAttribute('aria-pressed', String(Boolean(line.flip)));
+    };
+
+    const updateActiveLine = (patch: Partial<SectionLineDef>, commit = true): void => {
+      const activeId = getActiveLine().id;
+      currentSectionLines = currentSectionLines.map((l) =>
+        l.id === activeId ? { ...l, ...patch } : l,
+      );
+      if (commit) commitLines();
+      syncControlsFromActiveLine();
+      redrawSection();
+      redrawKeymap();
+      renderPanelSectionList();
+    };
+
+    secSelect.addEventListener('change', () => {
+      currentActiveSectionId = secSelect.value;
+      commitLines();
+      syncControlsFromActiveLine();
+      redrawSection();
+      redrawKeymap();
+      renderPanelSectionList();
+    });
+
+    flipBtn.addEventListener('click', () => {
+      const cur = getActiveLine();
+      updateActiveLine({ flip: !cur.flip });
+    });
+
+    for (const [mId, btn] of modeButtons) {
+      btn.addEventListener('click', () => {
+        updateActiveLine({ mode: mId });
+      });
+    }
+
+    vScaleSel.addEventListener('change', () => {
+      const v = Number(vScaleSel.value);
+      updateActiveLine({ verticalScale: Number.isFinite(v) && v > 0 ? v : 1 });
+    });
+
+    const exportSvgBtn = document.createElement('button');
+    exportSvgBtn.type = 'button';
+    exportSvgBtn.className = 'pv-btn';
+    exportSvgBtn.setAttribute('data-testid', 'export-sektion-svg-btn');
+    exportSvgBtn.append(makeIcon(FileCode2), document.createTextNode(I18N_SV.step4.sektionExportSvgBtn));
+    exportSvgBtn.addEventListener('click', async () => {
+      const { project: proj, line, profile } = computeActiveProfile();
+      const mode = line.mode ?? 'combined';
+      const svg = exportSectionSvg(profile, {
+        mode,
+        verticalScale: line.verticalScale ?? 1,
+        project: proj,
+        pageFormat: currentConfig.pageFormat === 'A4' ? 'A4' : 'A3',
+        orientation: 'landscape',
+        profileId: currentConfig.profileId,
+      });
+      const slug = sanitizeFileSlug(line.label);
+      const fname = `${baseName}_sektion_${slug}_${mode}.svg`;
+      await saveBinaryFile(new TextEncoder().encode(svg), fname, 'SVG-vektorbild', '.svg');
+      callbacks.onFeedback({
+        kind: 'ok',
+        message: `${I18N_SV.step4.sektionSvgExportedPrefix}${fname}`,
+      });
+    });
+
+    const exportPngBtn = document.createElement('button');
+    exportPngBtn.type = 'button';
+    exportPngBtn.className = 'pv-btn';
+    exportPngBtn.setAttribute('data-testid', 'export-sektion-png-btn');
+    exportPngBtn.append(makeIcon(ImageIcon), document.createTextNode(I18N_SV.step4.sektionExportPngBtn));
+    exportPngBtn.addEventListener('click', async () => {
+      const { project: proj, line, profile } = computeActiveProfile();
+      const mode = line.mode ?? 'combined';
+      const pngBytes = exportSectionPngBytes(profile, {
+        mode,
+        verticalScale: line.verticalScale ?? 1,
+        project: proj,
+        pageFormat: currentConfig.pageFormat === 'A4' ? 'A4' : 'A3',
+        orientation: 'landscape',
+        profileId: currentConfig.profileId,
+        pxPerMm: 4.0,
+      });
+      const slug = sanitizeFileSlug(line.label);
+      const fname = `${baseName}_sektion_${slug}_${mode}.png`;
+      await saveBinaryFile(pngBytes, fname, 'PNG-bild', '.png');
+      callbacks.onFeedback({
+        kind: 'ok',
+        message: `${I18N_SV.step4.sektionPngExportedPrefix}${fname}`,
+      });
+    });
+
+    const exportPdfBtn = document.createElement('button');
+    exportPdfBtn.type = 'button';
+    exportPdfBtn.className = 'pv-btn pv-btn-primary';
+    exportPdfBtn.setAttribute('data-testid', 'export-sektion-pdf-btn');
+    exportPdfBtn.append(makeIcon(FileDown), document.createTextNode(I18N_SV.step4.sektionExportPdfBtn));
+    exportPdfBtn.addEventListener('click', async () => {
+      exportPdfBtn.disabled = true;
+      try {
+        const { project: proj, line, profile } = computeActiveProfile();
+        const mode = line.mode ?? 'combined';
+        const pdfBytes = await exportSectionPdfBytes(profile, proj, {
+          mode,
+          verticalScale: line.verticalScale ?? 1,
+          pageFormat: currentConfig.pageFormat === 'A4' ? 'A4' : 'A3',
+          orientation: 'landscape',
+          profileId: currentConfig.profileId,
+        });
+        const slug = sanitizeFileSlug(line.label);
+        const fname = `${baseName}_sektion_${slug}_${mode}.pdf`;
+        await saveBinaryFile(pdfBytes, fname, 'PDF-dokument', '.pdf');
+        callbacks.onFeedback({
+          kind: 'ok',
+          message: `${I18N_SV.step4.sektionPdfExportedPrefix}${fname}`,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        callbacks.onFeedback({ kind: 'err', message: `${I18N_SV.step4.pdfErrorPrefix}${msg}` });
+      } finally {
+        exportPdfBtn.disabled = false;
+      }
+    });
+
+    const railSecPdf = document.createElement('button');
+    railSecPdf.type = 'button';
+    railSecPdf.className = 'pv-rail-badge';
+    setElementTooltip(railSecPdf, { title: I18N_SV.step4.sektionExportPdfBtn, side: 'right' });
+    railSecPdf.setAttribute('aria-label', I18N_SV.step4.sektionExportPdfBtn);
+    railSecPdf.appendChild(makeIcon(Scissors));
+    railSecPdf.addEventListener('click', () => exportPdfBtn.click());
+    railEl.replaceChildren(railSecPdf);
+
+    const card = document.createElement('section');
+    card.className = 'pv-card pv-map-card';
+    const toolbar = document.createElement('div');
+    toolbar.className = 'pv-map-toolbar';
+
+    const leftGrp = document.createElement('div');
+    leftGrp.className = 'pv-map-toolbar-group';
+    const heading = document.createElement('strong');
+    heading.textContent = I18N_SV.step4.sektionerHeading;
+    const vScaleLbl = document.createElement('label');
+    vScaleLbl.className = 'pv-toolbar-field';
+    vScaleLbl.textContent = `${I18N_SV.step4.sektionVerticalScaleLabel}: `;
+    vScaleLbl.appendChild(vScaleSel);
+    leftGrp.append(heading, secSelect, flipBtn, modeGroup, vScaleLbl, metaEl);
+
+    const rightGrp = document.createElement('div');
+    rightGrp.className = 'pv-map-toolbar-group';
+    rightGrp.append(exportSvgBtn, exportPngBtn, exportPdfBtn);
+    toolbar.append(leftGrp, rightGrp);
+
+    const attrib = document.createElement('p');
+    attrib.className = 'pv-attrib';
+    attrib.textContent = `${NON_BINDING_BANNER} · ${I18N_SV.step4.catalogAttribution}`;
+
+    card.append(toolbar, viewport, attrib);
+    stageNodes.push(card);
+    stageEl.replaceChildren(...stageNodes);
+
+    // Right panel: Interactive Nyckelkarta + Section List
+    const panelSec = document.createElement('section');
+    panelSec.className = 'pv-panel-section';
+
+    const kmHeading = document.createElement('h3');
+    kmHeading.className = 'pv-card-title';
+    kmHeading.textContent = I18N_SV.step4.sektionKeyMapHeading;
+
+    const actionRow = document.createElement('div');
+    actionRow.className = 'pv-sektion-actions-row';
+
+    const drawNewBtn = document.createElement('button');
+    drawNewBtn.type = 'button';
+    drawNewBtn.className = 'pv-btn pv-btn-sm';
+    drawNewBtn.setAttribute('data-testid', 'sektion-draw-new-btn');
+
+    const panelFlipBtn = document.createElement('button');
+    panelFlipBtn.type = 'button';
+    panelFlipBtn.className = 'pv-btn pv-btn-sm';
+    panelFlipBtn.setAttribute('data-testid', 'sektion-panel-flip-btn');
+    panelFlipBtn.append(makeIcon(ArrowLeftRight), document.createTextNode(I18N_SV.step4.sektionFlipBtn));
+    panelFlipBtn.addEventListener('click', () => {
+      const cur = getActiveLine();
+      updateActiveLine({ flip: !cur.flip });
+    });
+
+    actionRow.append(drawNewBtn, panelFlipBtn);
+
+    const kmWrap = document.createElement('div');
+    kmWrap.className = 'pv-sektion-keymap-wrap';
+    const kmCanvas = document.createElement('canvas');
+    kmCanvas.className = 'pv-sektion-keymap-canvas';
+    kmCanvas.setAttribute('data-testid', 'sektion-keymap-canvas');
+    kmWrap.appendChild(kmCanvas);
+
+    const kmHint = document.createElement('p');
+    kmHint.className = 'pv-sektion-keymap-hint';
+
+    const listTitle = document.createElement('h4');
+    listTitle.className = 'pv-panel-subheading';
+    listTitle.textContent = 'Snittlinjer i planen';
+
+    const secListEl = document.createElement('div');
+    secListEl.className = 'pv-sektion-list';
+    secListEl.setAttribute('data-testid', 'sektion-list');
+
+    panelSec.append(kmHeading, actionRow, kmWrap, kmHint, listTitle, secListEl);
+    panelEl.replaceChildren(panelSec);
+
+    let isDrawingNew = false;
+    let drawStartWorld: [number, number] | null = null;
+    let hoverWorld: [number, number] | null = null;
+    let draggingEndpoint: 'a' | 'b' | null = null;
+
+    const syncDrawModeUi = (): void => {
+      drawNewBtn.className = isDrawingNew ? 'pv-btn pv-btn-sm is-active' : 'pv-btn pv-btn-sm';
+      drawNewBtn.replaceChildren(
+        makeIcon(PenTool),
+        document.createTextNode(
+          isDrawingNew ? I18N_SV.step4.sektionCancelDrawBtn : I18N_SV.step4.sektionDrawNewBtn,
+        ),
+      );
+      kmCanvas.classList.toggle('is-drawing', isDrawingNew);
+      kmCanvas.classList.toggle('is-dragging', draggingEndpoint !== null);
+      kmHint.textContent = isDrawingNew
+        ? I18N_SV.step4.sektionDrawingHint
+        : 'Dra ändpunkterna A och A\u2032 direkt i kartan, eller klicka «Rita ny snittlinje».';
+    };
+
+    drawNewBtn.addEventListener('click', () => {
+      isDrawingNew = !isDrawingNew;
+      drawStartWorld = null;
+      hoverWorld = null;
+      draggingEndpoint = null;
+      syncDrawModeUi();
+      redrawKeymap();
+    });
+
+    const getKeymapTransform = (cssW: number, cssH: number) => {
+      const latest = buildPlanProjectForSheet(state.planDoc);
+      let raw = computePlanRawBounds(latest.project.layers);
+      if (!raw) {
+        const activeLine = getActiveLine();
+        const minE = Math.min(activeLine.a[0], activeLine.b[0]) - 20;
+        const maxE = Math.max(activeLine.a[0], activeLine.b[0]) + 20;
+        const minN = Math.min(activeLine.a[1], activeLine.b[1]) - 20;
+        const maxN = Math.max(activeLine.a[1], activeLine.b[1]) + 20;
+        raw = [minE, minN, maxE, maxN];
+      }
+      let [minE, minN, maxE, maxN] = raw;
+      for (const l of currentSectionLines) {
+        minE = Math.min(minE, l.a[0], l.b[0]);
+        maxE = Math.max(maxE, l.a[0], l.b[0]);
+        minN = Math.min(minN, l.a[1], l.b[1]);
+        maxN = Math.max(maxN, l.a[1], l.b[1]);
+      }
+      const spanE = Math.max(20, maxE - minE);
+      const spanN = Math.max(20, maxN - minN);
+      const pad = 0.16;
+      const wE = spanE * (1 + 2 * pad);
+      const wN = spanN * (1 + 2 * pad);
+      const pxPerM = Math.min(cssW / wE, cssH / wN);
+      const cxE = 0.5 * (minE + maxE);
+      const cyN = 0.5 * (minN + maxN);
+
+      const toPx = (e: number, n: number): [number, number] => [
+        cssW * 0.5 + (e - cxE) * pxPerM,
+        cssH * 0.5 - (n - cyN) * pxPerM,
+      ];
+      const toWorld = (px: number, py: number): [number, number] => [
+        cxE + (px - cssW * 0.5) / pxPerM,
+        cyN - (py - cssH * 0.5) / pxPerM,
+      ];
+      return { project: latest.project, pxPerM, toPx, toWorld };
+    };
+
+    function redrawKeymap(): void {
+      const cssW = Math.max(240, kmCanvas.clientWidth || 300);
+      const cssH = Math.max(180, kmCanvas.clientHeight || 240);
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      kmCanvas.width = Math.round(cssW * dpr);
+      kmCanvas.height = Math.round(cssH * dpr);
+      const ctx = kmCanvas.getContext('2d');
+      if (!ctx) return;
+
+      const { project: proj, toPx } = getKeymapTransform(cssW, cssH);
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, cssW, cssH);
+
+      const traceRings = (polys: ReturnType<typeof extractPolygons2D>): void => {
+        ctx.beginPath();
+        for (const poly of polys) {
+          for (const ring of poly) {
+            if (ring.length < 2) continue;
+            const [x0, y0] = toPx(ring[0][0], ring[0][1]);
+            ctx.moveTo(x0, y0);
+            for (let i = 1; i < ring.length; i++) {
+              const [xi, yi] = toPx(ring[i][0], ring[i][1]);
+              ctx.lineTo(xi, yi);
+            }
+            ctx.closePath();
+          }
+        }
+      };
+
+      const gkBldgs = extractGkBuildingFeatures(gkItems, proj.layers);
+      ctx.fillStyle = '#EAE6DC';
+      ctx.strokeStyle = '#BDB7AA';
+      ctx.lineWidth = 0.75;
+      for (const bf of gkBldgs) {
+        const polys = extractPolygons2D(bf.geometry);
+        if (polys.length === 0) continue;
+        traceRings(polys);
+        ctx.fill('evenodd');
+        ctx.stroke();
+      }
+
+      for (const af of proj.layers.anvandningsomrade) {
+        const polys = extractPolygons2D(af.geometry);
+        if (polys.length === 0) continue;
+        const bet = String(af.properties.primar_beteckning ?? af.properties.beteckning ?? '').trim();
+        const farg = af.properties.farg_namn ? String(af.properties.farg_namn) : null;
+        const spec = resolveFillColor(farg, bet, currentConfig.profileId);
+        traceRings(polys);
+        ctx.fillStyle = spec.hexFill;
+        ctx.globalAlpha = 0.58;
+        ctx.fill('evenodd');
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = '#57534E';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
+
+      ctx.save();
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = '#5a3a28';
+      ctx.lineWidth = 0.8;
+      for (const ef of proj.layers.egenskapsomrade) {
+        const polys = extractPolygons2D(ef.geometry);
+        if (polys.length === 0) continue;
+        traceRings(polys);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.strokeStyle = '#2b1a12';
+      ctx.lineWidth = 1.6;
+      for (const pf of proj.layers.planomrade) {
+        const polys = extractPolygons2D(pf.geometry);
+        if (polys.length === 0) continue;
+        traceRings(polys);
+        ctx.stroke();
+      }
+
+      const activeId = getActiveLine().id;
+      for (const line of currentSectionLines) {
+        if (line.id === activeId) continue;
+        const [ax, ay] = toPx(line.a[0], line.a[1]);
+        const [bx, by] = toPx(line.b[0], line.b[1]);
+        ctx.save();
+        ctx.strokeStyle = '#78716C';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([6, 3, 2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const activeLine = getActiveLine();
+      const [ax, ay] = toPx(activeLine.a[0], activeLine.a[1]);
+      const [bx, by] = toPx(activeLine.b[0], activeLine.b[1]);
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len = Math.hypot(dx, dy);
+
+      ctx.save();
+      ctx.strokeStyle = '#B91C1C';
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([8, 3, 2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      ctx.restore();
+
+      if (len >= 2) {
+        const ux = dx / len;
+        const uy = dy / len;
+        const dirSign = activeLine.flip ? 1 : -1;
+        const vx = -uy * dirSign;
+        const vy = ux * dirSign;
+        ctx.strokeStyle = '#B91C1C';
+        ctx.fillStyle = '#B91C1C';
+        ctx.lineWidth = 1.5;
+        for (const [px, py] of [
+          [ax, ay],
+          [bx, by],
+        ] as const) {
+          const tipX = px + vx * 12;
+          const tipY = py + vy * 12;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(tipX, tipY);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(tipX, tipY);
+          ctx.lineTo(tipX - vx * 5 + ux * 3, tipY - vy * 5 + uy * 3);
+          ctx.lineTo(tipX - vx * 5 - ux * 3, tipY - vy * 5 - uy * 3);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      const parts = activeLine.label.split(/[–—-]/).map((s) => s.trim()).filter(Boolean);
+      const lblA = activeLine.flip ? (parts[1] ?? "A'") : (parts[0] ?? 'A');
+      const lblB = activeLine.flip ? (parts[0] ?? 'A') : (parts[1] ?? "A'");
+
+      for (const [px, py, lbl, isDrag] of [
+        [ax, ay, lblA, draggingEndpoint === 'a'],
+        [bx, by, lblB, draggingEndpoint === 'b'],
+      ] as const) {
+        ctx.fillStyle = isDrag ? '#B91C1C' : '#FFFFFF';
+        ctx.strokeStyle = '#B91C1C';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.arc(px, py, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = 'bold 11px Arimo, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(px - 9, py - 21, 18, 13);
+        ctx.fillStyle = '#B91C1C';
+        ctx.fillText(lbl, px, py - 14.5);
+      }
+
+      if (isDrawingNew && drawStartWorld) {
+        const [sx, sy] = toPx(drawStartWorld[0], drawStartWorld[1]);
+        ctx.fillStyle = '#9a4a2c';
+        ctx.beginPath();
+        ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+        ctx.fill();
+        if (hoverWorld) {
+          const [hx, hy] = toPx(hoverWorld[0], hoverWorld[1]);
+          ctx.save();
+          ctx.strokeStyle = '#9a4a2c';
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([5, 3]);
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(hx, hy);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      ctx.restore();
+    }
+
+    function renderPanelSectionList(): void {
+      secListEl.replaceChildren();
+      const activeId = getActiveLine().id;
+      for (const line of currentSectionLines) {
+        const row = document.createElement('div');
+        row.className = 'pv-rita-legend-row';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = line.id === activeId ? 'pv-sektion-item is-active' : 'pv-sektion-item';
+        btn.style.flex = '1 1 auto';
+        btn.setAttribute('data-testid', `sektion-list-item-${line.id}`);
+        const lenM = Math.hypot(line.b[0] - line.a[0], line.b[1] - line.a[1]);
+        const titleSpan = document.createElement('span');
+        titleSpan.textContent = line.label;
+        const metaSpan = document.createElement('span');
+        metaSpan.className = 'pv-sektion-item-meta';
+        metaSpan.textContent = `${formatera(lenM, 0)} m`;
+        btn.append(titleSpan, metaSpan);
+        btn.addEventListener('click', () => {
+          currentActiveSectionId = line.id;
+          commitLines();
+          syncControlsFromActiveLine();
+          redrawSection();
+          redrawKeymap();
+          renderPanelSectionList();
+        });
+        row.appendChild(btn);
+
+        if (currentSectionLines.length > 1) {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'pv-btn pv-btn-sm';
+          delBtn.setAttribute('aria-label', `Ta bort sektion ${line.label}`);
+          delBtn.setAttribute('data-testid', `sektion-delete-${line.id}`);
+          delBtn.appendChild(makeIcon(X));
+          delBtn.addEventListener('click', () => {
+            currentSectionLines = currentSectionLines.filter((l) => l.id !== line.id);
+            if (currentActiveSectionId === line.id) {
+              currentActiveSectionId = currentSectionLines[0]?.id ?? null;
+            }
+            commitLines();
+            syncControlsFromActiveLine();
+            redrawSection();
+            redrawKeymap();
+            renderPanelSectionList();
+          });
+          row.appendChild(delBtn);
+        }
+        secListEl.appendChild(row);
+      }
+    }
+
+    const clientToKeymapPx = (clientX: number, clientY: number): [number, number] => {
+      const rect = kmCanvas.getBoundingClientRect();
+      return [clientX - rect.left, clientY - rect.top];
+    };
+
+    kmCanvas.addEventListener(
+      'pointerdown',
+      (ev) => {
+        if (ev.button !== 0) return;
+        const cssW = Math.max(240, kmCanvas.clientWidth || 300);
+        const cssH = Math.max(180, kmCanvas.clientHeight || 240);
+        const [px, py] = clientToKeymapPx(ev.clientX, ev.clientY);
+        const { toPx, toWorld } = getKeymapTransform(cssW, cssH);
+        const worldPt = toWorld(px, py);
+
+        if (isDrawingNew) {
+          if (!drawStartWorld) {
+            drawStartWorld = worldPt;
+            hoverWorld = worldPt;
+            redrawKeymap();
+          } else {
+            const distM = Math.hypot(worldPt[0] - drawStartWorld[0], worldPt[1] - drawStartWorld[1]);
+            if (distM >= 2.0) {
+              const { id, label } = nextSectionLabel(currentSectionLines);
+              const cur = getActiveLine();
+              const newLine: SectionLineDef = {
+                id,
+                label,
+                a: [drawStartWorld[0], drawStartWorld[1]],
+                b: [worldPt[0], worldPt[1]],
+                flip: false,
+                mode: cur.mode ?? 'combined',
+                verticalScale: cur.verticalScale ?? 1,
+                enabled: true,
+              };
+              currentSectionLines = [...currentSectionLines, newLine];
+              currentActiveSectionId = id;
+              isDrawingNew = false;
+              drawStartWorld = null;
+              hoverWorld = null;
+              commitLines();
+              syncDrawModeUi();
+              syncControlsFromActiveLine();
+              redrawSection();
+              redrawKeymap();
+              renderPanelSectionList();
+            }
+          }
+          return;
+        }
+
+        const activeLine = getActiveLine();
+        const [ax, ay] = toPx(activeLine.a[0], activeLine.a[1]);
+        const [bx, by] = toPx(activeLine.b[0], activeLine.b[1]);
+        const distA = Math.hypot(px - ax, py - ay);
+        const distB = Math.hypot(px - bx, py - by);
+        if (distA <= 14 || distB <= 14) {
+          draggingEndpoint = distA <= distB ? 'a' : 'b';
+          syncDrawModeUi();
+          kmCanvas.setPointerCapture(ev.pointerId);
+          redrawKeymap();
+        }
+      },
+      { signal },
+    );
+
+    kmCanvas.addEventListener(
+      'pointermove',
+      (ev) => {
+        const cssW = Math.max(240, kmCanvas.clientWidth || 300);
+        const cssH = Math.max(180, kmCanvas.clientHeight || 240);
+        const [px, py] = clientToKeymapPx(ev.clientX, ev.clientY);
+        const { toWorld } = getKeymapTransform(cssW, cssH);
+        const worldPt = toWorld(px, py);
+
+        if (isDrawingNew && drawStartWorld) {
+          hoverWorld = worldPt;
+          redrawKeymap();
+          return;
+        }
+        if (draggingEndpoint) {
+          const patch: Partial<SectionLineDef> =
+            draggingEndpoint === 'a' ? { a: worldPt } : { b: worldPt };
+          updateActiveLine(patch, false);
+        }
+      },
+      { signal },
+    );
+
+    const endKeymapDrag = (ev: PointerEvent): void => {
+      if (!draggingEndpoint) return;
+      draggingEndpoint = null;
+      if (kmCanvas.hasPointerCapture(ev.pointerId)) {
+        kmCanvas.releasePointerCapture(ev.pointerId);
+      }
+      commitLines();
+      syncDrawModeUi();
+      redrawKeymap();
+    };
+    kmCanvas.addEventListener('pointerup', endKeymapDrag, { signal });
+    kmCanvas.addEventListener('pointercancel', endKeymapDrag, { signal });
+
+    syncDrawModeUi();
+    syncControlsFromActiveLine();
+    renderPanelSectionList();
+
+    resizeHandler = () => {
+      if (activeTab === 'sektioner') {
+        redrawKeymap();
+      }
+    };
+    window.addEventListener('resize', resizeHandler);
+
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      void lastProfile;
+      redrawSection();
+      redrawKeymap();
+    });
   };
 
   renderActiveTab();
 
   return () => {
+    disposed = true;
     disposeActiveSubView();
   };
 }

@@ -22,6 +22,7 @@ import {
   computePolarOrOrthoSnap,
   computeSmartGuideSnap,
   DEFAULT_MAGIC_FILL_GAP_TOL_M,
+  deleteSelectionWithCleanup,
   dist2D,
   ensureClosedRing,
   extractPolylinesFromCadFeatures,
@@ -57,6 +58,7 @@ import {
   type EngineFeature,
   type FaceLayerName,
   type FeatureProperties,
+  type GraphSelectionTarget,
   type MagicFillCommitResult,
   type MagicFillPreviewResult,
   type MeasureResult,
@@ -81,8 +83,11 @@ export type CadTool =
   | 'anvandningsgrans'
   | 'egenskapsgrans'
   | 'sekundar_egenskapsgrans'
+  | 'administrativ_grans'
   | 'egenskapslinje'
   | 'egenskapspunkt'
+  | 'illustration_linje'
+  | 'illustration_text'
   | 'arc_3pt'
   | 'pick_cad'
   | 'magic_fill'
@@ -122,8 +127,11 @@ export const CAD_TOOL_LABELS_SV: Readonly<Record<CadTool, string>> = {
   anvandningsgrans: 'Användningsgräns',
   egenskapsgrans: 'Egenskapsgräns',
   sekundar_egenskapsgrans: 'Sekundär egenskapsgräns',
+  administrativ_grans: 'Administrativ gräns',
   egenskapslinje: 'Egenskapslinje',
   egenskapspunkt: 'Egenskapspunkt',
+  illustration_linje: 'Illustrationslinje',
+  illustration_text: 'Illustrationstext',
   arc_3pt: '3-punktsbåge / Cirkel',
   pick_cad: 'Hämta från CAD',
   magic_fill: 'Fyll yta',
@@ -146,13 +154,17 @@ export const CAD_TOOL_LABELS_SV: Readonly<Record<CadTool, string>> = {
 };
 
 export const CAD_TOOL_HINTS_SV: Readonly<Record<CadTool, string>> = {
-  select: 'Markera yta, linje eller punkt (dra för panorering, Alt+dra kopierar, Ctrl+klick redigerar hörn).',
+  select:
+    'Markera: Klick/box (V→H blå hel inuti, H→V grön streckad korsande), Shift+klick, Backspace/Del raderar. Panorera med Space+dra / mittenknapp / högerdra.',
   planomradesgrans: 'Plangräns: Klicka hörn runt planområdet — klicka på startpunkten eller tryck Enter för att sluta och skapa planområdet.',
   anvandningsgrans: 'Användningsgräns: Klicka hörn, slutför med Enter eller klicka startpunkten. Välj sedan en användning i teckenförklaringen och klicka i ytorna.',
   egenskapsgrans: 'Egenskapsgräns: Klicka hörn för att avgränsa prickmark/höjd/egenskap — slutför med Enter eller klicka startpunkten.',
   sekundar_egenskapsgrans: 'Sekundär egenskapsgräns (+): Klicka hörn och slutför med Enter eller dubbelklick.',
-  egenskapslinje: 'Egenskapslinje: Klicka brytpunkter och avsluta med Enter eller dubbelklick.',
+  administrativ_grans: 'Administrativ gräns (— ·· —): Klicka brytpunkter och slutför med Enter eller dubbelklick.',
+  egenskapslinje: 'Egenskapslinje: Klicka brytpunkter och avsluta med Enter eller dubbelklick (kan staplas på samma linje).',
   egenskapspunkt: 'Egenskapspunkt: Klicka på kartan för att placera en punktbestämmelse (t.ex. markhöjd).',
+  illustration_linje: 'Illustrationslinje (icke-juridisk): Klicka brytpunkter och avsluta med Enter eller dubbelklick. Exkluderas från NGP.',
+  illustration_text: 'Illustrationstext (icke-juridisk): Klicka på kartan för att skriva och placera text. Exkluderas från NGP.',
   arc_3pt: '3-punktsbåge / Cirkel: Klicka startpunkt, mittpunkt på bågen och slutpunkt (eller centrum + radie för cirkel).',
   pick_cad: 'Hämta från CAD: Peka på en linje eller yta i grundkartan / CAD-underlaget och klicka för att hämta den till plankartan.',
   magic_fill: 'Fyll yta: Klicka inuti en sluten yta mellan gränslinjer — välj sedan bestämmelse till höger.',
@@ -222,7 +234,32 @@ export type CadSelection =
   | { readonly kind: 'edge'; readonly id: string }
   | { readonly kind: 'node'; readonly id: string }
   | { readonly kind: 'point'; readonly id: string }
-  | { readonly kind: 'admin'; readonly id: string };
+  | { readonly kind: 'admin'; readonly id: string }
+  | { readonly kind: 'illustration_linje'; readonly id: string };
+
+export interface HoveredDeleteTarget {
+  readonly sel: CadSelection;
+  readonly label: string;
+  readonly rings?: readonly (readonly Coord2D[])[];
+  readonly lines?: readonly (readonly Coord2D[])[];
+  readonly points?: readonly Coord2D[];
+}
+
+export interface SelectionSummary {
+  readonly count: number;
+  readonly faces: number;
+  readonly edges: number;
+  readonly points: number;
+  readonly lines: number;
+  readonly admins: number;
+  readonly text: string;
+}
+
+export interface IllustrationTextConfig {
+  readonly text: string;
+  readonly fontSizePt: number;
+  readonly rotationDeg: number;
+}
 
 export interface HistoryEntry {
   readonly label: string;
@@ -274,6 +311,9 @@ export interface DrawDraftState {
   readonly stampInspection: CellInspectionResult | null;
   readonly cadPickPreview: CadPickHit | null;
   readonly hoveredEdgeForLineAttach: readonly Coord2D[] | null;
+  readonly hoveredDeleteTarget: HoveredDeleteTarget | null;
+  readonly selectedIds: readonly string[];
+  readonly selectedItems: readonly CadSelection[];
   readonly activeLegendMeta: ActiveLegendMeta | null;
   readonly legendAreaMode: LegendAreaMode;
   readonly legendLineMode: LegendLineMode;
@@ -320,6 +360,12 @@ export class DrawController {
   private defaultFillProps: FeatureProperties = {};
   private defaultLineProps: FeatureProperties = {};
   private defaultPointProps: FeatureProperties = {};
+  private defaultAdminLineProps: FeatureProperties = {};
+  private illustrationTextConfig: IllustrationTextConfig = {
+    text: 'Illustrationstext',
+    fontSizePt: 11,
+    rotationDeg: 0,
+  };
   private fillOverClipsSameLayer = true;
   private activeLegendMeta: ActiveLegendMeta | null = null;
   private legendAreaMode: LegendAreaMode = 'stamp';
@@ -331,6 +377,7 @@ export class DrawController {
   private lastCadPickPreview: CadPickHit | null = null;
   private hoveredEdgeForLineAttach: Coord2D[] | null = null;
   private hoveredSelectSummary: string | null = null;
+  private hoveredDeleteTarget: HoveredDeleteTarget | null = null;
 
   private draftPoints: Coord2D[] = [];
   private cursorPoint: Coord2D | null = null;
@@ -374,8 +421,16 @@ export class DrawController {
     readonly beforeSnap: PlanarGraphSnapshot;
   } | null = null;
 
-  private selection: CadSelection | null = null;
+  private selectedItems: CadSelection[] = [];
   private statusMessage: { readonly kind: 'info' | 'err'; readonly text: string } | null = null;
+
+  private get selection(): CadSelection | null {
+    return this.selectedItems[this.selectedItems.length - 1] ?? null;
+  }
+
+  private set selection(sel: CadSelection | null) {
+    this.selectedItems = sel ? [sel] : [];
+  }
 
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
@@ -428,8 +483,109 @@ export class DrawController {
   // ---------------------------------------------------------------------------
 
   public setSelection(selection: CadSelection | null): void {
-    this.selection = selection;
+    this.selectedItems = selection ? [selection] : [];
     this.emit();
+  }
+
+  public setSelectedItems(items: readonly CadSelection[]): void {
+    const deduped: CadSelection[] = [];
+    const seen = new Set<string>();
+    for (const item of items) {
+      const key = `${item.kind}:${item.id}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        deduped.push(item);
+      }
+    }
+    this.selectedItems = deduped;
+    this.emit();
+  }
+
+  public toggleSelectionItem(item: CadSelection): void {
+    const key = `${item.kind}:${item.id}`;
+    const exists = this.selectedItems.some((s) => `${s.kind}:${s.id}` === key);
+    if (exists) {
+      this.selectedItems = this.selectedItems.filter((s) => `${s.kind}:${s.id}` !== key);
+    } else {
+      this.selectedItems = [...this.selectedItems, item];
+    }
+    this.emit();
+  }
+
+  public getSelectedItems(): readonly CadSelection[] {
+    return this.selectedItems;
+  }
+
+  public getSelectedIds(): readonly string[] {
+    return this.selectedItems.map((s) => s.id);
+  }
+
+  public getSelectionSummary(): SelectionSummary {
+    let faces = 0;
+    let edges = 0;
+    let points = 0;
+    let lines = 0;
+    let admins = 0;
+    for (const item of this.selectedItems) {
+      if (item.kind === 'face') {
+        if (this.graph.faces.has(item.id)) faces += 1;
+      } else if (item.kind === 'edge') {
+        if (this.graph.edges.has(item.id)) edges += 1;
+      } else if (item.kind === 'point') {
+        if (this.graph.points.has(item.id)) points += 1;
+      } else if (item.kind === 'illustration_linje') {
+        if (this.graph.getIllustrationLines().some((l) => l.id === item.id)) lines += 1;
+      } else if (item.kind === 'admin') {
+        if (this.graph.adminFeatures.has(item.id)) admins += 1;
+      }
+    }
+    const count = faces + edges + points + lines + admins;
+    const parts: string[] = [];
+    if (faces > 0) parts.push(`${faces} ${faces === 1 ? 'yta' : 'ytor'}`);
+    const totalLines = edges + lines;
+    if (totalLines > 0) parts.push(`${totalLines} ${totalLines === 1 ? 'linje' : 'linjer'}`);
+    if (points > 0) parts.push(`${points} ${points === 1 ? 'punkt' : 'punkter'}`);
+    if (admins > 0) parts.push(`${admins} admin`);
+    return {
+      count,
+      faces,
+      edges,
+      points,
+      lines,
+      admins,
+      text: parts.join(', '),
+    };
+  }
+
+  public selectAll(): number {
+    const all: CadSelection[] = [];
+    for (const f of this.graph.faces.values()) {
+      all.push({ kind: 'face', id: f.id });
+    }
+    for (const e of this.graph.edges.values()) {
+      all.push({ kind: 'edge', id: e.id });
+    }
+    for (const pt of this.graph.points.values()) {
+      all.push({ kind: 'point', id: pt.id });
+    }
+    for (const il of this.graph.getIllustrationLines()) {
+      all.push({ kind: 'illustration_linje', id: il.id });
+    }
+    for (const af of this.graph.adminFeatures.values()) {
+      if (af.geometry) {
+        all.push({ kind: 'admin', id: af.id });
+      }
+    }
+    this.selectedItems = all;
+    if (all.length > 0) {
+      const sum = this.getSelectionSummary();
+      this.statusMessage = {
+        kind: 'info',
+        text: `Markerade alla objekt (${sum.text || `${all.length} st`}).`,
+      };
+    }
+    this.emit();
+    return all.length;
   }
 
   public getTool(): CadTool {
@@ -648,7 +804,10 @@ export class DrawController {
           });
         }
       }
-      const roleLbl = CAD_TOOL_LABELS_SV[targetRole === 'illustration' ? 'egenskapsgrans' : targetRole];
+      const roleLbl =
+        targetRole === 'illustration'
+          ? CAD_TOOL_LABELS_SV.egenskapsgrans
+          : CAD_TOOL_LABELS_SV[targetRole];
       const truncNote = extracted.truncated
         ? ` (begränsat från ${extracted.totalFound} objekt för prestanda)`
         : '';
@@ -988,6 +1147,134 @@ export class DrawController {
     this.defaultPointProps = { ...props };
   }
 
+  public getDefaultAdminLineProps(): FeatureProperties {
+    return { ...this.defaultAdminLineProps };
+  }
+
+  public setDefaultAdminLineProps(props: FeatureProperties): void {
+    this.defaultAdminLineProps = { ...props };
+    this.emit();
+  }
+
+  public setEdgeAdminProps(edgeId: string, props: FeatureProperties): boolean {
+    const edge = this.graph.edges.get(edgeId);
+    if (!edge) return false;
+    return this.recordMutation('Koppla administrativ gräns', () => {
+      if (!edge.roles.includes('administrativ_grans')) {
+        edge.roles.push('administrativ_grans');
+      }
+      edge.properties = { ...edge.properties, ...props };
+      this.statusMessage = {
+        kind: 'info',
+        text: 'Administrativ gräns uppdaterad.',
+      };
+      return true;
+    });
+  }
+
+  public getIllustrationTextConfig(): IllustrationTextConfig {
+    return { ...this.illustrationTextConfig };
+  }
+
+  public setIllustrationTextConfig(patch: Partial<IllustrationTextConfig>): void {
+    this.illustrationTextConfig = {
+      text: patch.text !== undefined ? patch.text : this.illustrationTextConfig.text,
+      fontSizePt:
+        patch.fontSizePt !== undefined && Number.isFinite(patch.fontSizePt) && patch.fontSizePt > 0
+          ? patch.fontSizePt
+          : this.illustrationTextConfig.fontSizePt,
+      rotationDeg:
+        patch.rotationDeg !== undefined && Number.isFinite(patch.rotationDeg)
+          ? patch.rotationDeg
+          : this.illustrationTextConfig.rotationDeg,
+    };
+    this.emit();
+  }
+
+  public addIllustrationTextAt(
+    pt: Coord2D,
+    text = this.illustrationTextConfig.text,
+    fontSizePt = this.illustrationTextConfig.fontSizePt,
+    rotationDeg = this.illustrationTextConfig.rotationDeg,
+  ): string {
+    const cleanText = text.trim() || 'Text';
+    let createdId = '';
+    this.recordMutation('Lägg till illustrationstext', () => {
+      createdId = this.graph.addPointFeature('illustration_punkt', pt[0], pt[1], {
+        objekt_uuid: this.freshFeatureProps({ seed: 1 })['objekt_uuid'] ?? null,
+        typ: 'illustration_text',
+        label: cleanText,
+        radius_m: fontSizePt,
+        font_size_pt: fontSizePt,
+        rotation_deg: rotationDeg,
+      });
+      this.selection = { kind: 'point', id: createdId };
+      this.statusMessage = { kind: 'info', text: `Illustrationstext «${cleanText}» placerad.` };
+      return Boolean(createdId);
+    });
+    return createdId;
+  }
+
+  public updateIllustrationTextPoint(
+    pointId: string,
+    patch: Partial<IllustrationTextConfig>,
+  ): boolean {
+    const pt = this.graph.points.get(pointId);
+    if (!pt || pt.layer !== 'illustration_punkt') return false;
+    return this.recordMutation('Uppdatera illustrationstext', () => {
+      if (patch.text !== undefined) {
+        pt.properties['label'] = patch.text.trim() || 'Text';
+      }
+      if (patch.fontSizePt !== undefined && Number.isFinite(patch.fontSizePt) && patch.fontSizePt > 0) {
+        pt.properties['font_size_pt'] = patch.fontSizePt;
+        pt.properties['radius_m'] = patch.fontSizePt;
+      }
+      if (patch.rotationDeg !== undefined && Number.isFinite(patch.rotationDeg)) {
+        pt.properties['rotation_deg'] = patch.rotationDeg;
+      }
+      this.statusMessage = { kind: 'info', text: 'Illustrationstext uppdaterad.' };
+      return true;
+    });
+  }
+
+  public movePointInHistory(pointId: string, newX: number, newY: number, label = 'Flytta punkt'): boolean {
+    const pt = this.graph.points.get(pointId);
+    if (!pt) return false;
+    return this.recordMutation(label, () => this.graph.movePointFeature(pointId, newX, newY));
+  }
+
+  public hitTestIllustrationText(rawPt: Coord2D, tolM: number): string | null {
+    let bestId: string | null = null;
+    let bestD = tolM * 1.6;
+    for (const p of this.graph.points.values()) {
+      if (p.layer !== 'illustration_punkt') continue;
+      if (String(p.properties['typ'] ?? '').toLowerCase() !== 'illustration_text') continue;
+      const d = dist2D(rawPt[0], rawPt[1], p.x, p.y);
+      if (d <= bestD) {
+        bestD = d;
+        bestId = p.id;
+      }
+    }
+    return bestId;
+  }
+
+  public removeEdgeLineProvisionAt(edgeId: string, index: number): boolean {
+    const edge = this.graph.edges.get(edgeId);
+    if (!edge) return false;
+    const list = this.graph.getEdgeLineProvisions(edgeId);
+    if (index < 0 || index >= list.length) return false;
+    const targetProps = list[index];
+    return this.recordMutation('Ta bort egenskapslinje-bestämmelse', () => {
+      const res = this.graph.toggleEdgeLineProvision(edgeId, targetProps);
+      if (res.edgeDeleted) {
+        this.selectedItems = this.selectedItems.filter(
+          (s) => !(s.kind === 'edge' && s.id === edgeId),
+        );
+      }
+      return true;
+    });
+  }
+
   private freshFeatureProps(template: FeatureProperties): FeatureProperties {
     if (Object.keys(template).length === 0) return {};
     const out: FeatureProperties = { ...template };
@@ -1044,6 +1331,9 @@ export class DrawController {
       stampInspection: this.lastStampInspection,
       cadPickPreview: this.lastCadPickPreview,
       hoveredEdgeForLineAttach: this.hoveredEdgeForLineAttach,
+      hoveredDeleteTarget: this.hoveredDeleteTarget,
+      selectedIds: this.selectedItems.map((s) => s.id),
+      selectedItems: this.selectedItems,
       activeLegendMeta: this.activeLegendMeta,
       legendAreaMode: this.legendAreaMode,
       legendLineMode: this.legendLineMode,
@@ -1432,6 +1722,8 @@ export class DrawController {
       this.hoveredEdgeForLineAttach
     ) {
       extraLabel = `Klicka på gränslinjen för ${this.activeLegendMeta.title}`;
+    } else if (this.tool === 'delete' && this.hoveredDeleteTarget) {
+      extraLabel = this.hoveredDeleteTarget.label;
     } else if (this.tool === 'select' && this.hoveredSelectSummary) {
       extraLabel = this.hoveredSelectSummary;
     }
@@ -1502,11 +1794,23 @@ export class DrawController {
       if (edgeHit) {
         const edge = this.graph.edges.get(edgeHit.edgeId);
         if (edge && edge.roles.includes('egenskapslinje')) {
+          const provs = this.graph.getEdgeLineProvisions(edge.id);
+          for (const pr of provs) {
+            pushPart(
+              formatPart(
+                String(pr['beteckning'] ?? ''),
+                String(pr['symbol_typ'] ?? ''),
+                String(pr['formulering'] ?? ''),
+                maxFormLen,
+              ),
+            );
+          }
+        } else if (edge && edge.roles.includes('administrativ_grans')) {
           pushPart(
             formatPart(
               String(edge.properties['beteckning'] ?? ''),
-              String(edge.properties['symbol_typ'] ?? ''),
-              String(edge.properties['formulering'] ?? ''),
+              '',
+              String(edge.properties['anteckning'] ?? edge.properties['formulering'] ?? 'Administrativ gräns'),
               maxFormLen,
             ),
           );
@@ -1653,6 +1957,124 @@ export class DrawController {
     };
   }
 
+  private hitTestIllustrationLine(pt: Coord2D, tolM: number): string | null {
+    let bestId: string | null = null;
+    let bestD = tolM;
+    for (const il of this.graph.getIllustrationLines()) {
+      for (let i = 0; i < il.coords.length - 1; i++) {
+        const p = pointToSegmentDist(
+          pt[0],
+          pt[1],
+          il.coords[i][0],
+          il.coords[i][1],
+          il.coords[i + 1][0],
+          il.coords[i + 1][1],
+        );
+        if (p.dist <= bestD) {
+          bestD = p.dist;
+          bestId = il.id;
+        }
+      }
+    }
+    return bestId;
+  }
+
+  private resolveDeleteTargetAt(rawPt: Coord2D, pickTolM: number): HoveredDeleteTarget | null {
+    const ptId = this.hitTestPoint(rawPt, pickTolM);
+    if (ptId) {
+      const pt = this.graph.points.get(ptId);
+      if (pt) {
+        const isIllText =
+          pt.layer === 'illustration_punkt' &&
+          String(pt.properties['typ'] ?? '').toLowerCase() === 'illustration_text';
+        const ptName = isIllText
+          ? `Illustrationstext «${String(pt.properties['label'] ?? '')}»`
+          : String(pt.properties['beteckning'] ?? '').trim() ||
+            formatSymbolTypLabelSv(String(pt.properties['symbol_typ'] ?? '')) ||
+            'Egenskapspunkt';
+        return {
+          sel: { kind: 'point', id: ptId },
+          label: `Ta bort: ${ptName}`,
+          points: [[pt.x, pt.y]],
+        };
+      }
+    }
+
+    const illLineId = this.hitTestIllustrationLine(rawPt, pickTolM);
+    if (illLineId) {
+      const line = this.graph.getIllustrationLines().find((l) => l.id === illLineId);
+      if (line) {
+        return {
+          sel: { kind: 'illustration_linje', id: illLineId },
+          label: 'Ta bort: Illustrationslinje',
+          lines: [line.coords],
+        };
+      }
+    }
+
+    const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+    if (edgeHit) {
+      const edge = this.graph.edges.get(edgeHit.edgeId);
+      const poly = this.graph.getEdgePolyline(edgeHit.edgeId);
+      if (edge && poly.length >= 2) {
+        let edgeName = 'Egenskapsgräns';
+        if (edge.roles.includes('egenskapslinje')) {
+          const provs = this.graph.getEdgeLineProvisions(edge.id);
+          const names = provs
+            .map(
+              (pr) =>
+                String(pr['beteckning'] ?? '').trim() ||
+                formatSymbolTypLabelSv(String(pr['symbol_typ'] ?? '')),
+            )
+            .filter(Boolean);
+          edgeName = names.length > 0 ? names.join(' + ') : 'Egenskapslinje';
+        } else if (edge.roles.includes('administrativ_grans')) {
+          edgeName = 'Administrativ gräns';
+        } else if (edge.roles.includes('sekundar_egenskapsgrans')) {
+          edgeName = 'Sekundär egenskapsgräns';
+        } else if (edge.roles.includes('planomradesgrans')) {
+          edgeName = 'Plangräns';
+        } else if (edge.roles.includes('anvandningsgrans')) {
+          edgeName = 'Användningsgräns';
+        }
+        return {
+          sel: { kind: 'edge', id: edge.id },
+          label: `Ta bort: ${edgeName}`,
+          lines: [poly],
+        };
+      }
+    }
+
+    const faceId = this.hitTestFace(rawPt);
+    if (faceId) {
+      const face = this.graph.faces.get(faceId);
+      if (face) {
+        let faceName = 'Yta';
+        if (face.layer === 'anvandningsomrade') {
+          const bet =
+            String(face.properties['kombinerad_beteckning'] ?? '').trim() ||
+            String(face.properties['primar_beteckning'] ?? '').trim();
+          faceName = bet ? `Yta ${bet}` : 'Användningsyta';
+        } else if (face.layer === 'egenskapsomrade') {
+          const sym = formatSymbolTypLabelSv(String(face.properties['symbol_typ'] ?? ''));
+          const bet = String(face.properties['beteckning'] ?? '').trim();
+          faceName = sym || bet || 'Egenskapsyta';
+        } else if (face.layer === 'planomrade') {
+          faceName = 'Planområde';
+        } else if (face.layer === 'illustration_yta') {
+          faceName = 'Illustrationsyta';
+        }
+        return {
+          sel: { kind: 'face', id: face.id },
+          label: `Ta bort: ${faceName}`,
+          rings: [face.outer, ...face.holes],
+        };
+      }
+    }
+
+    return null;
+  }
+
   private hitTestFace(pt: Coord2D, preferredLayer?: FaceLayerName): string | null {
     const order: FaceLayerName[] = preferredLayer
       ? [preferredLayer, 'egenskapsomrade', 'anvandningsomrade', 'planomrade', 'illustration_yta']
@@ -1782,9 +2204,13 @@ export class DrawController {
     this.lastCadPickPreview = null;
     this.hoveredEdgeForLineAttach = null;
     this.hoveredSelectSummary = null;
+    this.hoveredDeleteTarget = null;
     if (this.tool === 'select') {
       const pickTolM = this.pickToleranceM(meterPerPx, modifiers);
       this.hoveredSelectSummary = this.inspectHoveredObjectsForSelect(rawPt, pickTolM);
+    } else if (this.tool === 'delete') {
+      const pickTolM = this.pickToleranceM(meterPerPx, modifiers);
+      this.hoveredDeleteTarget = this.resolveDeleteTargetAt(rawPt, pickTolM);
     } else if (this.tool === 'pick_cad') {
       const pickTolM = this.pickToleranceM(meterPerPx, modifiers) * 1.4;
       this.lastCadPickPreview = findNearestCadFeature(this.grundkartaFeatures, rawPt, pickTolM);
@@ -1969,27 +2395,39 @@ export class DrawController {
       }
 
       this.statusMessage = null;
+      let hit: CadSelection | null = null;
       const ptHit = this.hitTestPoint(rawPt, pickTolM);
       if (ptHit) {
-        this.selection = { kind: 'point', id: ptHit };
-        this.emit();
-        return;
+        hit = { kind: 'point', id: ptHit };
+      } else {
+        const nodeHit = this.hitTestNode(rawPt, pickTolM);
+        if (nodeHit) {
+          hit = { kind: 'node', id: nodeHit };
+        } else {
+          const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+          if (edgeHit) {
+            hit = { kind: 'edge', id: edgeHit.edgeId };
+          } else {
+            const illLineHit = this.hitTestIllustrationLine(rawPt, pickTolM);
+            if (illLineHit) {
+              hit = { kind: 'illustration_linje', id: illLineHit };
+            } else {
+              const faceHit = this.hitTestFace(rawPt);
+              if (faceHit) hit = { kind: 'face', id: faceHit };
+            }
+          }
+        }
       }
-      const nodeHit = this.hitTestNode(rawPt, pickTolM);
-      if (nodeHit) {
-        this.selection = { kind: 'node', id: nodeHit };
+      if (modifiers?.shift) {
+        if (hit) {
+          this.toggleSelectionItem(hit);
+        } else {
+          this.emit();
+        }
+      } else {
+        this.selectedItems = hit ? [hit] : [];
         this.emit();
-        return;
       }
-      const edgeHit = this.hitTestEdge(rawPt, pickTolM);
-      if (edgeHit) {
-        this.selection = { kind: 'edge', id: edgeHit.edgeId };
-        this.emit();
-        return;
-      }
-      const faceHit = this.hitTestFace(rawPt);
-      this.selection = faceHit ? { kind: 'face', id: faceHit } : null;
-      this.emit();
       return;
     }
 
@@ -2077,52 +2515,37 @@ export class DrawController {
       const edge = this.graph.edges.get(edgeHit.edgeId);
       if (edge) {
         const meta = this.activeLegendMeta;
-        const alreadySame =
-          edge.roles.includes('egenskapslinje') &&
-          String(edge.properties['katalog_uuid'] ?? '') ===
-            String(this.defaultLineProps['katalog_uuid'] ?? '') &&
-          String(edge.properties['formulering'] ?? '') ===
-            String(this.defaultLineProps['formulering'] ?? '');
-        this.recordMutation(
-          alreadySame ? `Ta bort ${meta.title} från linje` : `Sätt ${meta.title} på linje`,
-          () => {
-            if (alreadySame) {
-              const remainingRoles = edge.roles.filter((r) => r !== 'egenskapslinje');
-              let usedByFace = false;
-              for (const f of this.graph.faces.values()) {
-                if (f.edgeIds.includes(edge.id)) {
-                  usedByFace = true;
-                  break;
-                }
-              }
-              if (remainingRoles.length === 0 && !usedByFace) {
-                this.graph.deleteEdge(edge.id);
-                if (this.selection?.kind === 'edge' && this.selection.id === edge.id) {
-                  this.selection = null;
-                }
-              } else {
-                edge.roles = remainingRoles;
-                edge.properties = {};
-              }
-              this.statusMessage = {
-                kind: 'info',
-                text: `Tog bort ${meta.title} från gränslinjen.`,
-              };
-              return true;
-            }
-            const fresh = this.freshFeatureProps(this.defaultLineProps);
-            edge.properties = { ...edge.properties, ...fresh };
-            if (!edge.roles.includes('egenskapslinje')) {
-              edge.roles.push('egenskapslinje');
-            }
+        const fresh = this.freshFeatureProps(this.defaultLineProps);
+        this.recordMutation(`Uppdatera ${meta.title} på linje`, () => {
+          const resToggle = this.graph.toggleEdgeLineProvision(edge.id, fresh);
+          if (resToggle.edgeDeleted) {
+            this.selectedItems = this.selectedItems.filter(
+              (s) => !(s.kind === 'edge' && s.id === edge.id),
+            );
+            this.statusMessage = {
+              kind: 'info',
+              text: `Tog bort ${meta.title} från gränslinjen.`,
+            };
+          } else if (resToggle.action === 'removed') {
+            this.statusMessage = {
+              kind: 'info',
+              text:
+                resToggle.remainingCount > 0
+                  ? `Tog bort ${meta.title} (${resToggle.remainingCount} kvar på linjen).`
+                  : `Tog bort ${meta.title} från gränslinjen.`,
+            };
+          } else {
             this.selection = { kind: 'edge', id: edge.id };
             this.statusMessage = {
               kind: 'info',
-              text: `Satte ${meta.title} längs gränslinjen.`,
+              text:
+                resToggle.remainingCount > 1
+                  ? `Lade till ${meta.title} längs gränslinjen (${resToggle.remainingCount} st kombinerade).`
+                  : `Satte ${meta.title} längs gränslinjen.`,
             };
-            return true;
-          },
-        );
+          }
+          return true;
+        });
       }
       return;
     }
@@ -2132,10 +2555,13 @@ export class DrawController {
       this.tool === 'anvandningsgrans' ||
       this.tool === 'egenskapsgrans' ||
       this.tool === 'sekundar_egenskapsgrans' ||
-      this.tool === 'egenskapslinje'
+      this.tool === 'administrativ_grans' ||
+      this.tool === 'egenskapslinje' ||
+      this.tool === 'illustration_linje'
     ) {
       const canCloseLoop =
         this.tool !== 'egenskapslinje' &&
+        this.tool !== 'illustration_linje' &&
         this.draftPoints.length >= 3 &&
         dist2D(pt[0], pt[1], this.draftPoints[0][0], this.draftPoints[0][1]) <= pickTolM;
       if (canCloseLoop) {
@@ -2147,7 +2573,7 @@ export class DrawController {
       return;
     }
 
-    // 3. Point placement
+    // 3. Point placement & illustration text
     if (this.tool === 'egenskapspunkt') {
       this.recordMutation('Lägg till punktbestämmelse', () => {
         const id = this.graph.addPointFeature(
@@ -2160,6 +2586,11 @@ export class DrawController {
         this.statusMessage = { kind: 'info', text: 'Egenskapspunkt placerad.' };
         return true;
       });
+      return;
+    }
+
+    if (this.tool === 'illustration_text') {
+      this.addIllustrationTextAt(pt);
       return;
     }
 
@@ -2858,32 +3289,26 @@ export class DrawController {
       }
     }
 
-    // 20. Delete
+    // 20. Delete (uses deleteSelectionWithCleanup for orphan edge cleanup)
     if (this.tool === 'delete') {
-      const ptId = this.hitTestPoint(rawPt, pickTolM);
-      if (ptId) {
-        this.recordMutation('Ta bort punkt', () => {
-          const ok = this.graph.deletePointFeature(ptId);
-          if (ok) this.statusMessage = { kind: 'info', text: 'Punkt borttagen.' };
-          return ok;
-        });
-        return;
-      }
-      const edgeHit = this.hitTestEdge(rawPt, pickTolM);
-      if (edgeHit) {
-        this.recordMutation('Ta bort linje', () => {
-          const ok = this.graph.deleteEdge(edgeHit.edgeId);
-          if (ok) this.statusMessage = { kind: 'info', text: 'Linje borttagen.' };
-          return ok;
-        });
-        return;
-      }
-      const faceId = this.hitTestFace(rawPt);
-      if (faceId) {
-        this.recordMutation('Ta bort yta', () => {
-          const ok = this.graph.deleteFace(faceId);
-          if (ok) this.statusMessage = { kind: 'info', text: 'Yta borttagen.' };
-          return ok;
+      const target = this.resolveDeleteTargetAt(rawPt, pickTolM);
+      if (target) {
+        this.hoveredDeleteTarget = null;
+        this.recordMutation(target.label, () => {
+          const resDel = deleteSelectionWithCleanup(this.graph, [target.sel as GraphSelectionTarget]);
+          if (resDel.deletedCount > 0) {
+            this.selectedItems = this.selectedItems.filter(
+              (s) => !(s.kind === target.sel.kind && s.id === target.sel.id),
+            );
+            this.statusMessage = {
+              kind: 'info',
+              text:
+                resDel.removedEdgeIds.length > 0
+                  ? `${target.label.replace(/^Ta bort:\s*/, '')} borttagen (${resDel.removedEdgeIds.length} överblivna gränser städade).`
+                  : `${target.label.replace(/^Ta bort:\s*/, '')} borttagen.`,
+            };
+          }
+          return resDel.deletedCount > 0;
         });
         return;
       }
@@ -3066,7 +3491,9 @@ export class DrawController {
       this.tool === 'anvandningsgrans' ||
       this.tool === 'egenskapsgrans' ||
       this.tool === 'sekundar_egenskapsgrans' ||
+      this.tool === 'administrativ_grans' ||
       this.tool === 'egenskapslinje' ||
+      this.tool === 'illustration_linje' ||
       this.tool === 'split_area' ||
       this.tool === 'fill_over' ||
       this.tool === 'rect_3click' ||
@@ -3168,6 +3595,11 @@ export class DrawController {
       return { ok: true, message: parsed.description };
     }
 
+    if (this.tool === 'illustration_text') {
+      this.addIllustrationTextAt(parsed.point);
+      return { ok: true, message: parsed.description };
+    }
+
     this.statusMessage = { kind: 'info', text: parsed.description };
     this.emit();
     return { ok: true, message: parsed.description };
@@ -3226,13 +3658,19 @@ export class DrawController {
       (this.tool === 'anvandningsgrans' ||
         this.tool === 'egenskapsgrans' ||
         this.tool === 'sekundar_egenskapsgrans' ||
+        this.tool === 'administrativ_grans' ||
         this.tool === 'egenskapslinje') &&
       this.draftPoints.length >= 2
     ) {
       const pts = [...this.draftPoints];
       this.draftPoints = [];
       const role: BoundaryRole = this.tool;
-      const props = this.tool === 'egenskapslinje' ? this.freshFeatureProps(this.defaultLineProps) : {};
+      const props =
+        this.tool === 'egenskapslinje'
+          ? this.freshFeatureProps(this.defaultLineProps)
+          : this.tool === 'administrativ_grans'
+            ? this.freshFeatureProps(this.defaultAdminLineProps)
+            : {};
       const toolLabel = CAD_TOOL_LABELS_SV[this.tool];
       return this.recordMutation(`Rita ${toolLabel}`, () => {
         const ids = this.graph.addEdge(pts, [role], props, {
@@ -3246,10 +3684,28 @@ export class DrawController {
             text:
               this.tool === 'egenskapslinje'
                 ? 'Egenskapslinje ritad.'
-                : `${toolLabel} ritad — använd «Fyll yta» för att fylla slutna områden.`,
+                : this.tool === 'administrativ_grans'
+                  ? 'Administrativ gräns ritad.'
+                  : `${toolLabel} ritad — använd «Fyll yta» för att fylla slutna områden.`,
           };
         }
         return ids.length > 0;
+      });
+    }
+
+    if (this.tool === 'illustration_linje' && this.draftPoints.length >= 2) {
+      const pts = [...this.draftPoints];
+      this.draftPoints = [];
+      return this.recordMutation('Rita illustrationslinje', () => {
+        const id = this.graph.addIllustrationLine(pts);
+        if (id) {
+          this.selection = { kind: 'illustration_linje', id };
+          this.statusMessage = {
+            kind: 'info',
+            text: 'Illustrationslinje ritad (exkluderas från NGP).',
+          };
+        }
+        return Boolean(id);
       });
     }
 
@@ -3383,6 +3839,7 @@ export class DrawController {
       this.lastCadPickPreview !== null ||
       this.hoveredEdgeForLineAttach !== null ||
       this.hoveredSelectSummary !== null ||
+      this.hoveredDeleteTarget !== null ||
       this.lastRectPreview !== null ||
       this.lastOffsetPreview !== null ||
       this.lastArcPreview !== null;
@@ -3398,6 +3855,7 @@ export class DrawController {
     this.lastCadPickPreview = null;
     this.hoveredEdgeForLineAttach = null;
     this.hoveredSelectSummary = null;
+    this.hoveredDeleteTarget = null;
     this.lastRectPreview = null;
     this.lastOffsetPreview = null;
     this.lastArcPreview = null;
@@ -3433,6 +3891,7 @@ export class DrawController {
     this.lastCadPickPreview = null;
     this.hoveredEdgeForLineAttach = null;
     this.hoveredSelectSummary = null;
+    this.hoveredDeleteTarget = null;
     this.lastRectPreview = null;
     this.lastOffsetPreview = null;
     this.offsetSourceEdgeId = null;
@@ -3440,25 +3899,161 @@ export class DrawController {
     this.emit();
   }
 
-  public deleteSelected(): boolean {
-    if (!this.selection) return false;
-    const sel = this.selection;
-    this.selection = null;
-    if (sel.kind === 'face') {
-      return this.recordMutation('Ta bort yta', () => this.graph.deleteFace(sel.id));
+  private collectTargetsInBox(
+    cornerA: Coord2D,
+    cornerB: Coord2D,
+    mode: 'window' | 'crossing',
+    forDelete: boolean,
+  ): CadSelection[] {
+    const minX = Math.min(cornerA[0], cornerB[0]);
+    const minY = Math.min(cornerA[1], cornerB[1]);
+    const maxX = Math.max(cornerA[0], cornerB[0]);
+    const maxY = Math.max(cornerA[1], cornerB[1]);
+    const ptInBox = (p: Coord2D): boolean =>
+      p[0] >= minX && p[0] <= maxX && p[1] >= minY && p[1] <= maxY;
+    const segCrosses = (a: Coord2D, b: Coord2D): boolean => {
+      if (ptInBox(a) || ptInBox(b)) return true;
+      const segs: ReadonlyArray<readonly [Coord2D, Coord2D]> = [
+        [[minX, minY], [maxX, minY]],
+        [[maxX, minY], [maxX, maxY]],
+        [[maxX, maxY], [minX, maxY]],
+        [[minX, maxY], [minX, minY]],
+      ];
+      for (const [c, d] of segs) {
+        if (segmentsIntersect2D(a, b, c, d)) return true;
+      }
+      return false;
+    };
+    const polyMatches = (pts: readonly Coord2D[]): boolean => {
+      if (pts.length === 0) return false;
+      if (mode === 'window') return pts.every(ptInBox);
+      for (let i = 0; i < pts.length; i++) {
+        if (ptInBox(pts[i])) return true;
+        if (i < pts.length - 1 && segCrosses(pts[i], pts[i + 1])) return true;
+      }
+      return false;
+    };
+
+    const hits: CadSelection[] = [];
+    for (const pt of this.graph.points.values()) {
+      if (ptInBox([pt.x, pt.y])) {
+        hits.push({ kind: 'point', id: pt.id });
+      }
     }
-    if (sel.kind === 'edge') {
-      return this.recordMutation('Ta bort linje', () => this.graph.deleteEdge(sel.id));
+    for (const il of this.graph.getIllustrationLines()) {
+      if (polyMatches(il.coords)) {
+        hits.push({ kind: 'illustration_linje', id: il.id });
+      }
     }
-    if (sel.kind === 'point') {
-      return this.recordMutation('Ta bort punkt', () => this.graph.deletePointFeature(sel.id));
+    for (const edge of this.graph.edges.values()) {
+      const poly = this.graph.getEdgePolyline(edge.id);
+      if (polyMatches(poly)) {
+        hits.push({ kind: 'edge', id: edge.id });
+      }
     }
-    if (sel.kind === 'admin') {
-      return this.recordMutation('Ta bort administrativ bestämmelse', () =>
-        this.graph.deleteAdminFeature(sel.id),
+
+    const boxCenter: Coord2D = [0.5 * (minX + maxX), 0.5 * (minY + maxY)];
+    const hadNonFaceHits = hits.length > 0;
+    for (const face of this.graph.faces.values()) {
+      if (mode === 'window') {
+        if (face.outer.length > 0 && face.outer.every(ptInBox)) {
+          hits.push({ kind: 'face', id: face.id });
+        }
+        continue;
+      }
+      const borderTouched =
+        polyMatches(face.outer) || face.holes.some((h) => polyMatches(h));
+      if (borderTouched) {
+        hits.push({ kind: 'face', id: face.id });
+      } else if (
+        face.layer !== 'planomrade' &&
+        (!forDelete || !hadNonFaceHits) &&
+        pointInFace2D(boxCenter[0], boxCenter[1], face.outer, face.holes)
+      ) {
+        hits.push({ kind: 'face', id: face.id });
+      }
+    }
+    return hits;
+  }
+
+  public selectInBox(
+    cornerA: Coord2D,
+    cornerB: Coord2D,
+    mode: 'window' | 'crossing',
+    additive = false,
+  ): number {
+    const found = this.collectTargetsInBox(cornerA, cornerB, mode, false);
+    if (additive) {
+      this.setSelectedItems([...this.selectedItems, ...found]);
+    } else {
+      this.setSelectedItems(found);
+    }
+    const sum = this.getSelectionSummary();
+    this.statusMessage =
+      sum.count > 0
+        ? {
+            kind: 'info',
+            text: `Markerat (${mode === 'window' ? 'inom ram' : 'korsande'}): ${sum.text || `${sum.count} st`}.`,
+          }
+        : null;
+    this.emit();
+    return found.length;
+  }
+
+  public deleteInBox(cornerA: Coord2D, cornerB: Coord2D): number {
+    const targets = this.collectTargetsInBox(cornerA, cornerB, 'crossing', true);
+    if (targets.length === 0) return 0;
+    let deleted = 0;
+    this.recordMutation('Ta bort markerade objekt (svep)', () => {
+      const resDel = deleteSelectionWithCleanup(
+        this.graph,
+        targets as readonly GraphSelectionTarget[],
       );
-    }
-    return false;
+      deleted = resDel.deletedCount;
+      if (deleted > 0) {
+        const removedSet = new Set(targets.map((t) => `${t.kind}:${t.id}`));
+        this.selectedItems = this.selectedItems.filter(
+          (s) => !removedSet.has(`${s.kind}:${s.id}`),
+        );
+        this.statusMessage = {
+          kind: 'info',
+          text:
+            resDel.removedEdgeIds.length > 0
+              ? `Tog bort ${deleted} objekt (${resDel.removedEdgeIds.length} överblivna gränser städade).`
+              : `Tog bort ${deleted} objekt.`,
+        };
+      }
+      return deleted > 0;
+    });
+    return deleted;
+  }
+
+  public deleteCurrentSelection(): boolean {
+    if (this.selectedItems.length === 0) return false;
+    const targets = [...this.selectedItems] as readonly GraphSelectionTarget[];
+    const summary = this.getSelectionSummary();
+    const label =
+      summary.count === 1
+        ? 'Ta bort objekt'
+        : `Ta bort ${summary.count} objekt`;
+    return this.recordMutation(label, () => {
+      const resDel = deleteSelectionWithCleanup(this.graph, targets);
+      this.selectedItems = [];
+      if (resDel.deletedCount > 0) {
+        this.statusMessage = {
+          kind: 'info',
+          text:
+            resDel.removedEdgeIds.length > 0
+              ? `Tog bort ${summary.text || `${resDel.deletedCount} st`} (${resDel.removedEdgeIds.length} överblivna gränser städade).`
+              : `Tog bort ${summary.text || `${resDel.deletedCount} st`}.`,
+        };
+      }
+      return resDel.deletedCount > 0;
+    });
+  }
+
+  public deleteSelected(): boolean {
+    return this.deleteCurrentSelection();
   }
 
   public handleKey(ev: KeyEventLike): boolean {
@@ -3466,6 +4061,10 @@ export class DrawController {
     const lower = key.toLowerCase();
     const mod = Boolean(ev.ctrlKey || ev.metaKey);
 
+    if (mod && !ev.altKey && lower === 'a') {
+      this.selectAll();
+      return true;
+    }
     if (mod && lower === 'z') {
       return ev.shiftKey ? this.redo() : this.undo();
     }
@@ -3496,10 +4095,13 @@ export class DrawController {
       return this.confirmDraft();
     }
     if (key === 'Backspace') {
-      return this.backspace();
+      if (this.draftPoints.length > 0) {
+        return this.backspace();
+      }
+      return this.deleteCurrentSelection();
     }
     if (key === 'Delete') {
-      return this.deleteSelected();
+      return this.deleteCurrentSelection();
     }
     if (key === 'F3') {
       this.setSnapEnabled(!this.snapEnabled);
@@ -3575,4 +4177,31 @@ export class DrawController {
         return false;
     }
   }
+}
+
+function segmentsIntersect2D(
+  a: Coord2D,
+  b: Coord2D,
+  c: Coord2D,
+  d: Coord2D,
+): boolean {
+  const ccw = (p1: Coord2D, p2: Coord2D, p3: Coord2D): number =>
+    (p2[0] - p1[0]) * (p3[1] - p1[1]) - (p2[1] - p1[1]) * (p3[0] - p1[0]);
+  const d1 = ccw(c, d, a);
+  const d2 = ccw(c, d, b);
+  const d3 = ccw(a, b, c);
+  const d4 = ccw(a, b, d);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+    return true;
+  }
+  const onSeg = (p: Coord2D, q: Coord2D, r: Coord2D): boolean =>
+    Math.min(p[0], q[0]) - 1e-9 <= r[0] &&
+    r[0] <= Math.max(p[0], q[0]) + 1e-9 &&
+    Math.min(p[1], q[1]) - 1e-9 <= r[1] &&
+    r[1] <= Math.max(p[1], q[1]) + 1e-9;
+  if (Math.abs(d1) <= 1e-9 && onSeg(c, d, a)) return true;
+  if (Math.abs(d2) <= 1e-9 && onSeg(c, d, b)) return true;
+  if (Math.abs(d3) <= 1e-9 && onSeg(a, b, c)) return true;
+  if (Math.abs(d4) <= 1e-9 && onSeg(a, b, d)) return true;
+  return false;
 }

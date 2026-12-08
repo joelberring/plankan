@@ -3411,6 +3411,127 @@ textarea {
   color: #e3cbb0;
 }
 
+/* ---------- Steg 2 extra lager-kryssrutor & Steg 5 Sektioner ---------- */
+.pv-legend-toggle-row {
+  cursor: pointer;
+  user-select: none;
+  gap: 8px;
+}
+
+.pv-legend-toggle-row:hover {
+  background: var(--pk-ockraljus);
+}
+
+.pv-legend-toggle-row input[type='checkbox'] {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.pv-sheet-display-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--pk-ockraljus);
+}
+
+.pv-sheet-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  background: var(--pk-ljus);
+  color: var(--pk-umbra);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.pv-sheet-check-row:hover {
+  background: var(--pk-ockraljus);
+}
+
+.pv-sheet-check-row input[type='checkbox'] {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.pv-sektion-keymap-wrap {
+  position: relative;
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid var(--pk-brun);
+  margin-top: 6px;
+}
+
+.pv-sektion-keymap-canvas {
+  display: block;
+  width: 100%;
+  height: 240px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.pv-sektion-keymap-canvas.is-drawing {
+  cursor: crosshair;
+}
+
+.pv-sektion-keymap-canvas.is-dragging {
+  cursor: grabbing;
+}
+
+.pv-sektion-keymap-hint {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.pv-sektion-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.pv-sektion-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--pk-ljus);
+  color: var(--pk-umbra);
+  border: 0;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pv-sektion-item:hover {
+  background: var(--pk-ockraljus);
+}
+
+.pv-sektion-item.is-active {
+  background: var(--pk-umbra);
+  color: var(--pk-ljus);
+}
+
+.pv-sektion-item-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+
+.pv-sektion-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
 /* ---------- Smala fönster (< 1200 px och < 1100 px) ---------- */
 @media (max-width: 1199px) {
   .pv-panel {
@@ -3473,5 +3594,330 @@ textarea {
 
   .pv-start-text {
     padding: 36px 40px;
+  }
+}
+
+/* ---------- Taras utmaning (introduktionsspel på tid) ---------- */
+.pv-start-tara-wrap {
+  margin-top: 14px;
+  max-width: 380px;
+}
+
+.pv-start-tara-btn {
+  width: 100%;
+  height: 42px;
+  padding: 0 16px;
+  gap: 10px;
+  justify-content: flex-start;
+  background: var(--pk-glod-2);
+  color: var(--pk-umbra);
+  border-left: 4px solid var(--pk-ockra);
+  font-weight: 600;
+}
+
+.pv-start-tara-btn:hover {
+  background: var(--pk-ockraljus);
+}
+
+.pv-help-tara-box {
+  background: var(--pk-glod);
+  padding: 12px 14px;
+  border-left: 4px solid var(--pk-ockra);
+}
+
+.pv-tara-bar {
+  display: flex;
+  flex-direction: column;
+  background: var(--pk-umbra-2);
+  color: var(--pk-ljus);
+  border-bottom: 3px solid var(--pk-ockra);
+  flex-shrink: 0;
+}
+
+.pv-tara-bar-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 14px;
+  min-height: 40px;
+  flex-wrap: wrap;
+}
+
+.pv-tara-clock-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pv-tara-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  background: var(--pk-ockra);
+  color: var(--pk-umbra);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.pv-tara-clock {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--pk-ljus);
+  background: var(--pk-umbra);
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.pv-tara-ghost {
+  font-size: 12.5px;
+  color: var(--pk-ockraljus);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 340px;
+}
+
+.pv-tara-task-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 300px;
+  min-width: 0;
+}
+
+.pv-tara-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.pv-tara-pip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  background: var(--pk-umbra);
+  color: var(--pk-ockraljus);
+}
+
+.pv-tara-pip.is-active {
+  background: var(--pk-ockra);
+  color: var(--pk-umbra);
+  font-weight: 700;
+}
+
+.pv-tara-pip.is-done {
+  background: var(--pk-oliv);
+  color: var(--pk-ljus);
+}
+
+.pv-tara-instr {
+  font-size: 12.5px;
+  color: var(--pk-ljus);
+  font-weight: 600;
+  min-width: 0;
+}
+
+.pv-tara-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--pk-tegel);
+  color: var(--pk-ljus);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.pv-tara-jump-btn:hover {
+  background: var(--pk-tegel-mork);
+}
+
+.pv-tara-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.pv-tara-actions .pv-btn {
+  background: var(--pk-umbra);
+  color: var(--pk-ljus);
+}
+
+.pv-tara-actions .pv-btn:hover {
+  background: var(--pk-brun);
+}
+
+.pv-tara-actions .pv-btn.is-toggled {
+  background: var(--pk-ockra);
+  color: var(--pk-umbra);
+}
+
+.pv-tara-tip-row {
+  background: var(--pk-umbra);
+  color: var(--pk-glod);
+  padding: 5px 14px;
+  font-size: 12.5px;
+}
+
+.pv-tara-tip-row[hidden] {
+  display: none;
+}
+
+.pv-tara-modal {
+  max-width: 660px;
+}
+
+.pv-tara-lead {
+  margin: 0 0 14px;
+  font-size: 14.5px;
+  color: var(--pk-text-2);
+}
+
+.pv-tara-steps-box {
+  background: var(--pk-glod);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+
+.pv-tara-intro-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.pv-tara-intro-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.pv-tara-intro-step-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  background: var(--pk-ockraljus);
+  color: var(--pk-umbra);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pv-tara-record-banner {
+  background: var(--pk-ockraljus);
+  color: var(--pk-umbra);
+  border-left: 4px solid var(--pk-ockra);
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+
+.pv-tara-score-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.pv-tara-score-card {
+  background: var(--pk-glod);
+  padding: 12px 14px;
+  border-left: 4px solid var(--pk-oliv);
+}
+
+.pv-tara-score-card.is-tara {
+  background: var(--pk-ockraljus);
+  border-left-color: var(--pk-ockra);
+}
+
+.pv-tara-score-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--pk-text-2);
+}
+
+.pv-tara-score-value {
+  margin: 4px 0 2px;
+  font-family: var(--font-mono);
+  font-size: 28px;
+  font-weight: 400;
+  color: var(--pk-umbra);
+  font-variant-numeric: tabular-nums;
+}
+
+.pv-tara-score-sub {
+  font-size: 12px;
+  color: var(--pk-text-3);
+}
+
+.pv-tara-tribute {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  background: var(--pk-glod-2);
+  border-left: 4px solid var(--pk-tegel);
+  font-family: var(--font-serif);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--pk-umbra);
+}
+
+.pv-tara-leaderboard-section {
+  background: var(--pk-glod);
+  padding: 12px 14px;
+}
+
+.pv-tara-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+
+.pv-tara-name-row .pv-input {
+  flex: 1 1 auto;
+}
+
+.pv-tara-leaderboard-table {
+  width: 100%;
+}
+
+.pv-tara-row-tara td {
+  background: var(--pk-ockraljus);
+  font-weight: 700;
+  color: var(--pk-umbra);
+}
+
+.pv-tara-row-tara td:first-child {
+  border-left: 4px solid var(--pk-ockra);
+}
+
+.pv-tara-row-latest td {
+  background: var(--ok-bg);
+  font-weight: 600;
+}
+
+@media (max-width: 1199px) {
+  .pv-tara-ghost {
+    max-width: 220px;
   }
 }

@@ -18,4 +18,5 @@ export * from './illustration';
 export * from './volumes';
 export * from './sol';
 export * from './shadows';
+export * from './section';
 export * from './ngp';

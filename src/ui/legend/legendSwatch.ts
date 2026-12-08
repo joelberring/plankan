@@ -14,9 +14,17 @@ function svgEl<K extends keyof SVGElementTagNameMap>(
   return el;
 }
 
-export function renderBoundarySwatchSvg(
-  kind: 'planomradesgrans' | 'anvandningsgrans' | 'egenskapsgrans' | 'sekundar_egenskapsgrans',
-): SVGSVGElement {
+export type BoundarySwatchKind =
+  | 'planomradesgrans'
+  | 'anvandningsgrans'
+  | 'egenskapsgrans'
+  | 'sekundar_egenskapsgrans'
+  | 'administrativ_grans'
+  | 'snittlinje'
+  | 'illustration_linje'
+  | 'illustration_text';
+
+export function renderBoundarySwatchSvg(kind: BoundarySwatchKind): SVGSVGElement {
   const svg = svgEl('svg', {
     class: 'pv-legend-swatch',
     viewBox: '0 0 38 22',
@@ -71,6 +79,66 @@ export function renderBoundarySwatchSvg(
         'stroke-dasharray': '5 3',
       }),
     );
+  } else if (kind === 'administrativ_grans') {
+    // Grov streck-dubbelpunkt (— ·· —)
+    svg.appendChild(
+      svgEl('line', {
+        x1: 2,
+        y1: 11,
+        x2: 36,
+        y2: 11,
+        stroke: '#000000',
+        'stroke-width': 1.6,
+        'stroke-dasharray': '10 2.5 1.5 2 1.5 2.5',
+      }),
+    );
+  } else if (kind === 'snittlinje') {
+    // Tunn röd snittlinje (— · —) med ändmarkeringar
+    svg.append(
+      svgEl('line', {
+        x1: 3,
+        y1: 12,
+        x2: 35,
+        y2: 12,
+        stroke: '#B91C1C',
+        'stroke-width': 1.2,
+        'stroke-dasharray': '10 2.5 2 2.5',
+      }),
+      svgEl('polygon', {
+        points: '3,12 6,7 9,12',
+        fill: '#B91C1C',
+      }),
+      svgEl('polygon', {
+        points: '29,12 32,7 35,12',
+        fill: '#B91C1C',
+      }),
+    );
+  } else if (kind === 'illustration_linje') {
+    svg.appendChild(
+      svgEl('line', {
+        x1: 2,
+        y1: 11,
+        x2: 36,
+        y2: 11,
+        stroke: '#6B6257',
+        'stroke-width': 1.2,
+        'stroke-dasharray': '4 2.5',
+      }),
+    );
+  } else if (kind === 'illustration_text') {
+    const txt = svgEl('text', {
+      x: 19,
+      y: 11.5,
+      'text-anchor': 'middle',
+      'dominant-baseline': 'central',
+      'font-family': 'Arimo, Public Sans, sans-serif',
+      'font-size': '10',
+      'font-style': 'italic',
+      'font-weight': '600',
+      fill: '#5a3a28',
+    });
+    txt.textContent = 'Abc';
+    svg.appendChild(txt);
   } else {
     svg.append(
       svgEl('line', { x1: 2, y1: 11, x2: 14, y2: 11, stroke: '#000000', 'stroke-width': 1.2 }),

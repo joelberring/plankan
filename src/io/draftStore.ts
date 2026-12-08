@@ -5,6 +5,22 @@ export const DRAFT_KEY_GRUNDKARTA = 'grundkarta_cache';
 export const DRAFT_KEY_CAD_UNDERLAYS = 'cad_underlays_cache';
 export const DRAFT_KEY_SOLSTUDIE = 'solstudie_overrides';
 
+export interface ExtraLayerToggles {
+  administrativGrans: boolean;
+  sekundarEgenskapsgrans: boolean;
+  illustrationLinjer: boolean;
+  illustrationText: boolean;
+}
+
+export function createDefaultExtraLayerToggles(): ExtraLayerToggles {
+  return {
+    administrativGrans: false,
+    sekundarEgenskapsgrans: false,
+    illustrationLinjer: false,
+    illustrationText: false,
+  };
+}
+
 export interface PlanDraftRecord {
   planGpkgBytes: Uint8Array;
   fileName: string | null;
@@ -15,7 +31,10 @@ export interface PlanDraftRecord {
   sheetDisplayOptions?: Record<string, string | boolean | undefined>;
   graphState?: unknown;
   planLegend?: unknown;
+  extraLayerToggles?: ExtraLayerToggles;
   labelPositions?: Record<string, readonly [number, number]>;
+  sectionLines?: unknown;
+  activeSectionId?: string | null;
 }
 
 export interface GrundkartaCacheRecord {

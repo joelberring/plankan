@@ -29,6 +29,7 @@ export type BoundaryRole =
   | 'anvandningsgrans'
   | 'egenskapsgrans'
   | 'sekundar_egenskapsgrans'
+  | 'administrativ_grans'
   | 'egenskapslinje'
   | 'illustration';
 
@@ -53,6 +54,7 @@ export interface GraphEdge {
   vertices: Coord2D[];
   roles: BoundaryRole[];
   properties: FeatureProperties;
+  lineProvisions?: FeatureProperties[];
 }
 
 export interface GraphFace {
@@ -693,6 +695,23 @@ function cloneProps(p: FeatureProperties): FeatureProperties {
   return { ...p };
 }
 
+function hasLineProvisionProps(p: FeatureProperties): boolean {
+  return Boolean(
+    String(p['katalog_uuid'] ?? '').trim() ||
+      String(p['formulering'] ?? '').trim() ||
+      String(p['symbol_typ'] ?? '').trim() ||
+      String(p['beteckning'] ?? '').trim(),
+  );
+}
+
+export function lineProvisionMatchKey(props: FeatureProperties): string {
+  const uuid = String(props['katalog_uuid'] ?? '').trim();
+  const form = String(props['formulering'] ?? '').trim();
+  const sym = String(props['symbol_typ'] ?? '').trim().toLowerCase();
+  const bet = String(props['beteckning'] ?? '').trim();
+  return `${uuid}\0${form}\0${sym}\0${bet}`;
+}
+
 function cloneRing(r: readonly Coord2D[]): Coord2D[] {
   return r.map(([x, y]): Coord2D => [x, y]);
 }
@@ -741,6 +760,7 @@ export class PlanarGraph {
           vertices: cloneRing(e.vertices),
           roles: [...e.roles],
           properties: cloneProps(e.properties),
+          ...(e.lineProvisions ? { lineProvisions: e.lineProvisions.map(cloneProps) } : {}),
         },
       ]),
       faces: Array.from(this.faces.entries()).map(([k, f]) => [
@@ -795,6 +815,7 @@ export class PlanarGraph {
         vertices: cloneRing(e.vertices),
         roles: [...e.roles],
         properties: cloneProps(e.properties),
+        ...(e.lineProvisions ? { lineProvisions: e.lineProvisions.map(cloneProps) } : {}),
       });
     }
 
@@ -880,7 +901,7 @@ export class PlanarGraph {
     return node;
   }
 
-  private edgesConnectedToNode(nodeId: string): GraphEdge[] {
+  public edgesConnectedToNode(nodeId: string): GraphEdge[] {
     const out: GraphEdge[] = [];
     for (const edge of this.edges.values()) {
       if (edge.from === nodeId || edge.to === nodeId) {
@@ -1097,6 +1118,7 @@ export class PlanarGraph {
       vertices: firstVerts,
       roles: [...edge.roles],
       properties: cloneProps(edge.properties),
+      ...(edge.lineProvisions ? { lineProvisions: edge.lineProvisions.map(cloneProps) } : {}),
     };
     const edgeB: GraphEdge = {
       id: this.genId('e'),
@@ -1105,6 +1127,7 @@ export class PlanarGraph {
       vertices: secondVerts,
       roles: [...edge.roles],
       properties: cloneProps(edge.properties),
+      ...(edge.lineProvisions ? { lineProvisions: edge.lineProvisions.map(cloneProps) } : {}),
     };
 
     this.edges.delete(edgeId);
@@ -1366,10 +1389,19 @@ export class PlanarGraph {
         for (const r of roles) {
           if (!existing.roles.includes(r)) existing.roles.push(r);
         }
+        if (roles.includes('egenskapslinje') && hasLineProvisionProps(properties)) {
+          this.addEdgeLineProvision(existing.id, properties);
+        } else if (roles.includes('administrativ_grans') && Object.keys(properties).length > 0) {
+          existing.properties = { ...existing.properties, ...cloneProps(properties) };
+        }
         createdIds.push(existing.id);
         continue;
       }
 
+      const initProvs =
+        roles.includes('egenskapslinje') && hasLineProvisionProps(properties)
+          ? [cloneProps(properties)]
+          : undefined;
       const edge: GraphEdge = {
         id: this.genId('e'),
         from: nFrom.id,
@@ -1377,6 +1409,7 @@ export class PlanarGraph {
         vertices: cleanVerts,
         roles: Array.from(new Set(roles)),
         properties: cloneProps(properties),
+        ...(initProvs ? { lineProvisions: initProvs } : {}),
       };
       this.edges.set(edge.id, edge);
       createdIds.push(edge.id);
@@ -1525,13 +1558,28 @@ export class PlanarGraph {
     const mergedVerts = [...seg1.slice(0, -1), ...seg2];
     if (mergedVerts.length < 2) return false;
 
+    const mergedProvs = [
+      ...(e1.lineProvisions ?? (hasLineProvisionProps(e1.properties) ? [e1.properties] : [])),
+      ...(e2.lineProvisions ?? (hasLineProvisionProps(e2.properties) ? [e2.properties] : [])),
+    ];
+    const dedupedProvs: FeatureProperties[] = [];
+    const seenKeys = new Set<string>();
+    for (const pr of mergedProvs) {
+      const k = lineProvisionMatchKey(pr);
+      if (!seenKeys.has(k)) {
+        seenKeys.add(k);
+        dedupedProvs.push(cloneProps(pr));
+      }
+    }
+
     const merged: GraphEdge = {
       id: this.genId('e'),
       from: other1,
       to: other2,
       vertices: mergedVerts,
       roles: Array.from(new Set([...e1.roles, ...e2.roles])),
-      properties: cloneProps(e1.properties),
+      properties: dedupedProvs.length > 0 ? cloneProps(dedupedProvs[0]) : cloneProps(e1.properties),
+      ...(dedupedProvs.length > 0 ? { lineProvisions: dedupedProvs } : {}),
     };
     this.edges.delete(e1.id);
     this.edges.delete(e2.id);
@@ -1693,6 +1741,175 @@ export class PlanarGraph {
     return this.adminFeatures.delete(adminId);
   }
 
+  public isEdgeUsedByAnyFace(edgeId: string): boolean {
+    for (const f of this.faces.values()) {
+      if (f.edgeIds.includes(edgeId)) return true;
+    }
+    return false;
+  }
+
+  public getEdgeLineProvisions(edgeId: string): FeatureProperties[] {
+    const edge = this.edges.get(edgeId);
+    if (!edge || !edge.roles.includes('egenskapslinje')) return [];
+    if (edge.lineProvisions && edge.lineProvisions.length > 0) {
+      return edge.lineProvisions.map(cloneProps);
+    }
+    return [cloneProps(edge.properties)];
+  }
+
+  public addEdgeLineProvision(edgeId: string, props: FeatureProperties): boolean {
+    const edge = this.edges.get(edgeId);
+    if (!edge) return false;
+    const current: FeatureProperties[] =
+      edge.lineProvisions && edge.lineProvisions.length > 0
+        ? edge.lineProvisions.map(cloneProps)
+        : edge.roles.includes('egenskapslinje') && hasLineProvisionProps(edge.properties)
+          ? [cloneProps(edge.properties)]
+          : [];
+    if (!edge.roles.includes('egenskapslinje')) {
+      edge.roles.push('egenskapslinje');
+    }
+    const key = lineProvisionMatchKey(props);
+    const existingIdx = current.findIndex((p) => lineProvisionMatchKey(p) === key);
+    if (existingIdx >= 0) {
+      current[existingIdx] = cloneProps(props);
+    } else {
+      current.push(cloneProps(props));
+    }
+    edge.lineProvisions = current;
+    edge.properties = cloneProps(current[0] ?? {});
+    return true;
+  }
+
+  public toggleEdgeLineProvision(
+    edgeId: string,
+    props: FeatureProperties,
+  ): { readonly action: 'added' | 'removed'; readonly edgeDeleted: boolean; readonly remainingCount: number } {
+    const edge = this.edges.get(edgeId);
+    if (!edge) {
+      return { action: 'removed', edgeDeleted: false, remainingCount: 0 };
+    }
+    const current: FeatureProperties[] =
+      edge.lineProvisions && edge.lineProvisions.length > 0
+        ? edge.lineProvisions.map(cloneProps)
+        : edge.roles.includes('egenskapslinje') && hasLineProvisionProps(edge.properties)
+          ? [cloneProps(edge.properties)]
+          : [];
+    const key = lineProvisionMatchKey(props);
+    const existingIdx = current.findIndex((p) => lineProvisionMatchKey(p) === key);
+    if (existingIdx >= 0 && edge.roles.includes('egenskapslinje')) {
+      current.splice(existingIdx, 1);
+      if (current.length === 0) {
+        edge.roles = edge.roles.filter((r) => r !== 'egenskapslinje');
+        edge.lineProvisions = undefined;
+        edge.properties = {};
+        if (edge.roles.length === 0 && !this.isEdgeUsedByAnyFace(edge.id)) {
+          this.deleteEdge(edge.id);
+          return { action: 'removed', edgeDeleted: true, remainingCount: 0 };
+        }
+        return { action: 'removed', edgeDeleted: false, remainingCount: 0 };
+      }
+      edge.lineProvisions = current;
+      edge.properties = cloneProps(current[0]);
+      return { action: 'removed', edgeDeleted: false, remainingCount: current.length };
+    }
+    this.addEdgeLineProvision(edgeId, props);
+    const nextCount = this.getEdgeLineProvisions(edgeId).length;
+    return { action: 'added', edgeDeleted: false, remainingCount: nextCount };
+  }
+
+  public addIllustrationLine(
+    coords: readonly Coord2D[],
+    properties: FeatureProperties = {},
+  ): string {
+    const clean: Coord2D[] = [];
+    for (const c of coords) {
+      const prev = clean[clean.length - 1];
+      if (!prev || dist2D(prev[0], prev[1], c[0], c[1]) > 1e-9) {
+        clean.push([c[0], c[1]]);
+      }
+    }
+    if (clean.length < 2) return '';
+    const uuid = String(properties['objekt_uuid'] ?? '').trim() || createUuid();
+    const feat: EngineFeature = {
+      fid: this.extraLayers.illustration_linje.length + 1,
+      geometry: {
+        type: 'MultiLineString',
+        coordinates: [clean],
+      },
+      properties: {
+        typ: 'illustration_linje',
+        ...cloneProps(properties),
+        objekt_uuid: uuid,
+      },
+    };
+    this.extraLayers.illustration_linje.push(feat);
+    return uuid;
+  }
+
+  public getIllustrationLines(): ReadonlyArray<{
+    readonly id: string;
+    readonly coords: readonly Coord2D[];
+    readonly properties: FeatureProperties;
+  }> {
+    const out: Array<{
+      readonly id: string;
+      readonly coords: readonly Coord2D[];
+      readonly properties: FeatureProperties;
+    }> = [];
+    for (let i = 0; i < this.extraLayers.illustration_linje.length; i++) {
+      const feat = this.extraLayers.illustration_linje[i];
+      if (!feat.geometry) continue;
+      const id = String(feat.properties['objekt_uuid'] ?? '').trim() || `ill_line_${i}`;
+      let coords: Coord2D[] = [];
+      if (feat.geometry.type === 'LineString') {
+        coords = feat.geometry.coordinates.map(([x, y]): Coord2D => [x, y]);
+      } else if (feat.geometry.type === 'MultiLineString' && feat.geometry.coordinates.length > 0) {
+        coords = feat.geometry.coordinates[0].map(([x, y]): Coord2D => [x, y]);
+      }
+      if (coords.length >= 2) {
+        out.push({ id, coords, properties: feat.properties });
+      }
+    }
+    return out;
+  }
+
+  public deleteIllustrationLine(id: string): boolean {
+    const idx = this.extraLayers.illustration_linje.findIndex((f, i) => {
+      const fidId = String(f.properties['objekt_uuid'] ?? '').trim() || `ill_line_${i}`;
+      return fidId === id;
+    });
+    if (idx < 0) return false;
+    this.extraLayers.illustration_linje.splice(idx, 1);
+    return true;
+  }
+
+  public translateIllustrationLine(id: string, dx: number, dy: number): boolean {
+    const idx = this.extraLayers.illustration_linje.findIndex((f, i) => {
+      const fidId = String(f.properties['objekt_uuid'] ?? '').trim() || `ill_line_${i}`;
+      return fidId === id;
+    });
+    if (idx < 0) return false;
+    const feat = this.extraLayers.illustration_linje[idx];
+    if (!feat.geometry) return false;
+    let nextGeom: EngineGeometry = feat.geometry;
+    if (feat.geometry.type === 'LineString') {
+      nextGeom = {
+        type: 'LineString',
+        coordinates: feat.geometry.coordinates.map(([x, y]): Coord2D => [x + dx, y + dy]),
+      };
+    } else if (feat.geometry.type === 'MultiLineString') {
+      nextGeom = {
+        type: 'MultiLineString',
+        coordinates: feat.geometry.coordinates.map((line) =>
+          line.map(([x, y]): Coord2D => [x + dx, y + dy]),
+        ),
+      };
+    }
+    this.extraLayers.illustration_linje[idx] = { ...feat, geometry: nextGeom };
+    return true;
+  }
+
   public static buildFromPlanProject(
     project: PlanProject,
     nodeTolM = GEOM_TOL_M,
@@ -1786,7 +2003,19 @@ export class PlanarGraph {
     }
 
     for (const feat of project.layers.administrativ_bestammelse) {
-      graph.addAdminFeature(feat.properties, feat.geometry);
+      if (
+        feat.geometry &&
+        (feat.geometry.type === 'LineString' || feat.geometry.type === 'MultiLineString')
+      ) {
+        for (const line of extractLines(feat.geometry)) {
+          graph.addEdge(line, ['administrativ_grans'], feat.properties, {
+            snapTolM: nodeTolM,
+            autoNodeIntersections: false,
+          });
+        }
+      } else {
+        graph.addAdminFeature(feat.properties, feat.geometry);
+      }
     }
 
     graph.extraLayers = {
@@ -1859,14 +2088,17 @@ export class PlanarGraph {
       if (!edge.roles.includes('egenskapslinje')) continue;
       const poly = this.getEdgePolyline(edge.id);
       if (poly.length < 2) continue;
-      egenskapslinje.push({
-        fid: egenskapslinje.length + 1,
-        geometry: {
-          type: 'MultiLineString',
-          coordinates: [poly],
-        },
-        properties: cloneProps(edge.properties),
-      });
+      const provisions = this.getEdgeLineProvisions(edge.id);
+      for (const provProps of provisions) {
+        egenskapslinje.push({
+          fid: egenskapslinje.length + 1,
+          geometry: {
+            type: 'MultiLineString',
+            coordinates: [poly],
+          },
+          properties: cloneProps(provProps),
+        });
+      }
     }
 
     const egenskapspunkt: EngineFeature[] = [];
@@ -1887,6 +2119,24 @@ export class PlanarGraph {
         fid: administrativ_bestammelse.length + 1,
         geometry: af.geometry,
         properties: cloneProps(af.properties),
+      });
+    }
+    for (const edge of this.edges.values()) {
+      if (!edge.roles.includes('administrativ_grans')) continue;
+      if (!String(edge.properties['katalog_uuid'] ?? '').trim()) continue;
+      const poly = this.getEdgePolyline(edge.id);
+      if (poly.length < 2) continue;
+      const props = cloneProps(edge.properties);
+      if (props['galler_hela_planomradet'] === undefined) {
+        props['galler_hela_planomradet'] = 0;
+      }
+      administrativ_bestammelse.push({
+        fid: administrativ_bestammelse.length + 1,
+        geometry: {
+          type: 'MultiLineString',
+          coordinates: [poly],
+        },
+        properties: props,
       });
     }
 
@@ -1913,4 +2163,116 @@ export class PlanarGraph {
       layers,
     };
   }
+}
+
+export type GraphSelectionTarget =
+  | { readonly kind: 'face'; readonly id: string }
+  | { readonly kind: 'edge'; readonly id: string }
+  | { readonly kind: 'node'; readonly id: string }
+  | { readonly kind: 'point'; readonly id: string }
+  | { readonly kind: 'admin'; readonly id: string }
+  | { readonly kind: 'illustration_linje'; readonly id: string };
+
+const STANDALONE_EDGE_ROLES: ReadonlySet<BoundaryRole> = new Set<BoundaryRole>([
+  'egenskapslinje',
+  'administrativ_grans',
+  'sekundar_egenskapsgrans',
+]);
+
+/**
+ * Removes boundary edges that are no longer referenced by any remaining face and carry
+ * no standalone line role (`egenskapslinje`, `administrativ_grans`, `sekundar_egenskapsgrans`),
+ * along with any isolated nodes left behind.
+ */
+export function removeOrphanEdges(
+  graph: PlanarGraph,
+  candidateEdgeIds?: Iterable<string>,
+): { readonly removedEdgeIds: string[]; readonly removedNodeIds: string[] } {
+  const usedByFace = new Set<string>();
+  for (const face of graph.faces.values()) {
+    for (const eid of face.edgeIds) usedByFace.add(eid);
+  }
+
+  const checkIds = candidateEdgeIds ? Array.from(candidateEdgeIds) : Array.from(graph.edges.keys());
+  const removedEdgeIds: string[] = [];
+  const touchedNodeIds = new Set<string>();
+
+  for (const eid of checkIds) {
+    const edge = graph.edges.get(eid);
+    if (!edge) continue;
+    if (usedByFace.has(eid)) continue;
+    if (edge.roles.some((r) => STANDALONE_EDGE_ROLES.has(r))) continue;
+    touchedNodeIds.add(edge.from);
+    touchedNodeIds.add(edge.to);
+    graph.edges.delete(eid);
+    removedEdgeIds.push(eid);
+  }
+
+  const removedNodeIds: string[] = [];
+  const nodeIdsToCheck = candidateEdgeIds
+    ? Array.from(touchedNodeIds)
+    : Array.from(graph.nodes.keys());
+  for (const nid of nodeIdsToCheck) {
+    if (!graph.nodes.has(nid)) continue;
+    if (graph.edgesConnectedToNode(nid).length === 0) {
+      graph.nodes.delete(nid);
+      removedNodeIds.push(nid);
+    }
+  }
+
+  return { removedEdgeIds, removedNodeIds };
+}
+
+/**
+ * Deletes a batch of selected targets and automatically cleans up orphaned boundary edges
+ * and isolated nodes left behind by deleted faces.
+ */
+export function deleteSelectionWithCleanup(
+  graph: PlanarGraph,
+  targets: readonly GraphSelectionTarget[],
+): {
+  readonly deletedCount: number;
+  readonly removedEdgeIds: string[];
+  readonly removedNodeIds: string[];
+} {
+  let deletedCount = 0;
+  const candidateEdgeIds = new Set<string>();
+  const seenKeys = new Set<string>();
+
+  for (const t of targets) {
+    const key = `${t.kind}:${t.id}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+
+    if (t.kind === 'face') {
+      const face = graph.faces.get(t.id);
+      if (face) {
+        for (const eid of face.edgeIds) candidateEdgeIds.add(eid);
+        if (graph.deleteFace(t.id)) deletedCount += 1;
+      }
+    } else if (t.kind === 'edge') {
+      if (graph.deleteEdge(t.id)) deletedCount += 1;
+    } else if (t.kind === 'point') {
+      if (graph.deletePointFeature(t.id)) deletedCount += 1;
+    } else if (t.kind === 'admin') {
+      if (graph.deleteAdminFeature(t.id)) deletedCount += 1;
+    } else if (t.kind === 'illustration_linje') {
+      if (graph.deleteIllustrationLine(t.id)) deletedCount += 1;
+    } else if (t.kind === 'node') {
+      if (graph.nodes.has(t.id) && graph.edgesConnectedToNode(t.id).length === 0) {
+        if (graph.nodes.delete(t.id)) deletedCount += 1;
+      }
+    }
+  }
+
+  const cleanup =
+    candidateEdgeIds.size > 0
+      ? removeOrphanEdges(graph, candidateEdgeIds)
+      : { removedEdgeIds: [], removedNodeIds: [] };
+
+  return {
+    deletedCount,
+    removedEdgeIds: cleanup.removedEdgeIds,
+    removedNodeIds: cleanup.removedNodeIds,
+  };
 }

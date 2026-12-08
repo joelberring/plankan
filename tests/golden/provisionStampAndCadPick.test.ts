@@ -1636,3 +1636,328 @@ describe('Round 2 UX & Topology: buildPlanBoundaryFromUseAreas, instant HUD refr
     expect(afterUndo[0].properties.kombinerad_beteckning).toBe('BC');
   });
 });
+
+describe('AutoCAD box selection, Mac Backspace/Delete + orphan cleanup, stacked egenskapslinje & extra layers', () => {
+  const catalog = BoverketCatalog.load();
+
+  it('supports window vs crossing box selection, Shift+click, Ctrl/Cmd+A, and selection summary', () => {
+    const graph = new PlanarGraph();
+    const ctrl = new DrawController(graph);
+
+    // Outer planomrade (0..100, 0..100)
+    graph.addFace(
+      'planomrade',
+      [[0, 0], [100, 0], [100, 100], [0, 100], [0, 0]],
+      [],
+      { plan_uuid: 'p1', plannamn: 'Test' },
+      'planomradesgrans',
+    );
+    // Inner face A completely inside [10..30, 10..30]
+    const faceA = graph.addFace(
+      'egenskapsomrade',
+      [[10, 10], [30, 10], [30, 30], [10, 30], [10, 10]],
+      [],
+      { beteckning: 'h₁', symbol_typ: 'prickmark' },
+      'egenskapsgrans',
+    );
+    // Inner face B at [50..80, 10..30] (partially crossed by box x<=60)
+    const faceB = graph.addFace(
+      'egenskapsomrade',
+      [[50, 10], [80, 10], [80, 30], [50, 30], [50, 10]],
+      [],
+      { beteckning: 'h₂' },
+      'egenskapsgrans',
+    );
+    const ptInside = graph.addPointFeature('egenskapspunkt', 20, 20, { beteckning: '+10,0' });
+
+    // Window box [5..60, 5..35]: completely encloses faceA + ptInside, but NOT faceB (extends to x=80)
+    ctrl.selectInBox([5, 5], [60, 35], 'window');
+    expect(ctrl.getSelectedIds()).toContain(faceA);
+    expect(ctrl.getSelectedIds()).toContain(ptInside);
+    expect(ctrl.getSelectedIds()).not.toContain(faceB);
+
+    // Crossing box [5..60, 5..35]: touches/crosses faceB too
+    ctrl.selectInBox([5, 5], [60, 35], 'crossing');
+    expect(ctrl.getSelectedIds()).toContain(faceA);
+    expect(ctrl.getSelectedIds()).toContain(faceB);
+    expect(ctrl.getSelectedIds()).toContain(ptInside);
+
+    const summary = ctrl.getSelectionSummary();
+    expect(summary.faces).toBe(2);
+    expect(summary.points).toBe(1);
+    expect(summary.count).toBeGreaterThanOrEqual(3);
+
+    // Shift+click toggles ptInside OFF while preserving rest
+    ctrl.setTool('select');
+    ctrl.pointerDown([20, 20], 0.25, { shift: true });
+    expect(ctrl.getSelectedIds()).not.toContain(ptInside);
+    expect(ctrl.getSelectedIds()).toContain(faceA);
+
+    // Cmd+A / Ctrl+A selects all objects on the drawing plan
+    expect(ctrl.handleKey({ key: 'a', metaKey: true })).toBe(true);
+    expect(ctrl.getSelectedIds()).toContain(faceA);
+    expect(ctrl.getSelectedIds()).toContain(faceB);
+    expect(ctrl.getSelectedIds()).toContain(ptInside);
+  });
+
+  it('deletes selection via Backspace/Delete with orphan-edge cleanup in 1 Undo step, and keeps Backspace vertex undo while drafting', () => {
+    const graph = new PlanarGraph();
+    const ctrl = new DrawController(graph);
+
+    // Planomrade 0..100
+    graph.addFace(
+      'planomrade',
+      [[0, 0], [100, 0], [100, 100], [0, 100], [0, 0]],
+      [],
+      { plan_uuid: 'p1', plannamn: 'Städtest' },
+      'planomradesgrans',
+    );
+    // Standalone inner egenskapsomrade (10..30, 10..30) whose edges have standalone roles
+    const innerFaceId = graph.addFace(
+      'egenskapsomrade',
+      [[10, 10], [30, 10], [30, 30], [10, 30], [10, 10]],
+      [],
+      { symbol_typ: 'prickmark' },
+      'egenskapsgrans',
+    );
+    const innerFace = graph.faces.get(innerFaceId)!;
+    const keepLineEdgeId = innerFace.edgeIds[0];
+    const keepAdminEdgeId = innerFace.edgeIds[1];
+    graph.addEdgeLineProvision(keepLineEdgeId, {
+      katalog_uuid: 'u-utfart',
+      formulering: 'Utfartsförbud',
+      symbol_typ: 'utfartsforbud',
+    });
+    graph.edges.get(keepAdminEdgeId)!.roles.push('administrativ_grans');
+
+    // Second inner egenskapsomrade (60..80, 60..80) with plain egenskapsgrans edges -> must be auto-cleaned!
+    const cleanFaceId = graph.addFace(
+      'egenskapsomrade',
+      [[60, 60], [80, 60], [80, 80], [60, 80], [60, 60]],
+      [],
+      { symbol_typ: 'korsmark' },
+      'egenskapsgrans',
+    );
+    const cleanFaceEdgeIds = [...graph.faces.get(cleanFaceId)!.edgeIds];
+    const totalEdgesBefore = graph.edges.size;
+    const totalNodesBefore = graph.nodes.size;
+
+    // While actively drafting, Backspace removes last drafted point instead of deleting selection
+    ctrl.setSelection({ kind: 'face', id: cleanFaceId });
+    ctrl.setTool('anvandningsgrans');
+    ctrl.pointerDown([40, 40], 0.1);
+    ctrl.pointerDown([50, 40], 0.1);
+    expect(ctrl.getDraftState().draftPoints).toHaveLength(2);
+    expect(ctrl.handleKey({ key: 'Backspace' })).toBe(true);
+    expect(ctrl.getDraftState().draftPoints).toHaveLength(1);
+    expect(graph.faces.has(cleanFaceId)).toBe(true);
+
+    // Switch back to select (no active draft) -> Backspace deletes both faces; plain edges & nodes are cleaned,
+    // while keepLineEdgeId (egenskapslinje) & keepAdminEdgeId (administrativ_grans) remain — all in 1 Undo step!
+    ctrl.setTool('select');
+    ctrl.setSelectedItems([
+      { kind: 'face', id: innerFaceId },
+      { kind: 'face', id: cleanFaceId },
+    ]);
+    expect(ctrl.handleKey({ key: 'Backspace' })).toBe(true);
+    expect(graph.faces.has(innerFaceId)).toBe(false);
+    expect(graph.faces.has(cleanFaceId)).toBe(false);
+    expect(graph.edges.has(keepLineEdgeId)).toBe(true);
+    expect(graph.edges.has(keepAdminEdgeId)).toBe(true);
+    for (const ceid of cleanFaceEdgeIds) {
+      expect(graph.edges.has(ceid)).toBe(false);
+    }
+    expect(graph.edges.size).toBe(totalEdgesBefore - cleanFaceEdgeIds.length);
+    expect(graph.nodes.size).toBeLessThan(totalNodesBefore);
+
+    // Single Undo restores both faces AND all cleaned edges/nodes
+    expect(ctrl.undo()).toBe(true);
+    expect(graph.faces.has(innerFaceId)).toBe(true);
+    expect(graph.faces.has(cleanFaceId)).toBe(true);
+    expect(graph.edges.size).toBe(totalEdgesBefore);
+    expect(graph.nodes.size).toBe(totalNodesBefore);
+
+    // Delete-tool hover shows red target + live HUD label, and sweep-delete deletes in 1 Undo step
+    ctrl.setTool('delete');
+    ctrl.pointerMove([20, 20], 0.25);
+    const hover = ctrl.getDraftState().hoveredDeleteTarget;
+    expect(hover).not.toBeNull();
+    expect(hover?.label).toBe('Ta bort: Prickmark');
+    expect(ctrl.getDraftState().liveHud?.extraLabel).toBe('Ta bort: Prickmark');
+
+    const swept = ctrl.deleteInBox([58, 58], [82, 82]);
+    expect(swept).toBeGreaterThanOrEqual(1);
+    expect(graph.faces.has(cleanFaceId)).toBe(false);
+    expect(ctrl.undo()).toBe(true);
+    expect(graph.faces.has(cleanFaceId)).toBe(true);
+  });
+
+  it('stacks multiple egenskapslinje provisions on the same edge, toggles individually, and roundtrips cleanly', () => {
+    const graph = new PlanarGraph();
+    const ctrl = new DrawController(graph);
+
+    const edgeIds = graph.addEdge([[0, 0], [40, 0]], ['egenskapsgrans']);
+    const edgeId = edgeIds[0];
+
+    const utfart = catalog.getByCode('DP_KM_Eg_StangselUtfart_Utfart_UtfartForbud')!;
+    const stangsel = catalog.getByCode('DP_KM_Eg_StangselUtfart_Stangsel_Stangsel')!;
+    const utfItem = createLegendItemFromEntry(utfart, catalog);
+    const stgItem = createLegendItemFromEntry(stangsel, catalog);
+
+    ctrl.activateLegendPlacement(
+      {
+        id: utfItem.id,
+        title: 'Utfartsförbud',
+        formulering: utfItem.formulering,
+        targetLayer: 'egenskapslinje',
+        anvandningsform: utfItem.anvandningsform,
+      },
+      buildFeaturePropsFromLegendItem(utfItem),
+    );
+    ctrl.pointerDown([20, 0], 0.25);
+    expect(graph.getEdgeLineProvisions(edgeId)).toHaveLength(1);
+
+    ctrl.activateLegendPlacement(
+      {
+        id: stgItem.id,
+        title: 'Stängsel',
+        formulering: stgItem.formulering,
+        targetLayer: 'egenskapslinje',
+        anvandningsform: stgItem.anvandningsform,
+      },
+      buildFeaturePropsFromLegendItem(stgItem),
+    );
+    ctrl.pointerDown([20, 0], 0.25);
+
+    const stacked = graph.getEdgeLineProvisions(edgeId);
+    expect(stacked).toHaveLength(2);
+    expect(stacked.map((s) => s.symbol_typ)).toEqual(['utfartsforbud', 'stangsel']);
+
+    // Export outputs 2 egenskapslinje features and rebuild preserves both stacked on 1 edge
+    const proj = graph.exportToPlanProject(null, 'EPSG:3011');
+    expect(proj.layers.egenskapslinje).toHaveLength(2);
+    const rebuilt = PlanarGraph.buildFromPlanProject(proj);
+    const rebuiltEdge = Array.from(rebuilt.edges.values())[0];
+    expect(rebuilt.getEdgeLineProvisions(rebuiltEdge.id)).toHaveLength(2);
+
+    // Clicking Stängsel again toggles ONLY Stängsel off while keeping Utfartsförbud!
+    ctrl.pointerDown([20, 0], 0.25);
+    const remaining = graph.getEdgeLineProvisions(edgeId);
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].symbol_typ).toBe('utfartsforbud');
+  });
+
+  it('supports administrativ_grans, sekundar_egenskapsgrans, illustration_linje, and illustration_text while excluding illustration_* from NGP export', () => {
+    const graph = new PlanarGraph();
+    const ctrl = new DrawController(graph);
+
+    // Base valid planomrade + B
+    const bItem = createLegendItemFromEntry(catalog.getByCode('DP_KM_B2')!, catalog);
+    graph.addFace(
+      'planomrade',
+      [[0, 0], [50, 0], [50, 40], [0, 40], [0, 0]],
+      [],
+      {
+        plan_uuid: '11111111-1111-4111-8111-111111111111',
+        plannamn: 'Extralager',
+        crs_plan: 'EPSG:3011',
+        crs_hojd: 'RH 2000',
+        katalog_release: '7 (20251201)',
+      },
+      'planomradesgrans',
+    );
+    graph.addFace(
+      'anvandningsomrade',
+      [[0, 0], [50, 0], [50, 40], [0, 40], [0, 0]],
+      [],
+      buildFeaturePropsFromLegendItem(bItem),
+      'anvandningsgrans',
+    );
+
+    // 1. Sekundär egenskapsgräns
+    ctrl.setTool('sekundar_egenskapsgrans');
+    ctrl.pointerDown([10, 5], 0.1);
+    ctrl.pointerDown([10, 35], 0.1);
+    expect(ctrl.confirmDraft()).toBe(true);
+    expect(Array.from(graph.edges.values()).some((e) => e.roles.includes('sekundar_egenskapsgrans'))).toBe(true);
+
+    // 2. Administrativ gräns with note
+    ctrl.setTool('administrativ_grans');
+    ctrl.setDefaultAdminLineProps({ anteckning: 'Genomförandetid 5 år' });
+    ctrl.pointerDown([25, 0], 0.1);
+    ctrl.pointerDown([25, 40], 0.1);
+    expect(ctrl.confirmDraft()).toBe(true);
+    const admEdge = Array.from(graph.edges.values()).find((e) => e.roles.includes('administrativ_grans'));
+    expect(admEdge).toBeDefined();
+    expect(admEdge?.properties.anteckning).toBe('Genomförandetid 5 år');
+
+    // 3. Free illustration_linje
+    ctrl.setTool('illustration_linje');
+    ctrl.pointerDown([5, 20], 0.1);
+    ctrl.pointerDown([45, 20], 0.1);
+    expect(ctrl.confirmDraft()).toBe(true);
+    expect(graph.getIllustrationLines()).toHaveLength(1);
+
+    // 4. Illustration_text with configurable size & rotation, movable & deletable
+    ctrl.setTool('illustration_text');
+    ctrl.setIllustrationTextConfig({ text: 'Befintlig gångväg', fontSizePt: 14, rotationDeg: 30 });
+    ctrl.pointerDown([25, 22], 0.1);
+    const illPt = Array.from(graph.points.values()).find((p) => p.layer === 'illustration_punkt');
+    expect(illPt).toBeDefined();
+    expect(illPt?.properties.label).toBe('Befintlig gångväg');
+    expect(illPt?.properties.font_size_pt).toBe(14);
+    expect(illPt?.properties.rotation_deg).toBe(30);
+
+    // Move illustration text
+    expect(ctrl.movePointInHistory(illPt!.id, 28, 25)).toBe(true);
+    expect(graph.points.get(illPt!.id)?.x).toBe(28);
+
+    // Export to PlanProject & NGP: illustration_* MUST be excluded from NGP v4.1!
+    const project = graph.exportToPlanProject(
+      {
+        plan_uuid: '11111111-1111-4111-8111-111111111111',
+        kommunkod: '0180',
+        kommunnamn: 'Stockholm',
+        plannamn: 'Extralager',
+        diarienummer: 'S-Dp 2026-00099',
+        aktbeteckning: null,
+        lagrum: 'PBL (2010:900)',
+        status: 'Påbörjad',
+        skede: 'Samråd',
+        datum_paborjad: null,
+        datum_beslut: null,
+        datum_laga_kraft: null,
+        genomforandetid_ar: 10,
+        huvudmannaskap: 'Kommunalt',
+        crs_plan: 'EPSG:3011',
+        crs_hojd: 'RH 2000',
+        grundkarta_datum: null,
+        upprattad_av: null,
+        katalog_release: '7 (20251201)',
+        stadsdel: null,
+        planchef: null,
+        planhandlaggare: null,
+        kartingenjor: null,
+      },
+      'EPSG:3011',
+    );
+    expect(project.layers.illustration_linje).toHaveLength(1);
+    expect(project.layers.illustration_punkt).toHaveLength(1);
+
+    const ngp = exportDetaljplanNgpV4(project.layers, project.metadata, {
+      sourceCrs: 'EPSG:3011',
+      targetCrs: 'EPSG:3011',
+      catalog,
+    });
+    const serialized = JSON.stringify(ngp);
+    expect(serialized).not.toContain('Befintlig gångväg');
+    expect(serialized).not.toContain('illustration_linje');
+    expect(serialized).not.toContain('illustration_text');
+
+    // Delete illustration_text via Delete key
+    ctrl.setTool('select');
+    ctrl.setSelection({ kind: 'point', id: illPt!.id });
+    expect(ctrl.handleKey({ key: 'Delete' })).toBe(true);
+    expect(Array.from(graph.points.values()).filter((p) => p.layer === 'illustration_punkt')).toHaveLength(0);
+  });
+});

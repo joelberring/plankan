@@ -24,6 +24,7 @@ import {
   type PlanLayersMap,
   type PlanMetadata,
   type PropertyScalar,
+  type SectionLineDef,
   type SheetDisplayOptions,
   type SheetLayoutConfig,
   type ValidationIssue,
@@ -54,6 +55,7 @@ import {
 import {
   clearCadUnderlaysCache,
   clearPlanDraft,
+  createDefaultExtraLayerToggles,
   loadCadUnderlaysCache,
   loadGrundkartaCache,
   loadPlanDraft,
@@ -63,6 +65,7 @@ import {
   savePlanDraft,
   saveSolstudieOverrides,
   type CadUnderlayCacheEntry,
+  type ExtraLayerToggles,
   type PlanDraftRecord,
   type SolstudieOverridesRecord,
 } from '../io/draftStore';
@@ -112,6 +115,7 @@ import {
 import { renderStep2Rita } from './steps/step2Rita';
 import { renderStep3Granska } from './steps/step3Granska';
 import {
+  buildEffectiveDisplayOptions,
   buildGrundkartaItemsForSheet,
   buildPlanProjectForSheet,
   renderStep4Blad,
@@ -120,6 +124,31 @@ import {
 import { buildDeliveryZipBytes, renderStep5Leverera } from './steps/step5Leverera';
 import { DrawController } from './tools/drawController';
 import { installGlobalTooltip, setElementTooltip, type TooltipController } from './tooltip';
+import {
+  createTaraGrundkartaDoc,
+  createTaraPlanMetadata,
+  createTaraStarterGraph,
+  TARA_CRS,
+  TARA_INITIAL_SCALE,
+  TARA_VIEW_CENTER,
+} from './game/taraScene';
+import {
+  computeTaraRecordMs,
+  didBeatPreviousTaraTarget,
+  evaluateTaraProgress,
+  getBestHumanTimeMs,
+  loadTaraLeaderboard,
+  renameTaraLeaderboardEntry,
+  saveTaraRun,
+  type TaraLeaderboardEntry,
+  type TaraProgressState,
+} from './game/taraChallenge';
+import {
+  createTaraHudBar,
+  renderTaraFinishModal,
+  renderTaraIntroModal,
+  type TaraHudHandle,
+} from './game/taraUi';
 
 export interface ExportPdfHookOptions {
   readonly pageFormat?: PageFormat;
@@ -199,9 +228,12 @@ export interface AppState {
   isUnderlagDetailCollapsed: boolean;
   collapsedPanelSections: Set<string>;
   planLegend: PlanLegendItem[];
+  extraLayerToggles: ExtraLayerToggles;
   legendBrowserUi: Step2LegendBrowserUiState;
   activeLegendItemId: string | null;
   labelPositions: LabelPositionOverrides;
+  sectionLines: SectionLineDef[];
+  activeSectionId: string | null;
   autosaveEnabled: boolean;
   isAutosavePopoverOpen: boolean;
   pendingDraft: PlanDraftRecord | null;
@@ -297,6 +329,48 @@ function saveAutosavePref(enabled: boolean): void {
   }
 }
 
+interface TaraAppSnapshot {
+  readonly activeStep: StepId;
+  readonly step4Tab: Step4TabId;
+  readonly planDoc: GpkgDocument | null;
+  readonly planFileName: string | null;
+  readonly planMetadata: PlanMetadata;
+  readonly grundkartaDoc: GpkgDocument | null;
+  readonly grundkartaFileName: string | null;
+  readonly cadUnderlays: CadUnderlayRef[];
+  readonly grundkartaLayers: GrundkartaLayerState[];
+  readonly collapsedGkGroups: Set<string>;
+  readonly viewCenter: { e: number; n: number };
+  readonly viewOrigin: { e: number; n: number };
+  readonly cursorCoord: { n: number; e: number } | null;
+  readonly scaleDenominator: number;
+  readonly crs: string;
+  readonly sheetConfig: SheetLayoutConfig;
+  readonly sheetDisplayOptions: SheetDisplayOptions;
+  readonly focusedIssue: ValidationIssue | null;
+  readonly savedAt: string | null;
+  readonly planLegend: PlanLegendItem[];
+  readonly legendBrowserUi: Step2LegendBrowserUiState;
+  readonly extraLayerToggles: ExtraLayerToggles;
+  readonly activeLegendItemId: string | null;
+  readonly labelPositions: LabelPositionOverrides;
+  readonly pendingDraft: PlanDraftRecord | null;
+  readonly feedback: { kind: 'ok' | 'err'; message: string; step?: StepId } | null;
+}
+
+interface TaraSessionState {
+  readonly startedAtMs: number;
+  showTip: boolean;
+  hasVisitedStep4Valid: boolean;
+  finished: {
+    readonly playerTimeMs: number;
+    readonly taraTimeMs: number;
+    readonly beatPreviousTara: boolean;
+    readonly latestRunId: string;
+    entries: TaraLeaderboardEntry[];
+  } | null;
+}
+
 export class PlanverktygetApp {
   private readonly root: HTMLElement;
   private state: AppState;
@@ -320,6 +394,11 @@ export class PlanverktygetApp {
   private diskSaveTimer: number | null = null;
   private draftSavePending = false;
   private draftSavingInFlight = false;
+  private taraModal: 'intro' | 'finish' | null = null;
+  private taraSession: TaraSessionState | null = null;
+  private taraPreSnapshot: TaraAppSnapshot | null = null;
+  private taraHudHandle: TaraHudHandle | null = null;
+  private taraTimerId: number | null = null;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -368,9 +447,12 @@ export class PlanverktygetApp {
       isUnderlagDetailCollapsed: false,
       collapsedPanelSections: new Set<string>(['step4:standardtexts']),
       planLegend: [],
+      extraLayerToggles: createDefaultExtraLayerToggles(),
       legendBrowserUi: createDefaultLegendBrowserUiState(),
       activeLegendItemId: null,
       labelPositions: {},
+      sectionLines: [],
+      activeSectionId: null,
       autosaveEnabled: loadAutosavePref(),
       isAutosavePopoverOpen: false,
       pendingDraft: null,
@@ -392,9 +474,12 @@ export class PlanverktygetApp {
           if (this.autosavePopoverEl) this.autosavePopoverEl.hidden = true;
           this.autosaveBtnEl?.setAttribute('aria-expanded', 'false');
         }
-        if (this.state.isHelpModalOpen || this.state.isOmModalOpen) {
+        if (this.state.isHelpModalOpen || this.state.isOmModalOpen || this.taraModal === 'intro') {
           this.state.isHelpModalOpen = false;
           this.state.isOmModalOpen = false;
+          if (this.taraModal === 'intro') {
+            this.taraModal = null;
+          }
           this.render();
         }
       }
@@ -508,8 +593,16 @@ export class PlanverktygetApp {
         }
       }
       this.state.planLegend = derivedLegend;
+      this.state.extraLayerToggles = draft.extraLayerToggles
+        ? { ...createDefaultExtraLayerToggles(), ...draft.extraLayerToggles }
+        : createDefaultExtraLayerToggles();
       this.state.activeLegendItemId = null;
       this.state.labelPositions = draft.labelPositions ? { ...draft.labelPositions } : {};
+      this.state.sectionLines = Array.isArray(draft.sectionLines)
+        ? (draft.sectionLines as SectionLineDef[])
+        : [];
+      this.state.activeSectionId =
+        typeof draft.activeSectionId === 'string' ? draft.activeSectionId : null;
       this.autosaveFileHandle = null;
       this.state.legendBrowserUi = createDefaultLegendBrowserUiState();
 
@@ -617,6 +710,7 @@ export class PlanverktygetApp {
   }
 
   private scheduleDraftSave(): void {
+    if (this.taraSession) return;
     if (!this.state.planDoc) return;
     if (!this.state.autosaveEnabled) {
       this.draftSavePending = false;
@@ -685,7 +779,31 @@ export class PlanverktygetApp {
     this.autosaveBtnEl.classList.toggle('is-file', isFile);
   }
 
+  private buildDraftRecord(
+    planGpkgBytes: Uint8Array,
+    fileName: string | null,
+    savedAt = new Date().toISOString(),
+  ): PlanDraftRecord {
+    return {
+      planGpkgBytes,
+      fileName,
+      savedAt,
+      crs: this.state.crs,
+      planMeta: { ...(this.state.planMetadata as unknown as Record<string, string | number | null>) },
+      sheetConfig: { ...(this.state.sheetConfig as unknown as Record<string, unknown>) },
+      sheetDisplayOptions: {
+        ...(this.state.sheetDisplayOptions as Record<string, string | boolean | undefined>),
+      },
+      planLegend: this.state.planLegend,
+      extraLayerToggles: { ...this.state.extraLayerToggles },
+      labelPositions: this.state.labelPositions,
+      sectionLines: this.state.sectionLines,
+      activeSectionId: this.state.activeSectionId,
+    };
+  }
+
   private async flushDraftSave(): Promise<void> {
+    if (this.taraSession) return;
     if (!this.state.planDoc || !this.state.autosaveEnabled) return;
     if (this.draftSaveTimer !== null) {
       window.clearTimeout(this.draftSaveTimer);
@@ -699,18 +817,7 @@ export class PlanverktygetApp {
     this.draftSavingInFlight = true;
     try {
       const bytes = await exportGpkg(this.state.planDoc);
-      const savedAtIso = new Date().toISOString();
-      const ok = await savePlanDraft({
-        planGpkgBytes: bytes,
-        fileName: this.state.planFileName,
-        savedAt: savedAtIso,
-        crs: this.state.crs,
-        planMeta: { ...(this.state.planMetadata as unknown as Record<string, string | number | null>) },
-        sheetConfig: { ...(this.state.sheetConfig as unknown as Record<string, unknown>) },
-        sheetDisplayOptions: { ...(this.state.sheetDisplayOptions as Record<string, string | boolean | undefined>) },
-        planLegend: this.state.planLegend,
-        labelPositions: this.state.labelPositions,
-      });
+      const ok = await savePlanDraft(this.buildDraftRecord(bytes, this.state.planFileName));
       if (ok) {
         this.updateStatusSaved(formatTimeHHMM(new Date()));
       }
@@ -865,8 +972,37 @@ export class PlanverktygetApp {
       this.state.grundkartaDoc,
       this.state.grundkartaLayers,
     );
-    const model = createSbkSheetModel(project, cfg, this.state.sheetDisplayOptions);
-    return exportPlankartaPdfBytes(model, project, gkItems);
+    const effDisplay = buildEffectiveDisplayOptions(
+      this.state.sheetDisplayOptions,
+      this.state.extraLayerToggles,
+      this.state.sectionLines,
+      this.state.activeSectionId,
+    );
+    const model = createSbkSheetModel(project, cfg, effDisplay);
+    const show3d = Boolean(effDisplay.show_3d_inset);
+    const insetSnap = show3d
+      ? renderVolumeSnapshot(
+          {
+            planLayers: project.layers,
+            grundkartaLayers: gkItems,
+            profileId: cfg.profileId,
+            styleId: this.state.volumeStyleId,
+          },
+          { widthPx: 960, heightPx: 600, preset: 'sw' },
+        )
+      : null;
+    return exportPlankartaPdfBytes(
+      model,
+      project,
+      gkItems,
+      { labelPositions: this.state.labelPositions },
+      {
+        showSectionLines: Boolean(effDisplay.show_section_lines),
+        sectionLines: this.state.sectionLines.length > 0 ? this.state.sectionLines : undefined,
+        show3dInset: show3d,
+        inset3dPngBytes: insetSnap?.pngBytes,
+      },
+    );
   }
 
   private exportNgpV4ForHook(): string {
@@ -1256,9 +1392,13 @@ export class PlanverktygetApp {
     this.state.planFileName = 'ny_detaljplan.gpkg';
     this.state.focusedIssue = null;
     this.state.planLegend = [];
+    this.state.extraLayerToggles = createDefaultExtraLayerToggles();
     this.state.legendBrowserUi = createDefaultLegendBrowserUiState();
+    this.state.extraLayerToggles = createDefaultExtraLayerToggles();
     this.state.activeLegendItemId = null;
     this.state.labelPositions = {};
+    this.state.sectionLines = [];
+    this.state.activeSectionId = null;
     this.autosaveFileHandle = null;
     this.cadController = new DrawController(new PlanarGraph(), this.collectGrundkartaFeatures());
     this.state.pendingDraft = null;
@@ -1313,17 +1453,7 @@ export class PlanverktygetApp {
             : I18N_SV.step1.saveSuccess,
           step: this.state.activeStep,
         };
-        void savePlanDraft({
-          planGpkgBytes: bytes,
-          fileName: outName,
-          savedAt: new Date().toISOString(),
-          crs: this.state.crs,
-          planMeta: { ...(this.state.planMetadata as unknown as Record<string, string | number | null>) },
-          sheetConfig: { ...(this.state.sheetConfig as unknown as Record<string, unknown>) },
-          sheetDisplayOptions: { ...(this.state.sheetDisplayOptions as Record<string, string | boolean | undefined>) },
-          planLegend: this.state.planLegend,
-          labelPositions: this.state.labelPositions,
-        });
+        void savePlanDraft(this.buildDraftRecord(bytes, outName));
         this.render();
       }
     } catch (err: unknown) {
@@ -1916,11 +2046,228 @@ export class PlanverktygetApp {
     return backdrop;
   }
 
+  private openTaraIntro(): void {
+    this.state.isHelpModalOpen = false;
+    this.state.isOmModalOpen = false;
+    this.taraModal = 'intro';
+    this.render();
+  }
+
+  private captureTaraSnapshot(): TaraAppSnapshot {
+    if (this.state.planDoc) {
+      this.syncControllerToPlanDoc();
+    }
+    return {
+      activeStep: this.state.activeStep,
+      step4Tab: this.state.step4Tab,
+      planDoc: this.state.planDoc,
+      planFileName: this.state.planFileName,
+      planMetadata: { ...this.state.planMetadata },
+      grundkartaDoc: this.state.grundkartaDoc,
+      grundkartaFileName: this.state.grundkartaFileName,
+      cadUnderlays: [...this.state.cadUnderlays],
+      grundkartaLayers: this.state.grundkartaLayers.map((l) => ({ ...l })),
+      collapsedGkGroups: new Set(this.state.collapsedGkGroups),
+      viewCenter: { ...this.state.viewCenter },
+      viewOrigin: { ...this.state.viewOrigin },
+      cursorCoord: this.state.cursorCoord ? { ...this.state.cursorCoord } : null,
+      scaleDenominator: this.state.scaleDenominator,
+      crs: this.state.crs,
+      sheetConfig: { ...this.state.sheetConfig },
+      sheetDisplayOptions: { ...this.state.sheetDisplayOptions },
+      focusedIssue: this.state.focusedIssue,
+      savedAt: this.state.savedAt,
+      planLegend: [...this.state.planLegend],
+      legendBrowserUi: {
+        ...this.state.legendBrowserUi,
+        openGroups: new Set(this.state.legendBrowserUi.openGroups),
+      },
+      extraLayerToggles: { ...this.state.extraLayerToggles },
+      activeLegendItemId: this.state.activeLegendItemId,
+      labelPositions: { ...this.state.labelPositions },
+      pendingDraft: this.state.pendingDraft,
+      feedback: this.state.feedback ? { ...this.state.feedback } : null,
+    };
+  }
+
+  private stopTaraTimer(): void {
+    if (this.taraTimerId !== null) {
+      window.clearInterval(this.taraTimerId);
+      this.taraTimerId = null;
+    }
+  }
+
+  private startTaraChallenge(): void {
+    if (!this.taraPreSnapshot) {
+      this.taraPreSnapshot = this.captureTaraSnapshot();
+    }
+    this.stopTaraTimer();
+
+    const gkDoc = createTaraGrundkartaDoc();
+    const meta = createTaraPlanMetadata();
+    const planDoc = createEmptyPlanGpkg(TARA_CRS);
+
+    this.state.crs = TARA_CRS;
+    this.state.planMetadata = meta;
+    this.state.planDoc = planDoc;
+    this.state.planFileName = 'kv_soluret_ovning.gpkg';
+    this.state.grundkartaDoc = gkDoc;
+    this.state.grundkartaFileName = 'kv_soluret_grundkarta.gpkg';
+    this.state.cadUnderlays = [];
+    this.state.grundkartaLayers = this.buildGrundkartaLayerStates(gkDoc);
+    this.state.collapsedGkGroups = new Set<string>();
+    this.state.planLegend = [];
+    this.state.legendBrowserUi = createDefaultLegendBrowserUiState();
+    this.state.extraLayerToggles = createDefaultExtraLayerToggles();
+    this.state.activeLegendItemId = null;
+    this.state.labelPositions = {};
+    this.state.focusedIssue = null;
+    this.state.pendingDraft = null;
+    this.state.viewCenter = { ...TARA_VIEW_CENTER };
+    this.state.viewOrigin = { ...TARA_VIEW_CENTER };
+    this.state.cursorCoord = { n: TARA_VIEW_CENTER.n, e: TARA_VIEW_CENTER.e };
+    this.state.scaleDenominator = TARA_INITIAL_SCALE;
+    this.state.sheetConfig = {
+      ...this.state.sheetConfig,
+      profileId: 'stockholm_stil',
+      autoScale: true,
+    };
+    this.state.activeStep = 2;
+    this.state.step4Tab = 'plankarta';
+    this.state.feedback = null;
+    this.autosaveFileHandle = null;
+    this.gkSnapDirty = false;
+
+    this.cadController = new DrawController(
+      createTaraStarterGraph(),
+      this.collectGrundkartaFeatures(),
+    );
+    this.syncControllerToPlanDoc();
+
+    const showTip = this.taraSession?.showTip ?? true;
+    this.taraSession = {
+      startedAtMs: performance.now(),
+      showTip,
+      hasVisitedStep4Valid: false,
+      finished: null,
+    };
+    this.taraModal = null;
+
+    this.taraTimerId = window.setInterval(() => {
+      if (!this.taraSession || this.taraSession.finished) return;
+      this.taraHudHandle?.updateTimer(performance.now() - this.taraSession.startedAtMs);
+    }, 100);
+
+    this.render();
+  }
+
+  private evaluateTaraChallengeProgress(): TaraProgressState | null {
+    const session = this.taraSession;
+    if (!session) return null;
+
+    const planLayers = this.state.planDoc
+      ? gpkgLayersToEngineLayers(this.state.planDoc.layers)
+      : emptyPlanLayersMap();
+    const progress = evaluateTaraProgress({
+      activeStep: this.state.activeStep,
+      planLegend: this.state.planLegend,
+      planLayers,
+      crs: this.state.crs,
+      prevHasVisitedStep4Valid: session.hasVisitedStep4Valid,
+    });
+    session.hasVisitedStep4Valid = progress.hasVisitedStep4Valid;
+
+    if (progress.allDone && !session.finished) {
+      this.stopTaraTimer();
+      const playerTimeMs = Math.max(100, Math.round(performance.now() - session.startedAtMs));
+      const existingBefore = loadTaraLeaderboard();
+      const prevBest = getBestHumanTimeMs(existingBefore);
+      const beatPreviousTara = didBeatPreviousTaraTarget(playerTimeMs, prevBest);
+      const saved = saveTaraRun(playerTimeMs, 'Du');
+      const bestAfter = getBestHumanTimeMs(saved.entries) ?? playerTimeMs;
+      const taraTimeMs = computeTaraRecordMs(bestAfter);
+
+      session.finished = {
+        playerTimeMs,
+        taraTimeMs,
+        beatPreviousTara,
+        latestRunId: saved.entry.id,
+        entries: saved.entries,
+      };
+      this.taraModal = 'finish';
+    }
+
+    if (this.taraHudHandle) {
+      this.taraHudHandle.updateProgress(progress, this.state.activeStep);
+      const elapsed = session.finished
+        ? session.finished.playerTimeMs
+        : performance.now() - session.startedAtMs;
+      this.taraHudHandle.updateTimer(elapsed);
+    }
+
+    return progress;
+  }
+
+  private exitTaraChallenge(keepPracticePlan: boolean): void {
+    this.stopTaraTimer();
+    const snap = this.taraPreSnapshot;
+    this.taraSession = null;
+    this.taraHudHandle = null;
+    this.taraModal = null;
+    this.taraPreSnapshot = null;
+
+    if (keepPracticePlan) {
+      this.autosaveFileHandle = null;
+      this.state.activeStep = 5;
+      this.render();
+      return;
+    }
+
+    if (snap) {
+      this.state.activeStep = snap.activeStep;
+      this.state.step4Tab = snap.step4Tab;
+      this.state.planDoc = snap.planDoc;
+      this.state.planFileName = snap.planFileName;
+      this.state.planMetadata = snap.planMetadata;
+      this.state.grundkartaDoc = snap.grundkartaDoc;
+      this.state.grundkartaFileName = snap.grundkartaFileName;
+      this.state.cadUnderlays = snap.cadUnderlays;
+      this.state.grundkartaLayers = snap.grundkartaLayers;
+      this.state.collapsedGkGroups = snap.collapsedGkGroups;
+      this.state.viewCenter = snap.viewCenter;
+      this.state.viewOrigin = snap.viewOrigin;
+      this.state.cursorCoord = snap.cursorCoord;
+      this.state.scaleDenominator = snap.scaleDenominator;
+      this.state.crs = snap.crs;
+      this.state.sheetConfig = snap.sheetConfig;
+      this.state.sheetDisplayOptions = snap.sheetDisplayOptions;
+      this.state.focusedIssue = snap.focusedIssue;
+      this.state.savedAt = snap.savedAt;
+      this.state.planLegend = snap.planLegend;
+      this.state.legendBrowserUi = snap.legendBrowserUi;
+      this.state.extraLayerToggles = { ...snap.extraLayerToggles };
+      this.state.activeLegendItemId = snap.activeLegendItemId;
+      this.state.labelPositions = snap.labelPositions;
+      this.state.pendingDraft = snap.pendingDraft;
+      this.state.feedback = snap.feedback;
+      this.gkSnapDirty = false;
+      this.rebuildControllerFromPlanDoc(snap.planDoc);
+      this.state.planMetadata = snap.planMetadata;
+    }
+
+    this.render();
+  }
+
   public render(): void {
     this.tooltipCtrl.hide();
     if (this.cleanupActiveStep) {
       this.cleanupActiveStep();
       this.cleanupActiveStep = null;
+    }
+    this.taraHudHandle = null;
+
+    if (this.taraSession && !this.taraSession.finished) {
+      this.evaluateTaraChallengeProgress();
     }
 
     const shell = document.createElement('div');
@@ -2087,9 +2434,12 @@ export class PlanverktygetApp {
               gpkgLayersToEngineLayers(doc.layers),
               BoverketCatalog.load(),
             );
+            this.state.extraLayerToggles = createDefaultExtraLayerToggles();
             this.state.legendBrowserUi = createDefaultLegendBrowserUiState();
             this.state.activeLegendItemId = null;
             this.state.labelPositions = {};
+            this.state.sectionLines = [];
+            this.state.activeSectionId = null;
             this.autosaveFileHandle = null;
             const loadedKod = this.state.planMetadata?.kommunkod ?? null;
             this.state.sheetConfig = {
@@ -2105,33 +2455,13 @@ export class PlanverktygetApp {
               message: `${I18N_SV.step1.projectLoaded}: ${fileName}`,
               step: 1,
             };
-            void savePlanDraft({
-              planGpkgBytes: rawBytes,
-              fileName,
-              savedAt: new Date().toISOString(),
-              crs: this.state.crs,
-              planMeta: { ...(this.state.planMetadata as unknown as Record<string, string | number | null>) },
-              sheetConfig: { ...(this.state.sheetConfig as unknown as Record<string, unknown>) },
-              sheetDisplayOptions: { ...(this.state.sheetDisplayOptions as Record<string, string | boolean | undefined>) },
-              planLegend: this.state.planLegend,
-              labelPositions: this.state.labelPositions,
-            });
+            void savePlanDraft(this.buildDraftRecord(rawBytes, fileName));
             this.render();
           },
           onPlanSaved: (fileName, savedBytes) => {
             this.state.planFileName = fileName;
             this.state.savedAt = formatTimeHHMM(new Date());
-            void savePlanDraft({
-              planGpkgBytes: savedBytes,
-              fileName,
-              savedAt: new Date().toISOString(),
-              crs: this.state.crs,
-              planMeta: { ...(this.state.planMetadata as unknown as Record<string, string | number | null>) },
-              sheetConfig: { ...(this.state.sheetConfig as unknown as Record<string, unknown>) },
-              sheetDisplayOptions: { ...(this.state.sheetDisplayOptions as Record<string, string | boolean | undefined>) },
-              planLegend: this.state.planLegend,
-              labelPositions: this.state.labelPositions,
-            });
+            void savePlanDraft(this.buildDraftRecord(savedBytes, fileName));
             this.render();
           },
           onGrundkartaLoaded: (doc, fileName, rawBytes) => {
@@ -2224,6 +2554,9 @@ export class PlanverktygetApp {
               void this.persistCadUnderlaysCache();
             }
           },
+          onStartTaraChallenge: () => {
+            this.openTaraIntro();
+          },
         },
       );
     } else if (this.state.activeStep === 2) {
@@ -2239,10 +2572,15 @@ export class PlanverktygetApp {
           planLayers,
           profileId: this.state.sheetConfig.profileId,
           hasPlan: this.state.planDoc !== null,
+          extraLayerToggles: this.state.extraLayerToggles,
           feedback: this.feedbackForStep(2),
           uiState: this.state.legendBrowserUi,
         },
         {
+          onExtraLayerTogglesChanged: (next) => {
+            this.state.extraLayerToggles = { ...next };
+            this.scheduleDraftSave();
+          },
           onAddLegendItem: (item) => {
             this.state.planLegend = [...this.state.planLegend, item];
             if (item.isPlanWide && item.targetLayer === 'administrativ_bestammelse') {
@@ -2320,6 +2658,7 @@ export class PlanverktygetApp {
           collapsedPanelSections: this.state.collapsedPanelSections,
           planLegend: this.state.planLegend,
           activeLegendItemId: this.state.activeLegendItemId,
+          extraLayerToggles: this.state.extraLayerToggles,
           labelPositions: this.state.labelPositions,
           viewCenter: this.state.viewCenter,
           viewOrigin: this.state.viewOrigin,
@@ -2343,7 +2682,10 @@ export class PlanverktygetApp {
               : null,
           hasFocusedIssue: this.state.focusedIssue !== null,
           feedback: this.feedbackForStep(3),
-          isModalOpen: () => this.state.isOmModalOpen || this.state.isHelpModalOpen,
+          isModalOpen: () =>
+            this.state.isOmModalOpen ||
+            this.state.isHelpModalOpen ||
+            this.taraModal !== null,
         },
         {
           onGraphMutated: () => {
@@ -2356,6 +2698,7 @@ export class PlanverktygetApp {
               this.state.planLegend = [...this.state.planLegend, ...newlyDrawn];
             }
             this.scheduleDraftSave();
+            this.evaluateTaraChallengeProgress();
             return layers;
           },
           onMetadataChanged: (patch) => {
@@ -2480,6 +2823,7 @@ export class PlanverktygetApp {
           grundkartaLayers: this.state.grundkartaLayers,
           sheetConfig: this.state.sheetConfig,
           displayOptions: this.state.sheetDisplayOptions,
+          extraLayerToggles: this.state.extraLayerToggles,
           collapsedPanelSections: this.state.collapsedPanelSections,
           labelPositions: this.state.labelPositions,
           feedback: this.feedbackForStep(5),
@@ -2490,8 +2834,15 @@ export class PlanverktygetApp {
           solstudieDates: this.state.solstudieDates,
           solstudieHours: this.state.solstudieHours,
           solstudieOverrides: this.state.solstudieOverrides,
+          sectionLines: this.state.sectionLines,
+          activeSectionId: this.state.activeSectionId,
         },
         {
+          onSectionLinesChanged: (lines, activeId) => {
+            this.state.sectionLines = lines;
+            this.state.activeSectionId = activeId;
+            this.scheduleDraftSave();
+          },
           onSheetConfigChanged: (next) => {
             this.state.sheetConfig = next;
             this.scheduleDraftSave();
@@ -2573,17 +2924,7 @@ export class PlanverktygetApp {
           onPlanSaved: (fileName, savedBytes) => {
             this.state.planFileName = fileName;
             this.updateStatusSaved(formatTimeHHMM(new Date()));
-            void savePlanDraft({
-              planGpkgBytes: savedBytes,
-              fileName,
-              savedAt: new Date().toISOString(),
-              crs: this.state.crs,
-              planMeta: { ...(this.state.planMetadata as unknown as Record<string, string | number | null>) },
-              sheetConfig: { ...(this.state.sheetConfig as unknown as Record<string, unknown>) },
-              sheetDisplayOptions: { ...(this.state.sheetDisplayOptions as Record<string, string | boolean | undefined>) },
-              planLegend: this.state.planLegend,
-              labelPositions: this.state.labelPositions,
-            });
+            void savePlanDraft(this.buildDraftRecord(savedBytes, fileName));
           },
         },
       );
@@ -2759,7 +3100,33 @@ export class PlanverktygetApp {
     statusBar.append(statusLeft, statusRight);
 
     const draftBanner = this.state.pendingDraft ? this.renderDraftRecoveryBanner(this.state.pendingDraft) : null;
-    if (draftBanner) {
+    if (this.taraSession) {
+      const hud = createTaraHudBar({
+        showTip: this.taraSession.showTip,
+        onToggleTip: (nextShow) => {
+          if (this.taraSession) {
+            this.taraSession.showTip = nextShow;
+          }
+        },
+        onJumpToStep: (targetStep) => {
+          this.state.activeStep = targetStep;
+          this.render();
+        },
+        onRestart: () => {
+          this.startTaraChallenge();
+        },
+        onExit: () => {
+          this.exitTaraChallenge(false);
+        },
+      });
+      this.taraHudHandle = hud;
+      this.evaluateTaraChallengeProgress();
+      if (draftBanner) {
+        shell.append(header, hud.el, draftBanner, workspace, statusBar);
+      } else {
+        shell.append(header, hud.el, workspace, statusBar);
+      }
+    } else if (draftBanner) {
       shell.append(header, draftBanner, workspace, statusBar);
     } else {
       shell.append(header, workspace, statusBar);
@@ -2783,7 +3150,57 @@ export class PlanverktygetApp {
             this.state.isOmModalOpen = true;
             this.render();
           },
+          () => {
+            this.openTaraIntro();
+          },
         ),
+      );
+    }
+    if (this.taraModal === 'intro') {
+      const hasExistingWork =
+        this.taraSession !== null ||
+        this.state.planDoc !== null ||
+        this.state.grundkartaDoc !== null ||
+        this.state.cadUnderlays.length > 0;
+      shell.appendChild(
+        renderTaraIntroModal({
+          hasExistingWork,
+          existingEntries: loadTaraLeaderboard(),
+          onStart: () => {
+            this.startTaraChallenge();
+          },
+          onCancel: () => {
+            this.taraModal = null;
+            this.render();
+          },
+        }),
+      );
+    } else if (this.taraModal === 'finish' && this.taraSession?.finished) {
+      const fin = this.taraSession.finished;
+      shell.appendChild(
+        renderTaraFinishModal({
+          playerTimeMs: fin.playerTimeMs,
+          taraTimeMs: fin.taraTimeMs,
+          beatPreviousTara: fin.beatPreviousTara,
+          latestRunId: fin.latestRunId,
+          entries: fin.entries,
+          onRenameRun: (runId, newName) => {
+            const updated = renameTaraLeaderboardEntry(runId, newName);
+            if (this.taraSession?.finished) {
+              this.taraSession.finished.entries = updated;
+            }
+            return updated;
+          },
+          onPlayAgain: () => {
+            this.startTaraChallenge();
+          },
+          onExplorePlan: () => {
+            this.exitTaraChallenge(true);
+          },
+          onExitAndRestore: () => {
+            this.exitTaraChallenge(false);
+          },
+        }),
       );
     }
 

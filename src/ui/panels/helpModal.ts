@@ -1,4 +1,4 @@
-import { createElement, HelpCircle, X } from 'lucide';
+import { createElement, HelpCircle, Timer, X } from 'lucide';
 import { I18N_SV } from '../i18n-sv';
 
 export type HelpStepId = 1 | 2 | 3 | 4 | 5 | 6;
@@ -117,6 +117,7 @@ export function renderHelpModal(
   activeStep: HelpStepId,
   onClose: () => void,
   onOpenAbout: () => void,
+  onStartTaraChallenge?: () => void,
 ): HTMLElement {
   const backdrop = document.createElement('div');
   backdrop.className = 'pv-modal-backdrop';
@@ -204,7 +205,27 @@ export function renderHelpModal(
   attrNote.className = 'pv-muted pv-help-attrib';
   attrNote.textContent = `${I18N_SV.aboutModal.catalogAttribution} · 100 % offline i webbläsaren.`;
 
-  body.append(stepBox, keysSection, attrNote);
+  if (onStartTaraChallenge) {
+    const taraBox = document.createElement('section');
+    taraBox.className = 'pv-help-section pv-help-tara-box';
+    const taraHeading = document.createElement('h3');
+    taraHeading.className = 'pv-panel-subheading';
+    taraHeading.textContent = 'Öva på tid — Taras utmaning';
+    const taraDesc = document.createElement('p');
+    taraDesc.className = 'pv-help-summary';
+    taraDesc.textContent =
+      'Rita en komplett övningsplankarta (Kv. Soluret) i 6 steg på tid — lär dig flödet och försök slå Taras rekord!';
+    const taraBtn = document.createElement('button');
+    taraBtn.type = 'button';
+    taraBtn.className = 'pv-btn pv-btn-primary';
+    taraBtn.setAttribute('data-testid', 'help-tara-challenge-btn');
+    taraBtn.append(makeIcon(Timer), document.createTextNode('Starta Taras utmaning'));
+    taraBtn.addEventListener('click', onStartTaraChallenge);
+    taraBox.append(taraHeading, taraDesc, taraBtn);
+    body.append(stepBox, keysSection, taraBox, attrNote);
+  } else {
+    body.append(stepBox, keysSection, attrNote);
+  }
 
   const footer = document.createElement('div');
   footer.className = 'pv-modal-footer';

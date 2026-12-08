@@ -13,6 +13,9 @@ import {
   Redo2,
   Save,
   SlidersHorizontal,
+  Spline,
+  Trash2,
+  Type,
   Undo2,
   X,
   ZoomIn,
@@ -48,6 +51,7 @@ import {
   worldToPaperMm,
   type CadOverlayBoundaryEdge,
   type CadOverlayInput,
+  type CadOverlaySelectionBox,
   type CadOverlayVertexHandle,
   type GrundkartaLayerRenderItem,
   type LabelPositionOverrides,
@@ -99,6 +103,13 @@ function makeIcon(iconNode: Parameters<typeof createElement>[0], size = 15): SVG
   return el;
 }
 
+export interface ExtraLayerToggles {
+  readonly administrativGrans: boolean;
+  readonly sekundarEgenskapsgrans: boolean;
+  readonly illustrationLinjer: boolean;
+  readonly illustrationText: boolean;
+}
+
 export interface Step2State {
   readonly controller: DrawController;
   readonly metadata: PlanMetadata | null;
@@ -109,6 +120,7 @@ export interface Step2State {
   readonly collapsedPanelSections?: Set<string>;
   readonly planLegend?: readonly PlanLegendItem[];
   readonly activeLegendItemId?: string | null;
+  readonly extraLayerToggles?: ExtraLayerToggles;
   readonly labelPositions?: LabelPositionOverrides;
   readonly viewCenter: { e: number; n: number };
   readonly viewOrigin: { e: number; n: number };
@@ -152,9 +164,10 @@ function collectUnboundBoundaryEdges(
   }
   const out: CadOverlayBoundaryEdge[] = [];
   for (const edge of controller.graph.edges.values()) {
-    if (faceBoundEdgeIds.has(edge.id)) continue;
+    if (faceBoundEdgeIds.has(edge.id) && !edge.roles.includes('administrativ_grans')) continue;
     const role = edge.roles.find(
       (r) =>
+        r === 'administrativ_grans' ||
         r === 'planomradesgrans' ||
         r === 'anvandningsgrans' ||
         r === 'egenskapsgrans' ||
@@ -163,37 +176,74 @@ function collectUnboundBoundaryEdges(
     if (!role) continue;
     const poly = controller.graph.getEdgePolyline(edge.id);
     if (poly.length >= 2) {
-      out.push({ points: poly, role });
+      const label =
+        role === 'administrativ_grans'
+          ? String(edge.properties['beteckning'] ?? '').trim() ||
+            String(edge.properties['anteckning'] ?? '').trim() ||
+            undefined
+          : undefined;
+      out.push({ points: poly, role, label });
     }
   }
   return out;
+}
+
+function makeExtraBoundarySwatchSvg(kind: 'administrativ_grans' | 'illustration_linje'): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'pv-legend-swatch');
+  svg.setAttribute('viewBox', '0 0 38 22');
+  svg.setAttribute('width', '38');
+  svg.setAttribute('height', '22');
+  svg.setAttribute('aria-hidden', 'true');
+  const line = document.createElementNS(ns, 'line');
+  line.setAttribute('x1', '2');
+  line.setAttribute('y1', '11');
+  line.setAttribute('x2', '36');
+  line.setAttribute('y2', '11');
+  if (kind === 'administrativ_grans') {
+    line.setAttribute('stroke', '#000000');
+    line.setAttribute('stroke-width', '2.0');
+    line.setAttribute('stroke-dasharray', '9 2.2 1.4 2.2 1.4 2.2');
+  } else {
+    line.setAttribute('stroke', '#64748b');
+    line.setAttribute('stroke-width', '1.4');
+    line.setAttribute('stroke-dasharray', '5 3');
+  }
+  svg.appendChild(line);
+  return svg;
 }
 
 function buildOverlayFromController(
   controller: DrawController,
   highlightPoint: Step2State['highlightPoint'],
   showUnboundBoundaries: boolean,
+  selectionBox: CadOverlaySelectionBox | null = null,
 ): CadOverlayInput {
   const draft = controller.getDraftState();
-  const sel = controller.getSelection();
+  const selectedItems = controller.getSelectedItems();
 
   const selectedPolygonRings: Coord2D[][] = [];
   const selectedLines: Coord2D[][] = [];
   const selectedPoints: Coord2D[] = [];
   const editableVertices: CadOverlayVertexHandle[] = [];
+  const selectedIllLineIds = new Set<string>();
+  const selectedPointIds = new Set<string>();
 
-  if (sel) {
+  for (const sel of selectedItems) {
     if (sel.kind === 'face') {
       const face = controller.graph.faces.get(sel.id);
       if (face) {
         selectedPolygonRings.push(face.outer, ...face.holes);
-        for (const eid of face.edgeIds) {
-          const poly = controller.graph.getEdgePolyline(eid);
-          for (let i = 0; i < poly.length; i++) {
-            editableVertices.push({
-              coord: poly[i],
-              kind: i === 0 || i === poly.length - 1 ? 'node' : 'vertex',
-            });
+        if (selectedItems.length === 1) {
+          for (const eid of face.edgeIds) {
+            const poly = controller.graph.getEdgePolyline(eid);
+            for (let i = 0; i < poly.length; i++) {
+              editableVertices.push({
+                coord: poly[i],
+                kind: i === 0 || i === poly.length - 1 ? 'node' : 'vertex',
+              });
+            }
           }
         }
       }
@@ -201,20 +251,22 @@ function buildOverlayFromController(
       const poly = controller.graph.getEdgePolyline(sel.id);
       if (poly.length >= 2) {
         selectedLines.push(poly);
-        const edgeObj = controller.graph.edges.get(sel.id);
-        const isArcEdge = Boolean(edgeObj?.properties['arc_json']) && poly.length > 12;
-        if (isArcEdge) {
-          editableVertices.push(
-            { coord: poly[0], kind: 'node' },
-            { coord: poly[Math.floor(poly.length / 2)], kind: 'vertex' },
-            { coord: poly[poly.length - 1], kind: 'node' },
-          );
-        } else {
-          for (let i = 0; i < poly.length; i++) {
-            editableVertices.push({
-              coord: poly[i],
-              kind: i === 0 || i === poly.length - 1 ? 'node' : 'vertex',
-            });
+        if (selectedItems.length === 1) {
+          const edgeObj = controller.graph.edges.get(sel.id);
+          const isArcEdge = Boolean(edgeObj?.properties['arc_json']) && poly.length > 12;
+          if (isArcEdge) {
+            editableVertices.push(
+              { coord: poly[0], kind: 'node' },
+              { coord: poly[Math.floor(poly.length / 2)], kind: 'vertex' },
+              { coord: poly[poly.length - 1], kind: 'node' },
+            );
+          } else {
+            for (let i = 0; i < poly.length; i++) {
+              editableVertices.push({
+                coord: poly[i],
+                kind: i === 0 || i === poly.length - 1 ? 'node' : 'vertex',
+              });
+            }
           }
         }
       }
@@ -226,8 +278,13 @@ function buildOverlayFromController(
     } else if (sel.kind === 'point') {
       const pt = controller.graph.points.get(sel.id);
       if (pt) {
-        selectedPoints.push([pt.x, pt.y]);
+        selectedPointIds.add(pt.id);
+        if (String(pt.properties['typ'] ?? '').toLowerCase() !== 'illustration_text') {
+          selectedPoints.push([pt.x, pt.y]);
+        }
       }
+    } else if (sel.kind === 'illustration_linje') {
+      selectedIllLineIds.add(sel.id);
     } else if (sel.kind === 'admin') {
       const af = controller.graph.adminFeatures.get(sel.id);
       if (af?.geometry && af.geometry.type === 'MultiPolygon') {
@@ -238,14 +295,48 @@ function buildOverlayFromController(
         }
       }
     }
-  } else if (
-    draft.tool === 'move_vertex' ||
-    draft.tool === 'add_vertex' ||
-    draft.tool === 'remove_vertex'
+  }
+
+  if (
+    selectedItems.length === 0 &&
+    (draft.tool === 'move_vertex' ||
+      draft.tool === 'add_vertex' ||
+      draft.tool === 'remove_vertex')
   ) {
     for (const n of controller.graph.nodes.values()) {
       editableVertices.push({ coord: [n.x, n.y], kind: 'node' });
     }
+  }
+
+  const illustrationLines = controller.graph.getIllustrationLines().map((il) => ({
+    id: il.id,
+    points: il.coords,
+    selected: selectedIllLineIds.has(il.id),
+  }));
+
+  const illustrationTexts: Array<{
+    readonly id: string;
+    readonly coord: readonly [number, number];
+    readonly text: string;
+    readonly fontSizePt: number;
+    readonly rotationDeg: number;
+    readonly selected: boolean;
+  }> = [];
+  for (const pt of controller.graph.points.values()) {
+    if (pt.layer !== 'illustration_punkt') continue;
+    if (String(pt.properties['typ'] ?? '').toLowerCase() !== 'illustration_text') continue;
+    const textVal = String(pt.properties['label'] ?? pt.properties['text'] ?? '').trim();
+    if (!textVal) continue;
+    const sizeRaw = Number(pt.properties['font_size_pt'] ?? pt.properties['radius_m'] ?? 11);
+    const rotRaw = Number(pt.properties['rotation_deg'] ?? 0);
+    illustrationTexts.push({
+      id: pt.id,
+      coord: [pt.x, pt.y],
+      text: textVal,
+      fontSizePt: Number.isFinite(sizeRaw) && sizeRaw > 0 ? sizeRaw : 11,
+      rotationDeg: Number.isFinite(rotRaw) ? rotRaw : 0,
+      selected: selectedPointIds.has(pt.id),
+    });
   }
 
   if (draft.offsetPreview && draft.offsetPreview.length >= 2) {
@@ -331,6 +422,16 @@ function buildOverlayFromController(
     unboundBoundaryEdges: showUnboundBoundaries
       ? collectUnboundBoundaryEdges(controller)
       : [],
+    illustrationLines,
+    illustrationTexts,
+    hoveredDeleteTarget: draft.hoveredDeleteTarget
+      ? {
+          rings: draft.hoveredDeleteTarget.rings,
+          lines: draft.hoveredDeleteTarget.lines,
+          points: draft.hoveredDeleteTarget.points,
+        }
+      : null,
+    selectionBox,
     // Crisp AutoCAD OSNAP vector symbols & HUD are rendered by drawCadEnhancements
     snapMarker: null,
     selectedPolygonRings,
@@ -835,8 +936,8 @@ function drawCadEnhancements(
   ctx.restore();
 }
 
-function selectionSignature(sel: CadSelection | null): string {
-  return sel ? `${sel.kind}:${sel.id}` : '';
+function selectionSignature(items: readonly CadSelection[]): string {
+  return items.map((s) => `${s.kind}:${s.id}`).join('|');
 }
 
 export function renderStep2Rita(
@@ -854,16 +955,66 @@ export function renderStep2Rita(
   const { controller } = state;
   let planLayers = callbacks.onGraphMutated();
   let lastSyncedRev = controller.getGraphRevision();
-  let lastSelectionSig = selectionSignature(controller.getSelection());
+  let lastSelectionSig = selectionSignature(controller.getSelectedItems());
   let lastMagicFailPoint: Coord2D | null = null;
   let lastMagicFailGaps: ReadonlyArray<{ distanceM: number }> = [];
   let closeToolWheel: (() => void) | null = null;
 
   // 1. Left Tool Rail
   const rebuildRail = (): void => {
-    renderToolRail(railEl, controller.getTool(), (tool) => {
+    const activeTool = controller.getTool();
+    renderToolRail(railEl, activeTool, (tool) => {
       controller.setTool(tool);
     });
+    const railList = railEl.querySelector('.pv-cad-rail');
+    if (railList) {
+      const extras: Array<{
+        id: 'administrativ_grans' | 'illustration_linje' | 'illustration_text';
+        label: string;
+        help: string;
+        icon: Parameters<typeof createElement>[0];
+      }> = [];
+      if (state.extraLayerToggles?.administrativGrans) {
+        extras.push({
+          id: 'administrativ_grans',
+          label: 'Administrativ gräns',
+          help: 'Rita administrativ gräns (— ·· —)',
+          icon: Spline,
+        });
+      }
+      if (state.extraLayerToggles?.illustrationLinjer) {
+        extras.push({
+          id: 'illustration_linje',
+          label: 'Illustrationslinje',
+          help: 'Rita fri illustrationslinje (exkluderas från NGP)',
+          icon: Pencil,
+        });
+      }
+      if (state.extraLayerToggles?.illustrationText) {
+        extras.push({
+          id: 'illustration_text',
+          label: 'Illustrationstext',
+          help: 'Placera fri text på kartan (exkluderas från NGP)',
+          icon: Type,
+        });
+      }
+      const delBtn = railList.querySelector('[data-testid="tool-delete"]');
+      for (const ex of extras) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = activeTool === ex.id ? 'pv-rail-tool is-active' : 'pv-rail-tool';
+        btn.setAttribute('aria-label', ex.label);
+        btn.setAttribute('aria-pressed', String(activeTool === ex.id));
+        btn.setAttribute('data-testid', `tool-${ex.id}`);
+        setElementTooltip(btn, { title: ex.label, desc: ex.help, side: 'right' });
+        btn.appendChild(makeIcon(ex.icon, 16));
+        btn.addEventListener('click', () => {
+          controller.setTool(ex.id);
+        });
+        if (delBtn) railList.insertBefore(btn, delBtn);
+        else railList.appendChild(btn);
+      }
+    }
   };
   rebuildRail();
 
@@ -1228,6 +1379,23 @@ export function renderStep2Rita(
   let lastToolOptionsKey = '';
   const syncToolOptionsBar = (): void => {
     const tool = controller.getTool();
+    const selItems = controller.getSelectedItems();
+    const singleSel = selItems.length === 1 ? selItems[0] : null;
+    const selEdge = singleSel?.kind === 'edge' ? controller.graph.edges.get(singleSel.id) : null;
+    const selPoint = singleSel?.kind === 'point' ? controller.graph.points.get(singleSel.id) : null;
+    const isSelectedIllText = Boolean(
+      selPoint &&
+        selPoint.layer === 'illustration_punkt' &&
+        String(selPoint.properties['typ'] ?? '').toLowerCase() === 'illustration_text',
+    );
+    const isSelectedAdminEdge = Boolean(
+      selEdge && selEdge.roles.includes('administrativ_grans'),
+    );
+    const stackedEdgeProvs =
+      selEdge && selEdge.roles.includes('egenskapslinje')
+        ? controller.graph.getEdgeLineProvisions(selEdge.id)
+        : [];
+
     const showStandaloneTarget =
       !controller.getActiveLegendMeta() &&
       (tool === 'magic_fill' || tool === 'rect_3click' || tool === 'fill_over');
@@ -1238,13 +1406,194 @@ export function renderStep2Rita(
           ? `arc:${controller.getArcMode()}:${controller.getArcTargetRole()}`
           : tool === 'pick_cad'
             ? `pick_cad:${controller.getPickCadTargetRole()}:${controller.getLastPickedCadLayer() ?? ''}:${controller.hasVisibleCadFeatures()}`
-            : showStandaloneTarget
-              ? `target:${tool}`
-              : tool;
+            : tool === 'administrativ_grans' || (tool === 'select' && isSelectedAdminEdge)
+              ? `admin_line:${tool}:${selEdge?.id ?? 'default'}:${String(selEdge?.properties['katalog_uuid'] ?? controller.getDefaultAdminLineProps()['katalog_uuid'] ?? '')}:${String(selEdge?.properties['anteckning'] ?? controller.getDefaultAdminLineProps()['anteckning'] ?? '')}`
+              : tool === 'illustration_text' || (tool === 'select' && isSelectedIllText)
+                ? `ill_text:${tool}:${selPoint?.id ?? 'default'}:${selPoint ? String(selPoint.properties['label'] ?? '') : controller.getIllustrationTextConfig().text}:${selPoint ? String(selPoint.properties['font_size_pt'] ?? '') : controller.getIllustrationTextConfig().fontSizePt}:${selPoint ? String(selPoint.properties['rotation_deg'] ?? '') : controller.getIllustrationTextConfig().rotationDeg}`
+                : tool === 'select' && stackedEdgeProvs.length > 0 && selEdge
+                  ? `edge_stack:${selEdge.id}:${stackedEdgeProvs.length}`
+                  : showStandaloneTarget
+                    ? `target:${tool}`
+                    : tool;
     if (key === lastToolOptionsKey) return;
     lastToolOptionsKey = key;
 
     toolOptionsBar.replaceChildren();
+    if (tool === 'administrativ_grans' || (tool === 'select' && isSelectedAdminEdge)) {
+      toolOptionsBar.hidden = false;
+      const adminLegendItems = (state.planLegend ?? []).filter(
+        (i) => i.targetLayer === 'administrativ_bestammelse',
+      );
+      const curProps = isSelectedAdminEdge && selEdge
+        ? selEdge.properties
+        : controller.getDefaultAdminLineProps();
+      const applyAdminPatch = (patch: Record<string, string | number | null>): void => {
+        if (isSelectedAdminEdge && selEdge) {
+          controller.setEdgeAdminProps(selEdge.id, patch);
+        } else {
+          controller.setDefaultAdminLineProps({ ...controller.getDefaultAdminLineProps(), ...patch });
+        }
+      };
+
+      const linkLbl = document.createElement('span');
+      linkLbl.className = 'pv-num-lbl';
+      linkLbl.textContent = 'Koppla admin-rad:';
+      const linkSel = document.createElement('select');
+      linkSel.className = 'pv-select pv-select-sm';
+      linkSel.setAttribute('data-testid', 'cad-admin-link-select');
+      const noneOpt = document.createElement('option');
+      noneOpt.value = '';
+      noneOpt.textContent = 'Fri anteckning / ingen';
+      linkSel.appendChild(noneOpt);
+      for (const item of adminLegendItems) {
+        const opt = document.createElement('option');
+        opt.value = item.id;
+        opt.textContent = legendItemDisplayTitle(item) || item.formulering.slice(0, 32);
+        if (
+          String(curProps['katalog_uuid'] ?? '') === item.katalogUuid &&
+          String(curProps['formulering'] ?? '') === item.formulering
+        ) {
+          opt.selected = true;
+        }
+        linkSel.appendChild(opt);
+      }
+      linkSel.addEventListener('change', () => {
+        const picked = adminLegendItems.find((i) => i.id === linkSel.value);
+        if (picked) {
+          applyAdminPatch({
+            katalog_uuid: picked.katalogUuid,
+            bestammelsekod: picked.bestammelsekod,
+            beteckning: picked.beteckning,
+            formulering: picked.formulering,
+            kategori: picked.kategori,
+          });
+        } else {
+          applyAdminPatch({
+            katalog_uuid: null,
+            bestammelsekod: null,
+            beteckning: null,
+            formulering: null,
+            kategori: null,
+          });
+        }
+      });
+
+      const noteLbl = document.createElement('label');
+      noteLbl.className = 'pv-num-lbl';
+      noteLbl.textContent = 'Anteckning:';
+      const noteInp = document.createElement('input');
+      noteInp.type = 'text';
+      noteInp.className = 'pv-input pv-input-sm';
+      noteInp.placeholder = 't.ex. Genomförandetid 5 år';
+      noteInp.value = String(curProps['anteckning'] ?? '');
+      noteInp.setAttribute('data-testid', 'cad-admin-note-input');
+      noteInp.addEventListener('change', () => {
+        applyAdminPatch({ anteckning: noteInp.value.trim() || null });
+      });
+      toolOptionsBar.append(linkLbl, linkSel, noteLbl, noteInp);
+      return;
+    }
+
+    if (tool === 'illustration_text' || (tool === 'select' && isSelectedIllText)) {
+      toolOptionsBar.hidden = false;
+      const curText =
+        isSelectedIllText && selPoint
+          ? String(selPoint.properties['label'] ?? '')
+          : controller.getIllustrationTextConfig().text;
+      const curSize =
+        isSelectedIllText && selPoint
+          ? Number(selPoint.properties['font_size_pt'] ?? selPoint.properties['radius_m'] ?? 11)
+          : controller.getIllustrationTextConfig().fontSizePt;
+      const curRot =
+        isSelectedIllText && selPoint
+          ? Number(selPoint.properties['rotation_deg'] ?? 0)
+          : controller.getIllustrationTextConfig().rotationDeg;
+
+      const txtLbl = document.createElement('label');
+      txtLbl.className = 'pv-num-lbl';
+      txtLbl.textContent = 'Text:';
+      const txtInp = document.createElement('input');
+      txtInp.type = 'text';
+      txtInp.className = 'pv-input pv-input-sm';
+      txtInp.value = curText;
+      txtInp.setAttribute('data-testid', 'cad-ill-text-input');
+      txtInp.addEventListener('change', () => {
+        if (isSelectedIllText && selPoint) {
+          controller.updateIllustrationTextPoint(selPoint.id, { text: txtInp.value });
+        } else {
+          controller.setIllustrationTextConfig({ text: txtInp.value });
+        }
+      });
+
+      const szLbl = document.createElement('label');
+      szLbl.className = 'pv-num-lbl';
+      szLbl.textContent = 'Storlek (pt):';
+      const szSel = document.createElement('select');
+      szSel.className = 'pv-select pv-select-sm';
+      szSel.setAttribute('data-testid', 'cad-ill-text-size');
+      for (const ptSz of [8, 10, 11, 14, 18, 24]) {
+        const opt = document.createElement('option');
+        opt.value = String(ptSz);
+        opt.textContent = `${ptSz} pt`;
+        if (Math.round(curSize) === ptSz) opt.selected = true;
+        szSel.appendChild(opt);
+      }
+      szSel.addEventListener('change', () => {
+        const nextSz = Number(szSel.value) || 11;
+        if (isSelectedIllText && selPoint) {
+          controller.updateIllustrationTextPoint(selPoint.id, { fontSizePt: nextSz });
+        } else {
+          controller.setIllustrationTextConfig({ fontSizePt: nextSz });
+        }
+      });
+
+      const rotLbl = document.createElement('label');
+      rotLbl.className = 'pv-num-lbl';
+      rotLbl.textContent = 'Rotation (°):';
+      const rotInp = document.createElement('input');
+      rotInp.type = 'text';
+      rotInp.className = 'pv-num-input pv-num-input-sm';
+      rotInp.value = formatera(curRot, 0);
+      rotInp.setAttribute('data-testid', 'cad-ill-text-rot');
+      rotInp.addEventListener('change', () => {
+        const v = parseSvFloat(rotInp.value);
+        if (v !== null) {
+          if (isSelectedIllText && selPoint) {
+            controller.updateIllustrationTextPoint(selPoint.id, { rotationDeg: v });
+          } else {
+            controller.setIllustrationTextConfig({ rotationDeg: v });
+          }
+        }
+      });
+
+      toolOptionsBar.append(txtLbl, txtInp, szLbl, szSel, rotLbl, rotInp);
+      return;
+    }
+
+    if (tool === 'select' && stackedEdgeProvs.length > 0 && selEdge) {
+      toolOptionsBar.hidden = false;
+      const lbl = document.createElement('span');
+      lbl.className = 'pv-num-lbl';
+      lbl.textContent = `Egenskapslinjer (${stackedEdgeProvs.length}):`;
+      toolOptionsBar.appendChild(lbl);
+      stackedEdgeProvs.forEach((pr, idx) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'pv-btn pv-btn-sm';
+        chip.setAttribute('data-testid', `cad-edge-stack-rm-${idx}`);
+        const tag =
+          String(pr['beteckning'] ?? '').trim() ||
+          formatSymbolTypLabelSv(String(pr['symbol_typ'] ?? '')) ||
+          'Bestämmelse';
+        chip.textContent = `${tag} ×`;
+        chip.title = `Ta bort ${tag} från denna kant`;
+        chip.addEventListener('click', () => {
+          controller.removeEdgeLineProvisionAt(selEdge.id, idx);
+        });
+        toolOptionsBar.appendChild(chip);
+      });
+      return;
+    }
     if (showStandaloneTarget) {
       toolOptionsBar.hidden = false;
       const lbl = document.createElement('span');
@@ -1267,6 +1616,8 @@ export function renderStep2Rita(
         ['planomradesgrans', 'Plangräns / Planområde'],
         ['anvandningsgrans', 'Användningsgräns'],
         ['egenskapsgrans', 'Egenskapsgräns'],
+        ['sekundar_egenskapsgrans', 'Sekundär egenskapsgräns (+)'],
+        ['administrativ_grans', 'Administrativ gräns (— ·· —)'],
         ['egenskapslinje', 'Egenskapslinje'],
       ] as const) {
         const opt = document.createElement('option');
@@ -1439,6 +1790,8 @@ export function renderStep2Rita(
         ['anvandningsgrans', 'Användningsgräns'],
         ['planomradesgrans', 'Plangräns'],
         ['egenskapsgrans', 'Egenskapsgräns'],
+        ['sekundar_egenskapsgrans', 'Sekundär egenskapsgräns (+)'],
+        ['administrativ_grans', 'Administrativ gräns (— ·· —)'],
         ['egenskapslinje', 'Egenskapslinje'],
       ] as const) {
         const opt = document.createElement('option');
@@ -1592,7 +1945,22 @@ export function renderStep2Rita(
     setNumericBarCollapsed(!numericBarCollapsed);
   });
 
-  draftActionsEl.append(bridgeGapsBtn, finishDraftBtn, cancelDraftBtn, toggleNumericBarBtn);
+  const deleteSelectionBtn = document.createElement('button');
+  deleteSelectionBtn.type = 'button';
+  deleteSelectionBtn.className = 'pv-btn pv-btn-sm pv-btn-warn';
+  deleteSelectionBtn.setAttribute('data-testid', 'cad-delete-selection-btn');
+  deleteSelectionBtn.hidden = true;
+  deleteSelectionBtn.addEventListener('click', () => {
+    controller.deleteCurrentSelection();
+  });
+
+  draftActionsEl.append(
+    deleteSelectionBtn,
+    bridgeGapsBtn,
+    finishDraftBtn,
+    cancelDraftBtn,
+    toggleNumericBarBtn,
+  );
   statusBar.append(statusTextEl, draftActionsEl);
 
   mapCard.append(toolbar, toolOptionsBar, activeLegendBanner, viewportEl, statusBar, numBar.element);
@@ -1633,6 +2001,112 @@ export function renderStep2Rita(
     downWorld: Coord2D;
     downMods: { ctrl: boolean; shift: boolean; alt: boolean; pointerType: 'mouse' | 'touch' | 'pen' };
   } | null = null;
+  let rightPanState: {
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startCenterE: number;
+    startCenterN: number;
+    moved: boolean;
+  } | null = null;
+  let suppressNextContextMenuUntil = 0;
+  let boxDragState: {
+    mode: 'select' | 'delete';
+    pointerId: number;
+    startX: number;
+    startY: number;
+    currentX: number;
+    currentY: number;
+    startWorld: Coord2D;
+    currentWorld: Coord2D;
+    moved: boolean;
+    mods: { ctrl: boolean; shift: boolean; alt: boolean; pointerType: 'mouse' | 'touch' | 'pen' };
+  } | null = null;
+  let activeIllTextDrag: {
+    pointId: string;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    offsetE: number;
+    offsetN: number;
+    moved: boolean;
+    downWorld: Coord2D;
+    downMods: { ctrl: boolean; shift: boolean; alt: boolean; pointerType: 'mouse' | 'touch' | 'pen' };
+  } | null = null;
+  let inlineTextInputWrap: HTMLElement | null = null;
+  const closeInlineTextInput = (): void => {
+    if (inlineTextInputWrap) {
+      inlineTextInputWrap.remove();
+      inlineTextInputWrap = null;
+    }
+  };
+  const openInlineTextInput = (clientX: number, clientY: number, worldPt: Coord2D): void => {
+    closeInlineTextInput();
+    const vpRect = viewportEl.getBoundingClientRect();
+    const leftPx = Math.max(8, Math.min(Math.max(8, vpRect.width - 210), clientX - vpRect.left));
+    const topPx = Math.max(8, Math.min(Math.max(8, vpRect.height - 44), clientY - vpRect.top - 16));
+    const wrap = document.createElement('div');
+    wrap.style.position = 'absolute';
+    wrap.style.left = `${leftPx}px`;
+    wrap.style.top = `${topPx}px`;
+    wrap.style.zIndex = '40';
+    wrap.style.display = 'flex';
+    wrap.style.gap = '4px';
+    wrap.style.padding = '4px';
+    wrap.style.background = '#ffffff';
+    wrap.style.border = '2px solid #0f172a';
+    wrap.style.borderRadius = '0px';
+
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'pv-input pv-input-sm';
+    inp.setAttribute('data-testid', 'cad-inline-text-input');
+    inp.placeholder = 'Skriv text (Enter)…';
+    inp.value = controller.getIllustrationTextConfig().text;
+    inp.style.width = '150px';
+
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
+    okBtn.textContent = 'OK';
+
+    let settled = false;
+    const commit = (): void => {
+      if (settled) return;
+      settled = true;
+      const val = inp.value.trim();
+      closeInlineTextInput();
+      if (val) {
+        const cfg = controller.getIllustrationTextConfig();
+        controller.setIllustrationTextConfig({ text: val });
+        controller.addIllustrationTextAt(worldPt, val, cfg.fontSizePt, cfg.rotationDeg);
+      }
+    };
+    const abort = (): void => {
+      if (settled) return;
+      settled = true;
+      closeInlineTextInput();
+    };
+    okBtn.addEventListener('click', commit);
+    inp.addEventListener('keydown', (kev) => {
+      if (kev.key === 'Enter') {
+        kev.preventDefault();
+        kev.stopPropagation();
+        commit();
+      } else if (kev.key === 'Escape') {
+        kev.preventDefault();
+        kev.stopPropagation();
+        abort();
+      }
+    });
+    wrap.append(inp, okBtn);
+    viewportEl.appendChild(wrap);
+    inlineTextInputWrap = wrap;
+    inp.focus();
+    inp.select();
+  };
 
   const currentViewport = (): MapViewport => {
     const rect = viewportEl.getBoundingClientRect();
@@ -1738,6 +2212,23 @@ export function renderStep2Rita(
       egenskapslinje: planLayerVis.egenskapslinje ? planLayers.egenskapslinje : [],
       egenskapspunkt: planLayerVis.egenskapspunkt ? planLayers.egenskapspunkt : [],
     };
+    const activeSelectionBox: CadOverlaySelectionBox | null =
+      boxDragState && boxDragState.moved
+        ? {
+            a: boxDragState.startWorld,
+            b: boxDragState.currentWorld,
+            mode:
+              boxDragState.mode === 'delete'
+                ? 'delete'
+                : boxDragState.currentX >= boxDragState.startX
+                  ? 'window'
+                  : 'crossing',
+          }
+        : null;
+    canvas.dataset.selectionBoxMode = activeSelectionBox?.mode ?? '';
+    canvas.dataset.selectedCount = String(controller.getSelectedItems().length);
+    canvas.dataset.deleteHoverLabel = controller.getDraftState().hoveredDeleteTarget?.label ?? '';
+
     renderMapToPainter(
       painter,
       {
@@ -1755,6 +2246,7 @@ export function renderStep2Rita(
           controller,
           state.highlightPoint,
           planLayerVis.unbound_boundaries,
+          activeSelectionBox,
         ),
       },
       vp,
@@ -2038,22 +2530,25 @@ export function renderStep2Rita(
       syncControls();
     });
 
-    const rawSel = controller.getSelection();
-    const curSelection =
-      rawSel &&
-      ((rawSel.kind === 'face' && controller.graph.faces.has(rawSel.id)) ||
+    const rawSelList = controller.getSelectedItems().filter(
+      (rawSel) =>
+        (rawSel.kind === 'face' && controller.graph.faces.has(rawSel.id)) ||
         (rawSel.kind === 'edge' && controller.graph.edges.has(rawSel.id)) ||
         (rawSel.kind === 'node' && controller.graph.nodes.has(rawSel.id)) ||
         (rawSel.kind === 'point' && controller.graph.points.has(rawSel.id)) ||
-        (rawSel.kind === 'admin' && controller.graph.adminFeatures.has(rawSel.id)))
-        ? rawSel
-        : null;
+        (rawSel.kind === 'illustration_linje' &&
+          controller.graph.getIllustrationLines().some((l) => l.id === rawSel.id)) ||
+        (rawSel.kind === 'admin' && controller.graph.adminFeatures.has(rawSel.id)),
+    );
+    const curSelection = rawSelList[rawSelList.length - 1] ?? null;
     const selStackCount =
-      curSelection?.kind === 'face'
-        ? Math.max(1, getOverlappingFacesForFace(controller.graph, curSelection.id).length)
-        : curSelection
-          ? 1
-          : 0;
+      rawSelList.length > 1
+        ? rawSelList.length
+        : curSelection?.kind === 'face'
+          ? Math.max(1, getOverlappingFacesForFace(controller.graph, curSelection.id).length)
+          : curSelection
+            ? 1
+            : 0;
     const objTab = document.createElement('button');
     objTab.type = 'button';
     objTab.setAttribute('role', 'tab');
@@ -2144,6 +2639,120 @@ export function renderStep2Rita(
           syncPanel();
         });
         boundaryList.appendChild(bBtn);
+      }
+
+      if (state.extraLayerToggles?.sekundarEgenskapsgrans) {
+        const secBtn = document.createElement('button');
+        secBtn.type = 'button';
+        secBtn.className =
+          curTool === 'sekundar_egenskapsgrans' && !activeLegendId
+            ? 'pv-rita-legend-item is-active'
+            : 'pv-rita-legend-item';
+        secBtn.setAttribute('data-testid', 'rita-legend-boundary-sekundar_egenskapsgrans');
+        setElementTooltip(secBtn, {
+          title: 'Sekundär egenskapsgräns (+)',
+          desc: 'Rita sekundär egenskapsgräns enligt BFS 2020:6',
+          side: 'left',
+        });
+        secBtn.append(renderBoundarySwatchSvg('sekundar_egenskapsgrans'));
+        const txt = document.createElement('span');
+        txt.className = 'pv-rita-legend-item-label';
+        txt.textContent = 'Sekundär egenskapsgräns (+)';
+        secBtn.appendChild(txt);
+        secBtn.addEventListener('click', () => {
+          activeLegendId = null;
+          callbacks.onSelectLegendItem?.(null);
+          controller.setTool('sekundar_egenskapsgrans');
+          syncActiveLegendBanner();
+          syncPanel();
+        });
+        boundaryList.appendChild(secBtn);
+      }
+
+      if (state.extraLayerToggles?.administrativGrans) {
+        const admBtn = document.createElement('button');
+        admBtn.type = 'button';
+        admBtn.className =
+          curTool === 'administrativ_grans' && !activeLegendId
+            ? 'pv-rita-legend-item is-active'
+            : 'pv-rita-legend-item';
+        admBtn.setAttribute('data-testid', 'rita-legend-boundary-administrativ_grans');
+        setElementTooltip(admBtn, {
+          title: 'Administrativ gräns (— ·· —)',
+          desc: 'Rita skärande grov streck-dubbelpunkt för genomförandetid/huvudmannaskap',
+          side: 'left',
+        });
+        admBtn.append(makeExtraBoundarySwatchSvg('administrativ_grans'));
+        const txt = document.createElement('span');
+        txt.className = 'pv-rita-legend-item-label';
+        txt.textContent = 'Administrativ gräns (— ·· —)';
+        admBtn.appendChild(txt);
+        admBtn.addEventListener('click', () => {
+          activeLegendId = null;
+          callbacks.onSelectLegendItem?.(null);
+          controller.setTool('administrativ_grans');
+          syncActiveLegendBanner();
+          syncPanel();
+        });
+        boundaryList.appendChild(admBtn);
+      }
+
+      if (state.extraLayerToggles?.illustrationLinjer) {
+        const ilBtn = document.createElement('button');
+        ilBtn.type = 'button';
+        ilBtn.className =
+          curTool === 'illustration_linje' && !activeLegendId
+            ? 'pv-rita-legend-item is-active'
+            : 'pv-rita-legend-item';
+        ilBtn.setAttribute('data-testid', 'rita-legend-illustration-linje');
+        setElementTooltip(ilBtn, {
+          title: 'Illustrationslinje (ej NGP)',
+          desc: 'Fri illustrationslinje i icke-juridiskt lager',
+          side: 'left',
+        });
+        ilBtn.append(makeExtraBoundarySwatchSvg('illustration_linje'));
+        const txt = document.createElement('span');
+        txt.className = 'pv-rita-legend-item-label';
+        txt.textContent = 'Illustrationslinje (ej NGP)';
+        ilBtn.appendChild(txt);
+        ilBtn.addEventListener('click', () => {
+          activeLegendId = null;
+          callbacks.onSelectLegendItem?.(null);
+          controller.setTool('illustration_linje');
+          syncActiveLegendBanner();
+          syncPanel();
+        });
+        boundaryList.appendChild(ilBtn);
+      }
+
+      if (state.extraLayerToggles?.illustrationText) {
+        const itBtn = document.createElement('button');
+        itBtn.type = 'button';
+        itBtn.className =
+          curTool === 'illustration_text' && !activeLegendId
+            ? 'pv-rita-legend-item is-active'
+            : 'pv-rita-legend-item';
+        itBtn.setAttribute('data-testid', 'rita-legend-illustration-text');
+        setElementTooltip(itBtn, {
+          title: 'Illustrationstext (ej NGP)',
+          desc: 'Placera och redigera text på kartan i icke-juridiskt lager',
+          side: 'left',
+        });
+        const icWrap = document.createElement('span');
+        icWrap.className = 'pv-legend-icon-swatch';
+        icWrap.appendChild(makeIcon(Type, 16));
+        const txt = document.createElement('span');
+        txt.className = 'pv-rita-legend-item-label';
+        txt.textContent = 'Illustrationstext (ej NGP)';
+        itBtn.append(icWrap, txt);
+        itBtn.addEventListener('click', () => {
+          activeLegendId = null;
+          callbacks.onSelectLegendItem?.(null);
+          controller.setTool('illustration_text');
+          syncActiveLegendBanner();
+          syncPanel();
+        });
+        boundaryList.appendChild(itBtn);
       }
 
       if (state.grundkartaLayers.length > 0) {
@@ -2478,6 +3087,20 @@ export function renderStep2Rita(
     finishDraftBtn.hidden = !drafting || draft.draftPoints.length < 2;
     cancelDraftBtn.hidden = !drafting && tool === 'select';
 
+    const selSummary = controller.getSelectionSummary();
+    if (!drafting && selSummary.count >= 1) {
+      deleteSelectionBtn.hidden = false;
+      deleteSelectionBtn.replaceChildren(
+        makeIcon(Trash2, 13),
+        document.createTextNode(`Ta bort (${selSummary.count} st)`),
+      );
+      deleteSelectionBtn.title = selSummary.text
+        ? `Ta bort ${selSummary.text} (Backspace / Delete)`
+        : 'Ta bort markering (Backspace / Delete)';
+    } else {
+      deleteSelectionBtn.hidden = true;
+    }
+
     if (
       tool === 'magic_fill' &&
       draft.magicFillPreview &&
@@ -2519,8 +3142,12 @@ export function renderStep2Rita(
       }
       statusTextEl.className = 'pv-muted';
     } else {
+      const selectedItems = controller.getSelectedItems();
       const sel = controller.getSelection();
-      if (tool === 'select' && activePanelTab === 'teckenforklaring' && sel?.kind === 'face') {
+      if (tool === 'select' && selectedItems.length > 1) {
+        statusTextEl.textContent = `Markerat: ${selSummary.text || `${selSummary.count} st`} — tryck Backspace/Delete eller klicka Ta bort`;
+        statusTextEl.className = 'pv-status-info';
+      } else if (tool === 'select' && activePanelTab === 'teckenforklaring' && sel?.kind === 'face') {
         const stack = getOverlappingFacesForFace(controller.graph, sel.id);
         if (stack.length > 0) {
           const ordered = [...stack].sort((a, b) => {
@@ -2545,6 +3172,9 @@ export function renderStep2Rita(
           statusTextEl.textContent = CAD_TOOL_HINTS_SV[tool];
           statusTextEl.className = 'pv-muted';
         }
+      } else if (tool === 'select' && selSummary.count === 1 && selSummary.text) {
+        statusTextEl.textContent = `Markerat: ${selSummary.text} — tryck Backspace/Delete eller klicka Ta bort`;
+        statusTextEl.className = 'pv-status-info';
       } else {
         statusTextEl.textContent = CAD_TOOL_HINTS_SV[tool];
         statusTextEl.className = 'pv-muted';
@@ -2561,7 +3191,7 @@ export function renderStep2Rita(
 
   const unsubController = controller.subscribe(() => {
     const rev = controller.getGraphRevision();
-    const selSig = selectionSignature(controller.getSelection());
+    const selSig = selectionSignature(controller.getSelectedItems());
     const revChanged = rev !== lastSyncedRev;
     const selChanged = selSig !== lastSelectionSig;
     if (revChanged) {
@@ -2717,9 +3347,32 @@ export function renderStep2Rita(
       return;
     }
 
+    // Right mouse drag (>= 4 px) pans; quick right click (< 4 px) opens tool wheel via contextmenu
+    if (ev.button === 2) {
+      rightPanState = {
+        pointerId: ev.pointerId,
+        startX: ev.clientX,
+        startY: ev.clientY,
+        startCenterE: localCenterE,
+        startCenterN: localCenterN,
+        moved: false,
+      };
+      try {
+        canvas.setPointerCapture(ev.pointerId);
+      } catch {
+        // Ignore synthetic pointer events without capture support
+      }
+      return;
+    }
+
     if (ev.button !== 0) return;
 
     const curTool = controller.getTool();
+    if (curTool === 'illustration_text') {
+      openInlineTextInput(ev.clientX, ev.clientY, pt);
+      return;
+    }
+
     if ((curTool === 'select' || curTool === 'move_label') && !ev.altKey) {
       const hitLbl = hitTestPlacedLabel(ev.clientX, ev.clientY);
       if (hitLbl) {
@@ -2739,23 +3392,66 @@ export function renderStep2Rita(
         scheduleDraw();
         return;
       }
+      if (curTool === 'select' && !ev.shiftKey) {
+        const hitIllId = controller.hitTestIllustrationText(pt, meterPerPx() * 8);
+        if (hitIllId) {
+          const illPt = controller.graph.points.get(hitIllId);
+          if (illPt) {
+            activeIllTextDrag = {
+              pointId: hitIllId,
+              pointerId: ev.pointerId,
+              startX: ev.clientX,
+              startY: ev.clientY,
+              origX: illPt.x,
+              origY: illPt.y,
+              offsetE: illPt.x - pt[0],
+              offsetN: illPt.y - pt[1],
+              moved: false,
+              downWorld: pt,
+              downMods: mods,
+            };
+            canvas.setPointerCapture(ev.pointerId);
+            scheduleDraw();
+            return;
+          }
+        }
+      }
       if (curTool === 'move_label') {
         return;
       }
     }
 
-    // In 'select' tool, Alt+drag clones selected object (Illustrator copy); regular drag pans
+    // In 'select' tool, regular left-drag (>= 4 px) draws AutoCAD window/crossing selection box
     if (curTool === 'select' && !ev.altKey) {
-      panState = {
+      boxDragState = {
+        mode: 'select',
         pointerId: ev.pointerId,
         startX: ev.clientX,
         startY: ev.clientY,
-        startCenterE: localCenterE,
-        startCenterN: localCenterN,
+        currentX: ev.clientX,
+        currentY: ev.clientY,
+        startWorld: pt,
+        currentWorld: pt,
         moved: false,
-        pendingSelectIfClick: true,
-        downWorld: pt,
-        downMods: mods,
+        mods,
+      };
+      canvas.setPointerCapture(ev.pointerId);
+      return;
+    }
+
+    // In 'delete' tool, left-drag (>= 4 px) draws red dashed crossing sweep box
+    if (curTool === 'delete') {
+      boxDragState = {
+        mode: 'delete',
+        pointerId: ev.pointerId,
+        startX: ev.clientX,
+        startY: ev.clientY,
+        currentX: ev.clientX,
+        currentY: ev.clientY,
+        startWorld: pt,
+        currentWorld: pt,
+        moved: false,
+        mods,
       };
       canvas.setPointerCapture(ev.pointerId);
       return;
@@ -2817,6 +3513,61 @@ export function renderStep2Rita(
         scheduleDraw();
       }
       return;
+    }
+
+    if (rightPanState && rightPanState.pointerId === ev.pointerId) {
+      const dxPx = ev.clientX - rightPanState.startX;
+      const dyPx = ev.clientY - rightPanState.startY;
+      if (!rightPanState.moved && Math.hypot(dxPx, dyPx) >= 4) {
+        rightPanState.moved = true;
+        viewportEl.classList.add('is-panning');
+      }
+      if (rightPanState.moved) {
+        const dxMm = dxPx / CSS_PX_PER_MM;
+        const dyMm = dyPx / CSS_PX_PER_MM;
+        const mPerMm = localScale / 1000.0;
+        localCenterE = rightPanState.startCenterE - dxMm * mPerMm;
+        localCenterN = rightPanState.startCenterN + dyMm * mPerMm;
+        scheduleDraw();
+        return;
+      }
+    }
+
+    if (activeIllTextDrag && activeIllTextDrag.pointerId === ev.pointerId) {
+      const distPx = Math.hypot(
+        ev.clientX - activeIllTextDrag.startX,
+        ev.clientY - activeIllTextDrag.startY,
+      );
+      if (!activeIllTextDrag.moved && distPx >= 4) {
+        activeIllTextDrag.moved = true;
+      }
+      if (activeIllTextDrag.moved) {
+        controller.graph.movePointFeature(
+          activeIllTextDrag.pointId,
+          pt[0] + activeIllTextDrag.offsetE,
+          pt[1] + activeIllTextDrag.offsetN,
+        );
+        canvas.style.cursor = 'grabbing';
+        scheduleDraw();
+      }
+      return;
+    }
+
+    if (boxDragState && boxDragState.pointerId === ev.pointerId) {
+      const distPx = Math.hypot(
+        ev.clientX - boxDragState.startX,
+        ev.clientY - boxDragState.startY,
+      );
+      if (!boxDragState.moved && distPx >= 4) {
+        boxDragState.moved = true;
+      }
+      boxDragState.currentX = ev.clientX;
+      boxDragState.currentY = ev.clientY;
+      boxDragState.currentWorld = pt;
+      if (boxDragState.moved) {
+        scheduleDraw();
+        return;
+      }
     }
 
     if (panState && panState.pointerId === ev.pointerId) {
@@ -2925,6 +3676,72 @@ export function renderStep2Rita(
       return;
     }
 
+    if (rightPanState && rightPanState.pointerId === ev.pointerId) {
+      const rp = rightPanState;
+      rightPanState = null;
+      viewportEl.classList.remove('is-panning');
+      if (canvas.hasPointerCapture(ev.pointerId)) {
+        canvas.releasePointerCapture(ev.pointerId);
+      }
+      if (rp.moved) {
+        suppressNextContextMenuUntil = performance.now() + 350;
+        callbacks.onViewChanged(localCenterE, localCenterN, localScale);
+      }
+      return;
+    }
+
+    if (activeIllTextDrag && activeIllTextDrag.pointerId === ev.pointerId) {
+      const drag = activeIllTextDrag;
+      activeIllTextDrag = null;
+      canvas.style.cursor = '';
+      if (canvas.hasPointerCapture(ev.pointerId)) {
+        canvas.releasePointerCapture(ev.pointerId);
+      }
+      if (drag.moved && !isCancel) {
+        const curPt = controller.graph.points.get(drag.pointId);
+        if (curPt) {
+          const finalX = curPt.x;
+          const finalY = curPt.y;
+          controller.graph.movePointFeature(drag.pointId, drag.origX, drag.origY);
+          controller.movePointInHistory(drag.pointId, finalX, finalY, 'Flytta illustrationstext');
+        }
+        scheduleDraw();
+      } else if (drag.moved && isCancel) {
+        controller.graph.movePointFeature(drag.pointId, drag.origX, drag.origY);
+        scheduleDraw();
+      } else if (!isCancel) {
+        controller.pointerDown(drag.downWorld, meterPerPx(), drag.downMods);
+        controller.pointerUp(drag.downWorld, meterPerPx(), drag.downMods);
+        syncPanel();
+      }
+      return;
+    }
+
+    if (boxDragState && boxDragState.pointerId === ev.pointerId) {
+      const bd = boxDragState;
+      boxDragState = null;
+      if (canvas.hasPointerCapture(ev.pointerId)) {
+        canvas.releasePointerCapture(ev.pointerId);
+      }
+      if (bd.moved && !isCancel) {
+        if (bd.mode === 'delete') {
+          controller.deleteInBox(bd.startWorld, bd.currentWorld);
+        } else {
+          const selectMode = bd.currentX >= bd.startX ? 'window' : 'crossing';
+          controller.selectInBox(bd.startWorld, bd.currentWorld, selectMode, bd.mods.shift);
+        }
+        syncPanel();
+        syncControls();
+        scheduleDraw();
+      } else if (!isCancel) {
+        controller.pointerDown(bd.startWorld, meterPerPx(), bd.mods);
+        controller.pointerUp(bd.startWorld, meterPerPx(), bd.mods);
+        syncPanel();
+        scheduleDraw();
+      }
+      return;
+    }
+
     if (panState && panState.pointerId === ev.pointerId) {
       const ps = panState;
       panState = null;
@@ -2997,6 +3814,10 @@ export function renderStep2Rita(
 
   canvas.addEventListener('contextmenu', (ev) => {
     ev.preventDefault();
+    if (rightPanState?.moved || performance.now() < suppressNextContextMenuUntil) {
+      suppressNextContextMenuUntil = 0;
+      return;
+    }
     if (closeToolWheel) {
       closeToolWheel();
       closeToolWheel = null;
@@ -3118,6 +3939,7 @@ export function renderStep2Rita(
       zoomDebounceTimer = null;
     }
     gkCache.dispose();
+    closeInlineTextInput();
     if (closeToolWheel) closeToolWheel();
     unsubController();
     controller.clearHoverPreview();

@@ -1,4 +1,4 @@
-import { createElement, FilePlus2, FolderOpen, Layers, Maximize2, Save, ZoomIn, ZoomOut } from 'lucide';
+import { createElement, FilePlus2, FolderOpen, Layers, Maximize2, Save, Timer, ZoomIn, ZoomOut } from 'lucide';
 import {
   NEUTRAL_PROFILE_ID,
   BoverketCatalog,
@@ -92,6 +92,7 @@ export interface Step1Callbacks {
   onCrsChanged: (crs: string) => void;
   onCursorMoved: (n: number, e: number) => void;
   onGrundkartaLayersChanged: () => void;
+  onStartTaraChallenge?: () => void;
 }
 
 const CSS_PX_PER_MM = 96.0 / 25.4;
@@ -1217,6 +1218,23 @@ export function renderStep1Underlag(
       proxy(I18N_SV.step1.openGrundkartaBtn, Layers, gkBtn, 'start-open-grundkarta-btn'),
     );
 
+    const taraWrap = document.createElement('div');
+    taraWrap.className = 'pv-start-tara-wrap';
+    const taraBtn = document.createElement('button');
+    taraBtn.type = 'button';
+    taraBtn.className = 'pv-btn pv-start-tara-btn';
+    taraBtn.setAttribute('data-testid', 'start-tara-challenge-btn');
+    taraBtn.append(makeIcon(Timer), document.createTextNode('Öva på tid — Taras utmaning'));
+    setElementTooltip(taraBtn, {
+      title: 'Taras utmaning (ca 2 min)',
+      desc: 'Lär dig plankarteflödet på ett övningskvarter och försök slå Taras rekord.',
+      side: 'right',
+    });
+    taraBtn.addEventListener('click', () => {
+      callbacks.onStartTaraChallenge?.();
+    });
+    taraWrap.appendChild(taraBtn);
+
     const note = document.createElement('p');
     note.className = 'pv-start-not';
     note.textContent = I18N_SV.step1.startNote;
@@ -1227,7 +1245,7 @@ export function renderStep1Underlag(
     credit.textContent = I18N_SV.step1.startPaintingCredit;
     credit.hidden = !I18N_SV.step1.startPaintingCredit;
 
-    body.append(h, tag, actions, note, credit);
+    body.append(h, tag, actions, taraWrap, note, credit);
     start.append(fig, body);
     stageEl.appendChild(start);
   }

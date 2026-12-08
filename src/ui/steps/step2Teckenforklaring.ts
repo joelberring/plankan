@@ -20,7 +20,16 @@ import {
   type PlanLayersMap,
   type ProvisionEntry,
 } from '../../engine';
-import { renderBoundarySwatchSvg, renderLegendSwatchSvg } from '../legend/legendSwatch';
+import {
+  createDefaultExtraLayerToggles,
+  type ExtraLayerToggles,
+} from '../../io/draftStore';
+import { I18N_SV } from '../i18n-sv';
+import {
+  renderBoundarySwatchSvg,
+  renderLegendSwatchSvg,
+  type BoundarySwatchKind,
+} from '../legend/legendSwatch';
 import {
   classifyEntryTargetLayer,
   countLegendItemUsage,
@@ -71,6 +80,7 @@ export interface Step2TeckenforklaringState {
   readonly planLayers: PlanLayersMap;
   readonly profileId: string;
   readonly hasPlan: boolean;
+  readonly extraLayerToggles?: ExtraLayerToggles;
   readonly uiState?: Step2LegendBrowserUiState;
   readonly feedback: { readonly kind: 'ok' | 'err'; readonly message: string } | null;
 }
@@ -80,6 +90,7 @@ export interface Step2TeckenforklaringCallbacks {
   readonly onUpdateLegendItem?: (id: string, updated: PlanLegendItem) => void;
   readonly onRemoveLegendItem: (id: string) => void;
   readonly onAddStarterLegend: () => void;
+  readonly onExtraLayerTogglesChanged?: (next: ExtraLayerToggles) => void;
   readonly onGoToRita: () => void;
   readonly onCreateNewPlan: () => void;
 }
@@ -243,6 +254,9 @@ export function renderStep2Teckenforklaring(
   let searchQuery = uiState.searchQuery;
   let expandedEntryCode: string | null = null;
   const openGroups = uiState.openGroups;
+  let extraToggles: ExtraLayerToggles = state.extraLayerToggles
+    ? { ...state.extraLayerToggles }
+    : createDefaultExtraLayerToggles();
   let destroyed = false;
 
   // Left tool rail: quick filter shortcuts & "Rita på kartan" button
@@ -1029,6 +1043,67 @@ export function renderStep2Teckenforklaring(
       boundarySec.appendChild(row);
     }
     panelWrap.appendChild(boundarySec);
+
+    // Optional extra boundaries & illustration layers (persisted in draftStore & passed to Step 3 / Step 5)
+    const extraSec = document.createElement('section');
+    extraSec.className = 'pv-legend-preview-section';
+    extraSec.setAttribute('data-testid', 'legend-extra-toggles');
+    const eh = document.createElement('h3');
+    eh.className = 'pv-panel-subheading';
+    eh.textContent = I18N_SV.step2.extraLayersHeading;
+    extraSec.appendChild(eh);
+
+    const extraSpecs: ReadonlyArray<{
+      readonly key: keyof ExtraLayerToggles;
+      readonly testId: string;
+      readonly swatch: BoundarySwatchKind;
+      readonly label: string;
+    }> = [
+      {
+        key: 'administrativGrans',
+        testId: 'legend-toggle-administrativ-grans',
+        swatch: 'administrativ_grans',
+        label: I18N_SV.step2.administrativGransLabel,
+      },
+      {
+        key: 'sekundarEgenskapsgrans',
+        testId: 'legend-toggle-sekundar-egenskapsgrans',
+        swatch: 'sekundar_egenskapsgrans',
+        label: I18N_SV.step2.sekundarEgenskapsgransLabel,
+      },
+      {
+        key: 'illustrationLinjer',
+        testId: 'legend-toggle-illustration-linjer',
+        swatch: 'illustration_linje',
+        label: I18N_SV.step2.illustrationLinjerLabel,
+      },
+      {
+        key: 'illustrationText',
+        testId: 'legend-toggle-illustration-text',
+        swatch: 'illustration_text',
+        label: I18N_SV.step2.illustrationTextLabel,
+      },
+    ];
+    for (const spec of extraSpecs) {
+      const row = document.createElement('label');
+      row.className = 'pv-legend-preview-row pv-legend-toggle-row';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = extraToggles[spec.key];
+      cb.setAttribute('data-testid', spec.testId);
+      cb.addEventListener('change', () => {
+        extraToggles = {
+          ...extraToggles,
+          [spec.key]: cb.checked,
+        };
+        callbacks.onExtraLayerTogglesChanged?.({ ...extraToggles });
+      });
+      const lblSpan = document.createElement('span');
+      lblSpan.textContent = spec.label;
+      row.append(cb, renderBoundarySwatchSvg(spec.swatch), lblSpan);
+      extraSec.appendChild(row);
+    }
+    panelWrap.appendChild(extraSec);
 
     const addPreviewSection = (heading: string, items: readonly PlanLegendItem[]): void => {
       if (items.length === 0) return;

@@ -10,6 +10,7 @@ import {
   type SheetLayoutConfig,
 } from '../../engine';
 import { I18N_SV } from '../i18n-sv';
+import { renderBoundarySwatchSvg } from '../legend/legendSwatch';
 import { makeCollapsibleCard } from './collapsible';
 
 export interface TitleblockPanelState {
@@ -205,6 +206,40 @@ export function renderTitleblockPanel(
   sheetForm.appendChild(profField);
 
   sheetBody.appendChild(sheetForm);
+
+  // Sheet overlay toggles: Section lines & 3D inset
+  const displayChecks = document.createElement('div');
+  displayChecks.className = 'pv-sheet-display-checks';
+
+  const secLineLbl = document.createElement('label');
+  secLineLbl.className = 'pv-sheet-check-row';
+  const secLineCb = document.createElement('input');
+  secLineCb.type = 'checkbox';
+  secLineCb.checked = Boolean(state.displayOptions.show_section_lines);
+  secLineCb.setAttribute('data-testid', 'sheet-show-section-lines');
+  secLineCb.addEventListener('change', () => {
+    callbacks.onDisplayOptionsChanged({ show_section_lines: secLineCb.checked });
+  });
+  const secLineText = document.createElement('span');
+  secLineText.textContent = I18N_SV.step4.showSectionLinesLabel;
+  secLineLbl.append(secLineCb, renderBoundarySwatchSvg('snittlinje'), secLineText);
+  displayChecks.appendChild(secLineLbl);
+
+  const insetLbl = document.createElement('label');
+  insetLbl.className = 'pv-sheet-check-row';
+  const insetCb = document.createElement('input');
+  insetCb.type = 'checkbox';
+  insetCb.checked = Boolean(state.displayOptions.show_3d_inset);
+  insetCb.setAttribute('data-testid', 'sheet-show-3d-inset');
+  insetCb.addEventListener('change', () => {
+    callbacks.onDisplayOptionsChanged({ show_3d_inset: insetCb.checked });
+  });
+  const insetText = document.createElement('span');
+  insetText.textContent = I18N_SV.step4.show3dInsetLabel;
+  insetLbl.append(insetCb, insetText);
+  displayChecks.appendChild(insetLbl);
+
+  sheetBody.appendChild(displayChecks);
 
   // Titleblock metadata card
   const tbTitle = document.createElement('h3');

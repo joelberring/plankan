@@ -84,6 +84,35 @@ export interface CadOverlayVertexHandle {
 export interface CadOverlayBoundaryEdge {
   readonly points: readonly (readonly [number, number])[];
   readonly role: string;
+  readonly label?: string;
+}
+
+export interface CadOverlayDeleteTarget {
+  readonly rings?: readonly (readonly (readonly [number, number])[])[];
+  readonly lines?: readonly (readonly (readonly [number, number])[])[];
+  readonly points?: readonly (readonly [number, number])[];
+}
+
+export interface CadOverlaySelectionBox {
+  readonly a: readonly [number, number];
+  readonly b: readonly [number, number];
+  readonly mode: 'window' | 'crossing' | 'delete';
+}
+
+export interface CadOverlayIllustrationLine {
+  readonly id: string;
+  readonly points: readonly (readonly [number, number])[];
+  readonly label?: string;
+  readonly selected?: boolean;
+}
+
+export interface CadOverlayIllustrationText {
+  readonly id: string;
+  readonly coord: readonly [number, number];
+  readonly text: string;
+  readonly fontSizePt: number;
+  readonly rotationDeg: number;
+  readonly selected?: boolean;
 }
 
 export interface CadOverlayInput {
@@ -101,6 +130,10 @@ export interface CadOverlayInput {
   readonly smartGuideLines?: readonly CadOverlayGuide[];
   readonly snapMarker?: CadOverlaySnapMarker | null;
   readonly unboundBoundaryEdges?: readonly CadOverlayBoundaryEdge[];
+  readonly illustrationLines?: readonly CadOverlayIllustrationLine[];
+  readonly illustrationTexts?: readonly CadOverlayIllustrationText[];
+  readonly hoveredDeleteTarget?: CadOverlayDeleteTarget | null;
+  readonly selectionBox?: CadOverlaySelectionBox | null;
   readonly selectedPolygonRings?: readonly (readonly (readonly [number, number])[])[];
   readonly selectedLines?: readonly (readonly (readonly [number, number])[])[];
   readonly selectedPoints?: readonly (readonly [number, number])[];
@@ -624,6 +657,68 @@ function formatParcelLabel(raw: string): [string, string] {
     return [blockPart, numPart];
   }
   return [cleaned.toUpperCase(), ''];
+}
+
+function offsetPaperPolyline(
+  line: readonly PaperPoint[],
+  offsetMm: number,
+): PaperPoint[] {
+  if (Math.abs(offsetMm) < 1e-6 || line.length < 2) return [...line];
+  const segNormals: Array<readonly [number, number]> = [];
+  for (let i = 0; i < line.length - 1; i++) {
+    const dx = line[i + 1][0] - line[i][0];
+    const dy = line[i + 1][1] - line[i][1];
+    const len = Math.hypot(dx, dy);
+    if (len <= 1e-9) {
+      segNormals.push([0, 0]);
+    } else {
+      segNormals.push([-dy / len, dx / len]);
+    }
+  }
+  const out: PaperPoint[] = [];
+  for (let i = 0; i < line.length; i++) {
+    let nx = 0;
+    let ny = 0;
+    if (i === 0) {
+      [nx, ny] = segNormals[0];
+    } else if (i === line.length - 1) {
+      [nx, ny] = segNormals[segNormals.length - 1];
+    } else {
+      const a = segNormals[i - 1];
+      const b = segNormals[i];
+      const sx = a[0] + b[0];
+      const sy = a[1] + b[1];
+      const sl = Math.hypot(sx, sy);
+      if (sl > 1e-6) {
+        nx = sx / sl;
+        ny = sy / sl;
+      } else {
+        [nx, ny] = b;
+      }
+    }
+    out.push([line[i][0] + nx * offsetMm, line[i][1] + ny * offsetMm]);
+  }
+  return out;
+}
+
+function canonicalPaperLineKey(line: readonly PaperPoint[]): string {
+  const fwd = line.map(([x, y]) => `${Math.round(x * 100)}:${Math.round(y * 100)}`).join(',');
+  const rev = [...line]
+    .reverse()
+    .map(([x, y]) => `${Math.round(x * 100)}:${Math.round(y * 100)}`)
+    .join(',');
+  return fwd <= rev ? fwd : rev;
+}
+
+function formatLineSymbolLabel(props: Record<string, PropertyScalar>): string {
+  const bet = propStr(props.beteckning).trim();
+  if (bet) return toSubscript(bet);
+  const sym = propStr(props.symbol_typ).trim().toLowerCase();
+  if (sym === 'utfartsforbud') return 'Utfartsförbud';
+  if (sym === 'stangsel') return 'Stängsel';
+  if (sym === 'fasadliv') return 'Fasadliv';
+  if (sym) return sym;
+  return propStr(props.formulering).trim().slice(0, 22) || 'Egenskapslinje';
 }
 
 function lineMidpointAndAngle(line: readonly PaperPoint[]): {
@@ -1524,7 +1619,7 @@ export function renderMapToPainter(
   // 5. administrativ_bestammelse (spatial)
   const admStyle = profile.boundaryStyles['administrativ_grans'];
   painter.save();
-  painter.setStroke(admStyle?.color ?? '#000000', admStyle?.width_mm ?? 0.3, 1.0);
+  painter.setStroke(admStyle?.color ?? '#000000', admStyle?.width_mm ?? 0.45, 1.0);
   painter.setDash(SBK_DASH_MM[admStyle?.pattern ?? 'dashdotdot'] ?? SBK_DASH_MM.dashdotdot);
   painter.setLineCap('butt');
   for (const feat of data.planLayers.administrativ_bestammelse) {
@@ -1535,16 +1630,79 @@ export function renderMapToPainter(
       tracePolygonRings(painter, poly);
       painter.stroke();
     }
+    for (const line of toPaperLines(feat.geometry, vp)) {
+      tracePolyline(painter, line);
+      painter.stroke();
+      const lbl = propStr(feat.properties.beteckning).trim() || propStr(feat.properties.anteckning).trim();
+      if (lbl) {
+        const mid = lineMidpointAndAngle(line);
+        if (mid && mid.lengthMm >= 6) {
+          painter.save();
+          painter.translate(mid.x, mid.y);
+          painter.rotate(mid.angleRad);
+          painter.setFont(7.2, { bold: true, family: 'Arimo' });
+          painter.drawText(lbl, 0, -1.3, {
+            align: 'center',
+            baseline: 'bottom',
+            colorHex: '#000000',
+            haloColorHex: '#FFFFFF',
+            haloWidthMm: 0.7,
+          });
+          painter.restore();
+        }
+      }
+    }
   }
   painter.restore();
 
-  // 6. egenskapslinje
+  // 6. egenskapslinje (supports stacked/combined provisions along the same edge)
+  const lineGroups = new Map<
+    string,
+    Array<{ readonly line: PaperPoint[]; readonly sym: string; readonly label: string }>
+  >();
   for (const feat of data.planLayers.egenskapslinje) {
     const wb = computeGeometryWorldBBox(feat.geometry);
     if (!wb || !bboxesOverlap(wb, visExtent)) continue;
     const sym = propStr(feat.properties.symbol_typ);
+    const label = formatLineSymbolLabel(feat.properties);
     for (const line of toPaperLines(feat.geometry, vp)) {
-      drawEgenskapslinjeSymbol(painter, line, sym);
+      if (line.length < 2) continue;
+      const key = canonicalPaperLineKey(line);
+      const list = lineGroups.get(key) ?? [];
+      list.push({ line, sym, label });
+      lineGroups.set(key, list);
+    }
+  }
+  for (const group of lineGroups.values()) {
+    if (group.length === 1) {
+      drawEgenskapslinjeSymbol(painter, group[0].line, group[0].sym);
+      continue;
+    }
+    const labels: string[] = [];
+    const seenLabels = new Set<string>();
+    group.forEach((item, idx) => {
+      const offsetMm = (idx - (group.length - 1) * 0.5) * 1.4;
+      const shifted = offsetPaperPolyline(item.line, offsetMm);
+      drawEgenskapslinjeSymbol(painter, shifted, item.sym);
+      if (item.label && !seenLabels.has(item.label)) {
+        seenLabels.add(item.label);
+        labels.push(item.label);
+      }
+    });
+    const mid = lineMidpointAndAngle(group[0].line);
+    if (mid && mid.lengthMm >= 6 && labels.length > 0) {
+      painter.save();
+      painter.translate(mid.x, mid.y);
+      painter.rotate(mid.angleRad);
+      painter.setFont(7.0, { bold: true, family: 'Arimo' });
+      painter.drawText(labels.join(' + '), 0, -2.0, {
+        align: 'center',
+        baseline: 'bottom',
+        colorHex: '#111827',
+        haloColorHex: '#FFFFFF',
+        haloWidthMm: 0.8,
+      });
+      painter.restore();
     }
   }
 
@@ -2027,7 +2185,10 @@ export function renderIllustrationsplanToPainter(
     if (lines.length === 0) continue;
 
     painter.save();
-    if (typ === 'kantsten') {
+    if (typ === 'illustration_linje') {
+      painter.setStroke('#64748b', 0.32, 0.9);
+      painter.setDash([2.6, 1.4]);
+    } else if (typ === 'kantsten') {
       painter.setStroke(st.kantsten[0], st.kantsten[1], 1.0);
       painter.setDash([]);
     } else if (typ === 'nocklinje') {
@@ -2066,7 +2227,26 @@ export function renderIllustrationsplanToPainter(
     if (pts.length === 0) continue;
 
     for (const [px, py] of pts) {
-      if (typ === 'entre') {
+      if (typ === 'illustration_text') {
+        const textVal = propStr(feat.properties.label) || propStr(feat.properties.text);
+        if (!textVal) continue;
+        const sizePtRaw = Number(feat.properties.font_size_pt ?? feat.properties.radius_m ?? 11);
+        const sizePt = Number.isFinite(sizePtRaw) && sizePtRaw > 0 ? sizePtRaw : 11;
+        const rotDeg = Number(feat.properties.rotation_deg ?? 0);
+        const rad = Number.isFinite(rotDeg) ? (-rotDeg * Math.PI) / 180 : 0;
+        painter.save();
+        painter.translate(px, py);
+        if (Math.abs(rad) > 1e-6) painter.rotate(rad);
+        painter.setFont(sizePt, { bold: false, family: 'Arimo' });
+        painter.drawText(textVal, 0, 0, {
+          align: 'center',
+          baseline: 'middle',
+          colorHex: '#334155',
+          haloColorHex: '#FFFFFF',
+          haloWidthMm: 0.7,
+        });
+        painter.restore();
+      } else if (typ === 'entre') {
         const azDeg = rotationByUuid[uid] ?? Number(feat.properties.rotation_deg ?? 0);
         const rad = (azDeg * Math.PI) / 180;
         const r = Math.max(1.2, 1.8 * mmPerM);
@@ -2183,6 +2363,30 @@ export function renderCadOverlayToPainter(
       const pts = be.points.map((c) => worldToPaperMm(c[0], c[1], vp));
       if (be.role === 'sekundar_egenskapsgrans') {
         drawSecondaryEgenskapsBorder(painter, [pts], 0.32);
+      } else if (be.role === 'administrativ_grans') {
+        painter.setStroke('#000000', 0.52, 0.98);
+        painter.setDash(SBK_DASH_MM.dashdotdot);
+        painter.setLineCap('butt');
+        tracePolyline(painter, pts);
+        painter.stroke();
+        painter.setDash([]);
+        if (be.label) {
+          const mid = lineMidpointAndAngle(pts);
+          if (mid && mid.lengthMm >= 5) {
+            painter.save();
+            painter.translate(mid.x, mid.y);
+            painter.rotate(mid.angleRad);
+            painter.setFont(7.2, { bold: true, family: 'Arimo' });
+            painter.drawText(be.label, 0, -1.3, {
+              align: 'center',
+              baseline: 'bottom',
+              colorHex: '#000000',
+              haloColorHex: '#FFFFFF',
+              haloWidthMm: 0.7,
+            });
+            painter.restore();
+          }
+        }
       } else if (be.role === 'planomradesgrans') {
         painter.setStroke('#000000', 0.7, 1.0);
         painter.setDash([]);
@@ -2206,6 +2410,49 @@ export function renderCadOverlayToPainter(
         painter.stroke();
         painter.setDash([]);
       }
+    }
+  }
+
+  // 0b. Non-legal illustration lines & texts in CAD canvas
+  if (overlay.illustrationLines && overlay.illustrationLines.length > 0) {
+    for (const il of overlay.illustrationLines) {
+      if (il.points.length < 2) continue;
+      const pts = il.points.map((c) => worldToPaperMm(c[0], c[1], vp));
+      painter.setStroke(il.selected ? '#0284c7' : '#64748b', il.selected ? 0.55 : 0.32, 0.9);
+      painter.setDash([2.6, 1.4]);
+      painter.setLineCap('butt');
+      tracePolyline(painter, pts);
+      painter.stroke();
+      painter.setDash([]);
+    }
+  }
+
+  if (overlay.illustrationTexts && overlay.illustrationTexts.length > 0) {
+    for (const it of overlay.illustrationTexts) {
+      const [px, py] = worldToPaperMm(it.coord[0], it.coord[1], vp);
+      const rad = (-it.rotationDeg * Math.PI) / 180;
+      painter.save();
+      painter.translate(px, py);
+      if (Math.abs(rad) > 1e-6) painter.rotate(rad);
+      painter.setFont(it.fontSizePt, { bold: false, family: 'Arimo' });
+      painter.drawText(it.text, 0, 0, {
+        align: 'center',
+        baseline: 'middle',
+        colorHex: it.selected ? '#0284c7' : '#334155',
+        haloColorHex: '#FFFFFF',
+        haloWidthMm: 0.75,
+      });
+      if (it.selected) {
+        const w = Math.max(4, it.text.length * (it.fontSizePt * 0.22));
+        const h = Math.max(3, it.fontSizePt * 0.42);
+        painter.setStroke('#0284c7', 0.32, 0.95);
+        painter.setDash([1.6, 1.0]);
+        painter.beginPath();
+        painter.rect(-w * 0.5 - 1.2, -h * 0.5 - 0.8, w + 2.4, h + 1.6);
+        painter.stroke();
+        painter.setDash([]);
+      }
+      painter.restore();
     }
   }
 
@@ -2244,6 +2491,69 @@ export function renderCadOverlayToPainter(
       painter.fill();
       painter.stroke();
     }
+  }
+
+  // 1b. Red delete-tool hover target highlight
+  if (overlay.hoveredDeleteTarget) {
+    const dt = overlay.hoveredDeleteTarget;
+    if (dt.rings && dt.rings.length > 0) {
+      const paperRings: PaperPolygon = dt.rings.map((ring) =>
+        ring.map((c) => worldToPaperMm(c[0], c[1], vp)),
+      );
+      painter.setFill('#dc2626', 0.22);
+      tracePolygonRings(painter, paperRings);
+      painter.fill('evenodd');
+      painter.setStroke('#dc2626', medMm * 1.5, 0.98);
+      painter.setDash([]);
+      tracePolygonRings(painter, paperRings);
+      painter.stroke();
+    }
+    if (dt.lines && dt.lines.length > 0) {
+      painter.setStroke('#dc2626', medMm * 1.6, 0.98);
+      painter.setDash([]);
+      for (const line of dt.lines) {
+        if (line.length < 2) continue;
+        tracePolyline(painter, line.map((c) => worldToPaperMm(c[0], c[1], vp)));
+        painter.stroke();
+      }
+    }
+    if (dt.points && dt.points.length > 0) {
+      for (const pt of dt.points) {
+        const [px, py] = worldToPaperMm(pt[0], pt[1], vp);
+        painter.setStroke('#dc2626', medMm * 1.4, 0.98);
+        painter.setFill('#fecaca', 0.85);
+        painter.beginPath();
+        painter.arc(px, py, markerMm * 1.3, 0, Math.PI * 2);
+        painter.fill();
+        painter.stroke();
+      }
+    }
+  }
+
+  // 1c. AutoCAD selection / delete sweep box
+  if (overlay.selectionBox) {
+    const [ax, ay] = worldToPaperMm(overlay.selectionBox.a[0], overlay.selectionBox.a[1], vp);
+    const [bx, by] = worldToPaperMm(overlay.selectionBox.b[0], overlay.selectionBox.b[1], vp);
+    const rx = Math.min(ax, bx);
+    const ry = Math.min(ay, by);
+    const rw = Math.abs(bx - ax);
+    const rh = Math.abs(by - ay);
+    const col =
+      overlay.selectionBox.mode === 'delete'
+        ? '#dc2626'
+        : overlay.selectionBox.mode === 'crossing'
+          ? '#16a34a'
+          : '#0284c7';
+    painter.setFill(col, overlay.selectionBox.mode === 'delete' ? 0.14 : 0.12);
+    painter.beginPath();
+    painter.rect(rx, ry, rw, rh);
+    painter.fill('nonzero');
+    painter.setStroke(col, 0.45, 0.96);
+    painter.setDash(overlay.selectionBox.mode === 'window' ? [] : [2.2, 1.3]);
+    painter.beginPath();
+    painter.rect(rx, ry, rw, rh);
+    painter.stroke();
+    painter.setDash([]);
   }
 
   // 2. Magic fill / rectangle / split / stamp preview polygons
