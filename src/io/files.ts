@@ -8,12 +8,16 @@ interface PickerAcceptType {
   accept: Record<string, string[]>;
 }
 
-interface FilePickerHandle {
-  getFile?: () => Promise<File>;
+export interface FileSaveHandle {
+  readonly name?: string;
   createWritable?: () => Promise<{
     write: (data: BlobPart) => Promise<void>;
     close: () => Promise<void>;
   }>;
+}
+
+interface FilePickerHandle extends FileSaveHandle {
+  getFile?: () => Promise<File>;
 }
 
 interface WindowWithFilePickers extends Window {
@@ -31,12 +35,17 @@ function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';
 }
 
-export function usesDownloadFallback(): boolean {
+export function supportsDirectFileAutosave(): boolean {
   return (
     typeof window !== 'undefined' &&
-    (window.location.protocol === 'file:' ||
-      typeof (window as WindowWithFilePickers).showSaveFilePicker !== 'function')
+    window.location.protocol !== 'file:' &&
+    !navigator.webdriver &&
+    typeof (window as WindowWithFilePickers).showSaveFilePicker === 'function'
   );
+}
+
+export function usesDownloadFallback(): boolean {
+  return !supportsDirectFileAutosave();
 }
 
 export async function openBinaryFile(
@@ -106,22 +115,36 @@ export async function openBinaryFile(
   });
 }
 
-export async function saveBinaryFile(
+export async function writeBinaryToFileHandle(
+  handle: FileSaveHandle,
+  bytes: Uint8Array,
+): Promise<boolean> {
+  if (!handle.createWritable) return false;
+  try {
+    const copied = new Uint8Array(bytes.byteLength);
+    copied.set(bytes);
+    const blob = new Blob([copied.buffer], { type: 'application/octet-stream' });
+    const writable = await handle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function saveBinaryFileWithHandle(
   bytes: Uint8Array,
   suggestedName: string,
   description = 'GeoPackage-fil',
   extension = '.gpkg',
-): Promise<boolean> {
+): Promise<{ readonly saved: boolean; readonly handle: FileSaveHandle | null; readonly fileName: string }> {
   const copied = new Uint8Array(bytes.byteLength);
   copied.set(bytes);
   const blob = new Blob([copied.buffer], { type: 'application/octet-stream' });
 
   const win = window as WindowWithFilePickers;
-  const canUseSavePicker =
-    window.location.protocol !== 'file:' &&
-    !navigator.webdriver &&
-    typeof win.showSaveFilePicker === 'function';
-  if (canUseSavePicker && win.showSaveFilePicker) {
+  if (supportsDirectFileAutosave() && win.showSaveFilePicker) {
     try {
       const handle = await win.showSaveFilePicker({
         suggestedName,
@@ -136,10 +159,16 @@ export async function saveBinaryFile(
         const writable = await handle.createWritable();
         await writable.write(blob);
         await writable.close();
-        return true;
+        return {
+          saved: true,
+          handle,
+          fileName: handle.name || suggestedName,
+        };
       }
     } catch (err: unknown) {
-      if (isAbortError(err)) return false;
+      if (isAbortError(err)) {
+        return { saved: false, handle: null, fileName: suggestedName };
+      }
       // Fall through to download anchor
     }
   }
@@ -153,5 +182,15 @@ export async function saveBinaryFile(
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return true;
+  return { saved: true, handle: null, fileName: suggestedName };
+}
+
+export async function saveBinaryFile(
+  bytes: Uint8Array,
+  suggestedName: string,
+  description = 'GeoPackage-fil',
+  extension = '.gpkg',
+): Promise<boolean> {
+  const res = await saveBinaryFileWithHandle(bytes, suggestedName, description, extension);
+  return res.saved;
 }

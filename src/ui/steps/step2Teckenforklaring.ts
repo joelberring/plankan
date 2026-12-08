@@ -25,29 +25,63 @@ import {
   classifyEntryTargetLayer,
   countLegendItemUsage,
   createLegendItemFromEntry,
+  extractInitialParamsFromFormulering,
+  extractSubscriptIndexFromBeteckning,
   legendItemDisplayTitle,
   nextSubscriptIndex,
+  updateLegendItemFromEdit,
   type PlanLegendItem,
 } from '../legend/planLegend';
 import { isAdminCatalogEntry } from '../panels/provisionPanel';
+
+export type CatalogFilterKind = 'all' | 'anvandning' | 'egenskap' | 'admin';
+
+export interface Step2LegendBrowserUiState {
+  filterKind: CatalogFilterKind;
+  searchQuery: string;
+  openGroups: Set<string>;
+  listScrollTop: number;
+  panelScrollTop: number;
+  editingItemId: string | null;
+}
+
+export function createDefaultLegendBrowserUiState(): Step2LegendBrowserUiState {
+  return {
+    filterKind: 'all',
+    searchQuery: '',
+    openGroups: new Set<string>([
+      'anvandning:Kvartersmark',
+      'anvandning:Allmän plats',
+      'egenskap:Begränsning av markens utnyttjande',
+      'egenskap:Höjd på byggnadsverk',
+      'egenskap:Utnyttjandegrad',
+      'egenskap:Utformning',
+      'egenskap:Skydd mot störningar',
+      'admin:Genomförandetid',
+    ]),
+    listScrollTop: 0,
+    panelScrollTop: 0,
+    editingItemId: null,
+  };
+}
 
 export interface Step2TeckenforklaringState {
   readonly planLegend: readonly PlanLegendItem[];
   readonly planLayers: PlanLayersMap;
   readonly profileId: string;
   readonly hasPlan: boolean;
+  readonly uiState?: Step2LegendBrowserUiState;
   readonly feedback: { readonly kind: 'ok' | 'err'; readonly message: string } | null;
 }
 
 export interface Step2TeckenforklaringCallbacks {
   readonly onAddLegendItem: (item: PlanLegendItem) => void;
+  readonly onUpdateLegendItem?: (id: string, updated: PlanLegendItem) => void;
   readonly onRemoveLegendItem: (id: string) => void;
   readonly onAddStarterLegend: () => void;
   readonly onGoToRita: () => void;
   readonly onCreateNewPlan: () => void;
 }
-
-type CatalogFilterKind = 'all' | 'anvandning' | 'egenskap' | 'admin';
 
 const PRIORITY_USE_CODES = new Set([
   'B',
@@ -202,20 +236,13 @@ export function renderStep2Teckenforklaring(
 ): () => void {
   const catalog = BoverketCatalog.load();
   const allEntries = catalog.allEntries();
+  const uiState = state.uiState ?? createDefaultLegendBrowserUiState();
 
-  let filterKind: CatalogFilterKind = 'all';
-  let searchQuery = '';
+  let filterKind: CatalogFilterKind = uiState.filterKind;
+  let searchQuery = uiState.searchQuery;
   let expandedEntryCode: string | null = null;
-  const openGroups = new Set<string>([
-    'anvandning:Kvartersmark',
-    'anvandning:Allmän plats',
-    'egenskap:Begränsning av markens utnyttjande',
-    'egenskap:Höjd på byggnadsverk',
-    'egenskap:Utnyttjandegrad',
-    'egenskap:Utformning',
-    'egenskap:Skydd mot störningar',
-    'admin:Genomförandetid',
-  ]);
+  const openGroups = uiState.openGroups;
+  let destroyed = false;
 
   // Left tool rail: quick filter shortcuts & "Rita på kartan" button
   railEl.replaceChildren();
@@ -262,6 +289,7 @@ export function renderStep2Teckenforklaring(
   const searchInput = document.createElement('input');
   searchInput.type = 'text';
   searchInput.className = 'pv-input';
+  searchInput.value = searchQuery;
   searchInput.placeholder = 'Sök i alla 671 aktiva bestämmelser (t.ex. bostäder, nockhöjd, buller, prick)…';
   searchInput.setAttribute('data-testid', 'legend-catalog-search');
   searchWrap.appendChild(searchInput);
@@ -299,6 +327,8 @@ export function renderStep2Teckenforklaring(
 
   const setFilter = (kind: CatalogFilterKind): void => {
     filterKind = kind;
+    uiState.filterKind = kind;
+    uiState.listScrollTop = 0;
     for (const [k, btn] of filterButtons) {
       btn.classList.toggle('is-active', k === kind);
       btn.setAttribute('aria-selected', String(k === kind));
@@ -657,181 +687,471 @@ export function renderStep2Teckenforklaring(
 
   searchInput.addEventListener('input', () => {
     searchQuery = searchInput.value;
+    uiState.searchQuery = searchQuery;
     renderCatalogList();
   });
+
+  const onListScroll = (): void => {
+    uiState.listScrollTop = listWrap.scrollTop;
+  };
+  listWrap.addEventListener('scroll', onListScroll);
+
+  const onPanelScroll = (): void => {
+    uiState.panelScrollTop = panelEl.scrollTop;
+  };
+  panelEl.addEventListener('scroll', onPanelScroll);
 
   syncRail();
   renderCatalogList();
 
-  // Right panel: Live "Planens teckenförklaring"
-  panelEl.replaceChildren();
-  panelEl.setAttribute('data-testid', 'plan-legend-panel');
+  // Right panel: Live "Planens teckenförklaring" with inline click-to-edit
+  const renderEditForm = (cardEl: HTMLElement, item: PlanLegendItem, usedCount: number): void => {
+    const entry = item.katalogUuid
+      ? catalog.getByUuid(item.katalogUuid)
+      : catalog.getByCode(item.bestammelsekod);
+    const specs = entry ? catalog.extractPlaceholders(entry) : [];
+    const hasSub = Boolean(entry?.beteckning.includes('#')) || item.subscriptIndex !== null;
+    const basePrefix = entry ? entry.beteckning.split('#')[0] : item.beteckning.replace(/[₀₁₂₃₄₅₆₇₈₉\d]+$/, '');
+    const initialIdx = hasSub
+      ? (item.subscriptIndex ?? extractSubscriptIndexFromBeteckning(item.beteckning, basePrefix) ?? 1)
+      : null;
 
-  const panelWrap = document.createElement('div');
-  panelWrap.className = 'pv-legend-preview';
+    const extractedParams =
+      Object.keys(item.params).length > 0
+        ? item.params
+        : entry
+          ? extractInitialParamsFromFormulering(entry, item.formulering, catalog)
+          : {};
 
-  const topCta = document.createElement('div');
-  topCta.className = 'pv-legend-preview-top';
+    const form = document.createElement('div');
+    form.className = 'pv-legend-edit-form';
+    form.setAttribute('data-testid', 'legend-edit-form');
 
-  const panelTitle = document.createElement('h2');
-  panelTitle.className = 'pv-card-title';
-  panelTitle.textContent = `Planens teckenförklaring (${state.planLegend.length})`;
+    const previewBox = document.createElement('div');
+    previewBox.className = 'pv-legend-param-preview';
+    previewBox.setAttribute('data-testid', 'legend-edit-preview');
 
-  const goDrawBtn = document.createElement('button');
-  goDrawBtn.type = 'button';
-  goDrawBtn.className = 'pv-btn pv-btn-primary';
-  goDrawBtn.setAttribute('data-testid', 'legend-go-to-draw-btn');
-  goDrawBtn.append(document.createTextNode('Rita på kartan'), makeIcon(ArrowRight, 15));
-  goDrawBtn.addEventListener('click', () => callbacks.onGoToRita());
+    const grid = document.createElement('div');
+    grid.className = 'pv-legend-param-grid';
 
-  topCta.append(panelTitle, goDrawBtn);
-  panelWrap.appendChild(topCta);
-
-  if (state.feedback) {
-    const banner = document.createElement('div');
-    banner.className =
-      state.feedback.kind === 'ok' ? 'pv-banner pv-banner-ok' : 'pv-banner pv-banner-err';
-    banner.setAttribute('role', state.feedback.kind === 'err' ? 'alert' : 'status');
-    banner.textContent = state.feedback.message;
-    panelWrap.appendChild(banner);
-  }
-
-  if (!state.hasPlan) {
-    const noPlanBox = document.createElement('div');
-    noPlanBox.className = 'pv-legend-empty-plan';
-    const p = document.createElement('p');
-    p.className = 'pv-muted';
-    p.textContent = 'Du kan förbereda teckenförklaringen nu, eller skapa en ny plan direkt.';
-    const newBtn = document.createElement('button');
-    newBtn.type = 'button';
-    newBtn.className = 'pv-btn pv-btn-sm';
-    newBtn.setAttribute('data-testid', 'new-plan-btn');
-    newBtn.append(makeIcon(FilePlus2, 14), document.createTextNode('Ny plan'));
-    newBtn.addEventListener('click', () => callbacks.onCreateNewPlan());
-    noPlanBox.append(p, newBtn);
-    panelWrap.appendChild(noPlanBox);
-  }
-
-  if (state.planLegend.length === 0) {
-    const emptyBox = document.createElement('div');
-    emptyBox.className = 'pv-legend-empty-box';
-    const p = document.createElement('p');
-    p.className = 'pv-muted';
-    p.textContent =
-      'Välj bestämmelser i listan till vänster för att bygga planens teckenförklaring, eller börja med vanliga standardbestämmelser.';
-    const starterBtn = document.createElement('button');
-    starterBtn.type = 'button';
-    starterBtn.className = 'pv-btn pv-btn-sm pv-mt-sm';
-    starterBtn.setAttribute('data-testid', 'legend-add-defaults-btn');
-    starterBtn.textContent = 'Lägg till vanliga (B, C, GATA, PARK, NATUR, Prickmark, Korsmark)';
-    starterBtn.addEventListener('click', () => callbacks.onAddStarterLegend());
-    emptyBox.append(p, starterBtn);
-    panelWrap.appendChild(emptyBox);
-  }
-
-  // BFS Section 1: Gränsbeteckningar (always included)
-  const boundarySec = document.createElement('section');
-  boundarySec.className = 'pv-legend-preview-section';
-  const bh = document.createElement('h3');
-  bh.className = 'pv-panel-subheading';
-  bh.textContent = 'Gränsbeteckningar';
-  boundarySec.appendChild(bh);
-  for (const [kind, lbl] of [
-    ['planomradesgrans', 'Planområdesgräns'],
-    ['anvandningsgrans', 'Användningsgräns'],
-    ['egenskapsgrans', 'Egenskapsgräns'],
-  ] as const) {
-    const row = document.createElement('div');
-    row.className = 'pv-legend-preview-row';
-    const t = document.createElement('span');
-    t.textContent = lbl;
-    row.append(renderBoundarySwatchSvg(kind), t);
-    boundarySec.appendChild(row);
-  }
-  panelWrap.appendChild(boundarySec);
-
-  const addPreviewSection = (heading: string, items: readonly PlanLegendItem[]): void => {
-    if (items.length === 0) return;
-    const sec = document.createElement('section');
-    sec.className = 'pv-legend-preview-section';
-    const h = document.createElement('h3');
-    h.className = 'pv-panel-subheading';
-    h.textContent = heading;
-    sec.appendChild(h);
-
-    for (const item of items) {
-      const row = document.createElement('div');
-      row.className = 'pv-legend-preview-row';
-      row.setAttribute('data-testid', `legend-preview-item-${item.id}`);
-
-      const swatch = renderLegendSwatchSvg(item, state.profileId);
-
-      const textCol = document.createElement('div');
-      textCol.className = 'pv-legend-preview-text';
-      const titleLine = document.createElement('div');
-      const displayTitle = legendItemDisplayTitle(item);
-      if (displayTitle) {
-        const b = document.createElement('strong');
-        b.className = 'pv-legend-code';
-        b.textContent = displayTitle;
-        titleLine.appendChild(b);
-      }
-      const f = document.createElement('span');
-      f.textContent = item.formulering;
-      titleLine.appendChild(f);
-
-      const usedCount = countLegendItemUsage(item, state.planLayers);
-      const subLine = document.createElement('div');
-      subLine.className = 'pv-legend-row-meta';
-      subLine.textContent =
-        item.isPlanWide
-          ? 'Gäller hela planområdet'
-          : usedCount > 0
-            ? `${item.kategori} · ${usedCount} st ritade`
-            : item.kategori;
-
-      textCol.append(titleLine, subLine);
-
-      const rmBtn = document.createElement('button');
-      rmBtn.type = 'button';
-      rmBtn.className = 'pv-btn pv-btn-sm pv-legend-remove-btn';
-      rmBtn.setAttribute('data-testid', `legend-remove-${item.id}`);
-      rmBtn.title = 'Ta bort från teckenförklaringen';
-      rmBtn.setAttribute('aria-label', `Ta bort ${item.beteckning || item.formulering}`);
-      rmBtn.appendChild(makeIcon(X, 13));
-      rmBtn.addEventListener('click', () => callbacks.onRemoveLegendItem(item.id));
-
-      row.append(swatch, textCol, rmBtn);
-      sec.appendChild(row);
+    const paramInputs = new Map<string, HTMLInputElement>();
+    for (const sp of specs) {
+      const field = document.createElement('div');
+      field.className = 'pv-field';
+      const lbl = document.createElement('label');
+      lbl.textContent = `${sp.name} (${sp.valueType})`;
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.className = 'pv-input';
+      inp.setAttribute('data-testid', `legend-edit-param-${sp.name}`);
+      inp.value = extractedParams[sp.raw] ?? '';
+      inp.placeholder = sp.valueType === 'decimaltal' ? 't.ex. 16,5' : sp.valueType === 'heltal' ? 't.ex. 10' : 'Ange text';
+      paramInputs.set(sp.raw, inp);
+      field.append(lbl, inp);
+      grid.appendChild(field);
     }
 
-    panelWrap.appendChild(sec);
+    let idxInp: HTMLInputElement | null = null;
+    if (hasSub) {
+      const idxField = document.createElement('div');
+      idxField.className = 'pv-field';
+      const idxLbl = document.createElement('label');
+      idxLbl.textContent = 'Index (nedsänkt siffra)';
+      idxInp = document.createElement('input');
+      idxInp.type = 'number';
+      idxInp.min = '1';
+      idxInp.className = 'pv-input';
+      idxInp.setAttribute('data-testid', 'legend-edit-index');
+      idxInp.value = String(initialIdx ?? 1);
+      idxField.append(idxLbl, idxInp);
+      grid.appendChild(idxField);
+    }
+
+    const formField = document.createElement('div');
+    formField.className = 'pv-field pv-legend-edit-form-field';
+    const formLbl = document.createElement('label');
+    formLbl.textContent = 'Bestämmelseformulering';
+    const formInp = document.createElement('textarea');
+    formInp.rows = 2;
+    formInp.className = 'pv-input pv-legend-edit-textarea';
+    formInp.setAttribute('data-testid', 'legend-edit-formulering');
+    formInp.value = item.formulering;
+    formField.append(formLbl, formInp);
+
+    let sekundarCb: HTMLInputElement | null = null;
+    if (item.targetLayer === 'egenskapsomrade') {
+      const secLbl = document.createElement('label');
+      secLbl.className = 'pv-osnap-item pv-legend-edit-check';
+      sekundarCb = document.createElement('input');
+      sekundarCb.type = 'checkbox';
+      sekundarCb.checked = item.sekundarGrans;
+      sekundarCb.setAttribute('data-testid', 'legend-edit-sekundar');
+      secLbl.append(sekundarCb, document.createTextNode('Sekundär egenskapsgräns (+-kryss)'));
+      formField.appendChild(secLbl);
+    }
+
+    let formuleringTouched = false;
+    const readParamsMap = (): Record<string, string | number | null> => {
+      const out: Record<string, string | number | null> = {};
+      for (const sp of specs) {
+        const val = paramInputs.get(sp.raw)?.value.trim() ?? '';
+        out[sp.raw] = val || `[${sp.name}]`;
+      }
+      return out;
+    };
+
+    const readIdxValue = (): number | null => {
+      if (!hasSub) return null;
+      const raw = idxInp?.value.trim() ?? '';
+      return raw !== '' && Number.isFinite(Number(raw)) ? Math.trunc(Number(raw)) : initialIdx;
+    };
+
+    const syncLivePreview = (syncFormuleringFromTemplate = false): void => {
+      const idx = readIdxValue();
+      let betText = item.beteckning;
+      let resolvedForm = formInp.value.trim() || item.formulering;
+      if (entry) {
+        try {
+          const resolved = catalog.resolveProvision(entry.uuid, readParamsMap(), idx);
+          betText = resolved.beteckning;
+          if (syncFormuleringFromTemplate && !formuleringTouched) {
+            formInp.value = resolved.formulering;
+            resolvedForm = resolved.formulering;
+          }
+        } catch {
+          // Keep current form text
+        }
+      } else if (idx !== null) {
+        betText = `${basePrefix}${idx}`;
+      }
+      previewBox.textContent = betText ? `${betText}: ${resolvedForm}` : resolvedForm;
+    };
+
+    const errBox = document.createElement('div');
+    errBox.className = 'pv-banner pv-banner-err';
+    errBox.hidden = true;
+
+    const saveEdit = (): void => {
+      const params: Record<string, string | number | null> = {};
+      for (const sp of specs) {
+        const val = paramInputs.get(sp.raw)?.value.trim() ?? '';
+        if (!val) {
+          errBox.hidden = false;
+          errBox.textContent = `Fyll i värde för ${sp.name}.`;
+          return;
+        }
+        if (sp.valueType === 'decimaltal' || sp.valueType === 'heltal') {
+          try {
+            const num = parseDecimal(val);
+            if (sp.valueType === 'heltal' && !Number.isInteger(num)) {
+              errBox.hidden = false;
+              errBox.textContent = `${sp.name} måste vara ett heltal.`;
+              return;
+            }
+          } catch {
+            errBox.hidden = false;
+            errBox.textContent = `Ogiltigt tal i ${sp.name}: «${val}».`;
+            return;
+          }
+        }
+        params[sp.raw] = val;
+      }
+
+      const nextFormulering = formInp.value.trim();
+      if (!nextFormulering) {
+        errBox.hidden = false;
+        errBox.textContent = 'Formulering kan inte vara tom.';
+        return;
+      }
+
+      errBox.hidden = true;
+      const updated = updateLegendItemFromEdit(item, catalog, {
+        params,
+        subscriptIndex: readIdxValue(),
+        formuleringOverride: nextFormulering,
+        sekundarGrans: sekundarCb ? sekundarCb.checked : item.sekundarGrans,
+      });
+      uiState.editingItemId = null;
+      callbacks.onUpdateLegendItem?.(item.id, updated);
+    };
+
+    const cancelEdit = (): void => {
+      uiState.editingItemId = null;
+      renderPreviewPanel();
+    };
+
+    const attachEditKeys = (el: HTMLElement, isTextarea = false): void => {
+      el.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          cancelEdit();
+        } else if (ev.key === 'Enter' && (!isTextarea || ev.metaKey || ev.ctrlKey)) {
+          ev.preventDefault();
+          saveEdit();
+        }
+      });
+    };
+
+    for (const inp of paramInputs.values()) {
+      inp.addEventListener('input', () => syncLivePreview(true));
+      attachEditKeys(inp);
+    }
+    if (idxInp) {
+      idxInp.addEventListener('input', () => syncLivePreview(true));
+      attachEditKeys(idxInp);
+    }
+    formInp.addEventListener('input', () => {
+      formuleringTouched = true;
+      syncLivePreview(false);
+    });
+    attachEditKeys(formInp, true);
+    syncLivePreview(false);
+
+    if (grid.childElementCount > 0) {
+      form.appendChild(grid);
+    }
+    form.append(formField, previewBox, errBox);
+
+    if (usedCount > 0) {
+      const note = document.createElement('div');
+      note.className = 'pv-legend-row-meta';
+      note.textContent = `Uppdaterar även ${usedCount} ritade objekt på kartan.`;
+      form.appendChild(note);
+    }
+
+    const btnRow = document.createElement('div');
+    btnRow.className = 'pv-btn-row';
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'pv-btn pv-btn-primary pv-btn-sm';
+    saveBtn.setAttribute('data-testid', 'legend-edit-save-btn');
+    saveBtn.textContent = 'Spara ändring';
+    saveBtn.addEventListener('click', saveEdit);
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'pv-btn pv-btn-sm';
+    cancelBtn.setAttribute('data-testid', 'legend-edit-cancel-btn');
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', cancelEdit);
+
+    btnRow.append(saveBtn, cancelBtn);
+    form.appendChild(btnRow);
+    cardEl.appendChild(form);
   };
 
-  addPreviewSection(
-    'Användning av mark och vatten',
-    state.planLegend.filter((i) => i.targetLayer === 'anvandningsomrade'),
-  );
-  addPreviewSection(
-    'Egenskapsbestämmelser',
-    state.planLegend.filter(
-      (i) =>
-        i.targetLayer === 'egenskapsomrade' ||
-        i.targetLayer === 'egenskapslinje' ||
-        i.targetLayer === 'egenskapspunkt',
-    ),
-  );
-  addPreviewSection(
-    'Administrativa bestämmelser',
-    state.planLegend.filter((i) => i.targetLayer === 'administrativ_bestammelse'),
-  );
+  const renderPreviewPanel = (): void => {
+    const savedScroll = panelEl.scrollTop || uiState.panelScrollTop;
+    panelEl.replaceChildren();
+    panelEl.setAttribute('data-testid', 'plan-legend-panel');
 
-  const panelAttrib = document.createElement('p');
-  panelAttrib.className = 'pv-attrib pv-mt-md';
-  panelAttrib.textContent = CATALOG_ATTRIBUTION;
-  panelWrap.appendChild(panelAttrib);
+    const panelWrap = document.createElement('div');
+    panelWrap.className = 'pv-legend-preview';
 
-  panelEl.appendChild(panelWrap);
+    const topCta = document.createElement('div');
+    topCta.className = 'pv-legend-preview-top';
 
-  return () => {};
+    const panelTitle = document.createElement('h2');
+    panelTitle.className = 'pv-card-title';
+    panelTitle.textContent = `Planens teckenförklaring (${state.planLegend.length})`;
+
+    const goDrawBtn = document.createElement('button');
+    goDrawBtn.type = 'button';
+    goDrawBtn.className = 'pv-btn pv-btn-primary';
+    goDrawBtn.setAttribute('data-testid', 'legend-go-to-draw-btn');
+    goDrawBtn.append(document.createTextNode('Rita på kartan'), makeIcon(ArrowRight, 15));
+    goDrawBtn.addEventListener('click', () => callbacks.onGoToRita());
+
+    topCta.append(panelTitle, goDrawBtn);
+    panelWrap.appendChild(topCta);
+
+    if (state.feedback) {
+      const banner = document.createElement('div');
+      banner.className =
+        state.feedback.kind === 'ok' ? 'pv-banner pv-banner-ok' : 'pv-banner pv-banner-err';
+      banner.setAttribute('role', state.feedback.kind === 'err' ? 'alert' : 'status');
+      banner.textContent = state.feedback.message;
+      panelWrap.appendChild(banner);
+    }
+
+    if (!state.hasPlan) {
+      const noPlanBox = document.createElement('div');
+      noPlanBox.className = 'pv-legend-empty-plan';
+      const p = document.createElement('p');
+      p.className = 'pv-muted';
+      p.textContent = 'Du kan förbereda teckenförklaringen nu, eller skapa en ny plan direkt.';
+      const newBtn = document.createElement('button');
+      newBtn.type = 'button';
+      newBtn.className = 'pv-btn pv-btn-sm';
+      newBtn.setAttribute('data-testid', 'new-plan-btn');
+      newBtn.append(makeIcon(FilePlus2, 14), document.createTextNode('Ny plan'));
+      newBtn.addEventListener('click', () => callbacks.onCreateNewPlan());
+      noPlanBox.append(p, newBtn);
+      panelWrap.appendChild(noPlanBox);
+    }
+
+    if (state.planLegend.length === 0) {
+      const emptyBox = document.createElement('div');
+      emptyBox.className = 'pv-legend-empty-box';
+      const p = document.createElement('p');
+      p.className = 'pv-muted';
+      p.textContent =
+        'Välj bestämmelser i listan till vänster för att bygga planens teckenförklaring, eller börja med vanliga standardbestämmelser.';
+      const starterBtn = document.createElement('button');
+      starterBtn.type = 'button';
+      starterBtn.className = 'pv-btn pv-btn-sm pv-mt-sm';
+      starterBtn.setAttribute('data-testid', 'legend-add-defaults-btn');
+      starterBtn.textContent = 'Lägg till vanliga (B, C, GATA, PARK, NATUR, Prickmark, Korsmark)';
+      starterBtn.addEventListener('click', () => callbacks.onAddStarterLegend());
+      emptyBox.append(p, starterBtn);
+      panelWrap.appendChild(emptyBox);
+    }
+
+    // BFS Section 1: Gränsbeteckningar (always included)
+    const boundarySec = document.createElement('section');
+    boundarySec.className = 'pv-legend-preview-section';
+    const bh = document.createElement('h3');
+    bh.className = 'pv-panel-subheading';
+    bh.textContent = 'Gränsbeteckningar';
+    boundarySec.appendChild(bh);
+    for (const [kind, lbl] of [
+      ['planomradesgrans', 'Planområdesgräns'],
+      ['anvandningsgrans', 'Användningsgräns'],
+      ['egenskapsgrans', 'Egenskapsgräns'],
+    ] as const) {
+      const row = document.createElement('div');
+      row.className = 'pv-legend-preview-row';
+      const t = document.createElement('span');
+      t.textContent = lbl;
+      row.append(renderBoundarySwatchSvg(kind), t);
+      boundarySec.appendChild(row);
+    }
+    panelWrap.appendChild(boundarySec);
+
+    const addPreviewSection = (heading: string, items: readonly PlanLegendItem[]): void => {
+      if (items.length === 0) return;
+      const sec = document.createElement('section');
+      sec.className = 'pv-legend-preview-section';
+      const h = document.createElement('h3');
+      h.className = 'pv-panel-subheading';
+      h.textContent = heading;
+      sec.appendChild(h);
+
+      for (const item of items) {
+        const isEditing = uiState.editingItemId === item.id;
+        const card = document.createElement('div');
+        card.className = isEditing ? 'pv-legend-preview-card is-editing' : 'pv-legend-preview-card';
+        card.setAttribute('data-testid', `legend-preview-item-${item.id}`);
+
+        const row = document.createElement('div');
+        row.className = 'pv-legend-preview-row pv-legend-preview-row-clickable';
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'pv-legend-preview-main';
+        editBtn.setAttribute('data-testid', `legend-edit-trigger-${item.id}`);
+        editBtn.setAttribute('aria-expanded', String(isEditing));
+        editBtn.title = 'Klicka för att ändra bestämmelse';
+
+        const swatch = renderLegendSwatchSvg(item, state.profileId);
+
+        const textCol = document.createElement('div');
+        textCol.className = 'pv-legend-preview-text';
+        const titleLine = document.createElement('div');
+        const displayTitle = legendItemDisplayTitle(item);
+        if (displayTitle) {
+          const b = document.createElement('strong');
+          b.className = 'pv-legend-code';
+          b.textContent = displayTitle;
+          titleLine.appendChild(b);
+        }
+        const f = document.createElement('span');
+        f.textContent = item.formulering;
+        titleLine.appendChild(f);
+
+        const usedCount = countLegendItemUsage(item, state.planLayers);
+        const subLine = document.createElement('div');
+        subLine.className = 'pv-legend-row-meta';
+        subLine.textContent =
+          item.isPlanWide
+            ? 'Gäller hela planområdet · klicka för att ändra'
+            : usedCount > 0
+              ? `${item.kategori} · ${usedCount} st ritade · klicka för att ändra`
+              : `${item.kategori} · klicka för att ändra`;
+
+        textCol.append(titleLine, subLine);
+        editBtn.append(swatch, textCol);
+        editBtn.addEventListener('click', () => {
+          uiState.editingItemId = isEditing ? null : item.id;
+          renderPreviewPanel();
+        });
+
+        const rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.className = 'pv-btn pv-btn-sm pv-legend-remove-btn';
+        rmBtn.setAttribute('data-testid', `legend-remove-${item.id}`);
+        rmBtn.title = 'Ta bort från teckenförklaringen';
+        rmBtn.setAttribute('aria-label', `Ta bort ${item.beteckning || item.formulering}`);
+        rmBtn.appendChild(makeIcon(X, 13));
+        rmBtn.addEventListener('click', () => {
+          if (uiState.editingItemId === item.id) uiState.editingItemId = null;
+          callbacks.onRemoveLegendItem(item.id);
+        });
+
+        row.append(editBtn, rmBtn);
+        card.appendChild(row);
+
+        if (isEditing) {
+          renderEditForm(card, item, usedCount);
+        }
+
+        sec.appendChild(card);
+      }
+
+      panelWrap.appendChild(sec);
+    };
+
+    addPreviewSection(
+      'Användning av mark och vatten',
+      state.planLegend.filter((i) => i.targetLayer === 'anvandningsomrade'),
+    );
+    addPreviewSection(
+      'Egenskapsbestämmelser',
+      state.planLegend.filter(
+        (i) =>
+          i.targetLayer === 'egenskapsomrade' ||
+          i.targetLayer === 'egenskapslinje' ||
+          i.targetLayer === 'egenskapspunkt',
+      ),
+    );
+    addPreviewSection(
+      'Administrativa bestämmelser',
+      state.planLegend.filter((i) => i.targetLayer === 'administrativ_bestammelse'),
+    );
+
+    const panelAttrib = document.createElement('p');
+    panelAttrib.className = 'pv-attrib pv-mt-md';
+    panelAttrib.textContent = CATALOG_ATTRIBUTION;
+    panelWrap.appendChild(panelAttrib);
+
+    panelEl.appendChild(panelWrap);
+    panelEl.scrollTop = savedScroll;
+  };
+
+  renderPreviewPanel();
+
+  if (uiState.listScrollTop > 0 || uiState.panelScrollTop > 0) {
+    window.requestAnimationFrame(() => {
+      if (destroyed) return;
+      if (uiState.listScrollTop > 0) listWrap.scrollTop = uiState.listScrollTop;
+      if (uiState.panelScrollTop > 0) panelEl.scrollTop = uiState.panelScrollTop;
+    });
+  }
+
+  return () => {
+    destroyed = true;
+    listWrap.removeEventListener('scroll', onListScroll);
+    panelEl.removeEventListener('scroll', onPanelScroll);
+  };
 }

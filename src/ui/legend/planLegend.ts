@@ -2,6 +2,7 @@ import {
   BoverketCatalog,
   inferEgenskapSymbol,
   parseDecimal,
+  toSubscript,
   type FeatureProperties,
   type PlanLayersMap,
   type PropertyScalar,
@@ -60,6 +61,166 @@ function propNum(props: FeatureProperties, key: string): number | null {
     }
   }
   return null;
+}
+
+function parseParamJson(props: FeatureProperties): Record<string, string> {
+  const raw = propStr(props, 'parameter_json');
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (v !== null && v !== undefined) out[k] = String(v);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function extractSubscriptIndexFromBeteckning(
+  beteckning: string,
+  basePrefix: string,
+): number | null {
+  const b = beteckning.trim();
+  if (!b) return null;
+  let suffix = b;
+  if (basePrefix) {
+    const cleanPrefix = basePrefix.split('#')[0];
+    if (cleanPrefix && b.startsWith(cleanPrefix)) {
+      suffix = b.slice(cleanPrefix.length);
+    }
+  }
+  const normalized = suffix.replace(/[₀₁₂₃₄₅₆₇₈₉]/g, (c) =>
+    String('₀₁₂₃₄₅₆₇₈₉'.indexOf(c)),
+  );
+  const m = /(\d+)$/.exec(normalized);
+  if (!m) return null;
+  const n = Number.parseInt(m[1], 10);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function extractInitialParamsFromFormulering(
+  entry: ProvisionEntry,
+  formulering: string,
+  catalog: BoverketCatalog,
+): Record<string, string> {
+  const specs = catalog.extractPlaceholders(entry);
+  if (specs.length === 0 || !formulering) return {};
+  const template = entry.bestammelseformulering;
+  if (!template) return {};
+
+  const phRegex = /\[[^\]]+\]/g;
+  const specOrder: string[] = [];
+  let pattern = '^';
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = phRegex.exec(template)) !== null) {
+    pattern += escapeRegExp(template.slice(lastIndex, match.index));
+    const raw = match[0];
+    specOrder.push(raw);
+    pattern += '(.+?)';
+    lastIndex = match.index + raw.length;
+  }
+  pattern += `${escapeRegExp(template.slice(lastIndex))}$`;
+
+  if (specOrder.length === 0) return {};
+  try {
+    const re = new RegExp(pattern, 's');
+    const m = re.exec(formulering.trim());
+    if (!m) return {};
+    const out: Record<string, string> = {};
+    for (let i = 0; i < specOrder.length; i += 1) {
+      const val = (m[i + 1] ?? '').trim();
+      if (val && !(specOrder[i] in out)) {
+        out[specOrder[i]] = val;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function updateLegendItemFromEdit(
+  oldItem: PlanLegendItem,
+  catalog: BoverketCatalog,
+  edit: {
+    readonly params: Record<string, string | number | null>;
+    readonly subscriptIndex: number | null;
+    readonly formuleringOverride?: string | null;
+    readonly sekundarGrans?: boolean;
+  },
+): PlanLegendItem {
+  const entry = oldItem.katalogUuid
+    ? catalog.getByUuid(oldItem.katalogUuid)
+    : catalog.getByCode(oldItem.bestammelsekod);
+  const specs = entry ? catalog.extractPlaceholders(entry) : [];
+  const storedParams: Record<string, string> = {};
+  let vardeNumeriskt: number | null = oldItem.vardeNumeriskt;
+
+  for (const sp of specs) {
+    const rawVal = edit.params[sp.raw];
+    if (rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== '') {
+      const s = String(rawVal).trim();
+      storedParams[sp.raw] = s;
+      if (sp.valueType === 'decimaltal' || sp.valueType === 'heltal') {
+        try {
+          vardeNumeriskt = parseDecimal(s);
+        } catch {
+          // Keep existing numeric value if non-numeric
+        }
+      }
+    }
+  }
+
+  let resolvedBet = oldItem.beteckning;
+  let resolvedForm = oldItem.formulering;
+  if (entry) {
+    const resolved = catalog.resolveProvision(entry.uuid, edit.params, edit.subscriptIndex);
+    resolvedBet = resolved.beteckning;
+    resolvedForm = resolved.formulering;
+  } else if (edit.subscriptIndex !== null) {
+    const base = oldItem.beteckning.replace(/[₀₁₂₃₄₅₆₇₈₉\d]+$/, '');
+    resolvedBet = `${base}${toSubscript(String(Math.trunc(edit.subscriptIndex)))}`;
+  }
+
+  const finalFormulering =
+    edit.formuleringOverride !== undefined &&
+    edit.formuleringOverride !== null &&
+    edit.formuleringOverride.trim() !== ''
+      ? edit.formuleringOverride.trim()
+      : resolvedForm;
+
+  const inferredSym =
+    oldItem.targetLayer === 'egenskapsomrade' ||
+    oldItem.targetLayer === 'egenskapslinje' ||
+    oldItem.targetLayer === 'egenskapspunkt'
+      ? inferEgenskapSymbol({
+          symbol_typ: oldItem.symbolTyp ?? entry?.symbol,
+          bestammelsekod: oldItem.bestammelsekod,
+          formulering: finalFormulering,
+          kategori: oldItem.kategori,
+          beteckning: resolvedBet,
+        })
+      : oldItem.symbolTyp;
+
+  return {
+    ...oldItem,
+    beteckning: resolvedBet,
+    formulering: finalFormulering,
+    symbolTyp: inferredSym || oldItem.symbolTyp,
+    vardeNumeriskt,
+    sekundarGrans:
+      edit.sekundarGrans !== undefined ? edit.sekundarGrans : oldItem.sekundarGrans,
+    params: storedParams,
+    subscriptIndex: edit.subscriptIndex,
+  };
 }
 
 export function classifyEntryTargetLayer(entry: ProvisionEntry): LegendTargetLayer {
@@ -278,6 +439,26 @@ export function derivePlanLegendFromLayers(
     out.push(item);
   };
 
+  const inferDerivedMeta = (
+    p: FeatureProperties,
+    entry: ProvisionEntry | null,
+    bet: string,
+    form: string,
+  ): { params: Record<string, string>; subscriptIndex: number | null } => {
+    const parsedParams = parseParamJson(p);
+    const params =
+      Object.keys(parsedParams).length > 0
+        ? parsedParams
+        : entry
+          ? extractInitialParamsFromFormulering(entry, form, catalog)
+          : {};
+    const subscriptIndex =
+      entry && entry.beteckning.includes('#')
+        ? extractSubscriptIndexFromBeteckning(bet, entry.beteckning.split('#')[0])
+        : null;
+    return { params, subscriptIndex };
+  };
+
   for (const feat of layers.anvandningsomrade) {
     const p = feat.properties;
     const katUuid = propStr(p, 'katalog_uuid');
@@ -285,6 +466,8 @@ export function derivePlanLegendFromLayers(
     const form = propStr(p, 'formulering');
     if (!katUuid && !bet) continue;
     const entry = katUuid ? catalog.getByUuid(katUuid) : catalog.getByCode(propStr(p, 'bestammelsekod'));
+    const resolvedForm = form || entry?.bestammelseformulering || '';
+    const meta = inferDerivedMeta(p, entry, bet, resolvedForm);
     pushUnique({
       id: createUuid(),
       katalogUuid: katUuid || entry?.uuid || '',
@@ -295,14 +478,14 @@ export function derivePlanLegendFromLayers(
       geometrityp: entry?.geometrityp ?? 'Yta',
       targetLayer: 'anvandningsomrade',
       beteckning: bet,
-      formulering: form || entry?.bestammelseformulering || '',
+      formulering: resolvedForm,
       fargNamn: propStr(p, 'farg_namn') || entry?.farg || null,
       symbolTyp: null,
       vardeNumeriskt: null,
       sekundarGrans: false,
       isPlanWide: false,
-      params: {},
-      subscriptIndex: null,
+      params: meta.params,
+      subscriptIndex: meta.subscriptIndex,
     });
   }
 
@@ -322,6 +505,8 @@ export function derivePlanLegendFromLayers(
         kategori: propStr(p, 'kategori') || entry?.kategori,
         beteckning: bet,
       });
+    const resolvedForm = form || entry?.bestammelseformulering || '';
+    const meta = inferDerivedMeta(p, entry, bet, resolvedForm);
     pushUnique({
       id: createUuid(),
       katalogUuid: katUuid || entry?.uuid || '',
@@ -332,14 +517,14 @@ export function derivePlanLegendFromLayers(
       geometrityp: entry?.geometrityp ?? 'Yta/Volym',
       targetLayer: 'egenskapsomrade',
       beteckning: bet,
-      formulering: form || entry?.bestammelseformulering || '',
+      formulering: resolvedForm,
       fargNamn: null,
       symbolTyp: sym || null,
       vardeNumeriskt: null,
       sekundarGrans: Number(p['sekundar_grans'] ?? 0) === 1,
       isPlanWide: false,
-      params: {},
-      subscriptIndex: null,
+      params: meta.params,
+      subscriptIndex: meta.subscriptIndex,
     });
   }
 
@@ -359,6 +544,8 @@ export function derivePlanLegendFromLayers(
         kategori: propStr(p, 'kategori') || entry?.kategori,
         beteckning: bet,
       });
+    const resolvedForm = form || entry?.bestammelseformulering || '';
+    const meta = inferDerivedMeta(p, entry, bet, resolvedForm);
     pushUnique({
       id: createUuid(),
       katalogUuid: katUuid || entry?.uuid || '',
@@ -369,14 +556,14 @@ export function derivePlanLegendFromLayers(
       geometrityp: entry?.geometrityp ?? 'Linje',
       targetLayer: 'egenskapslinje',
       beteckning: bet,
-      formulering: form || entry?.bestammelseformulering || '',
+      formulering: resolvedForm,
       fargNamn: null,
       symbolTyp: sym || null,
       vardeNumeriskt: null,
       sekundarGrans: false,
       isPlanWide: false,
-      params: {},
-      subscriptIndex: null,
+      params: meta.params,
+      subscriptIndex: meta.subscriptIndex,
     });
   }
 
@@ -387,6 +574,8 @@ export function derivePlanLegendFromLayers(
     const form = propStr(p, 'formulering');
     if (!katUuid && !bet && !form) continue;
     const entry = katUuid ? catalog.getByUuid(katUuid) : catalog.getByCode(propStr(p, 'bestammelsekod'));
+    const resolvedForm = form || entry?.bestammelseformulering || '';
+    const meta = inferDerivedMeta(p, entry, bet, resolvedForm);
     pushUnique({
       id: createUuid(),
       katalogUuid: katUuid || entry?.uuid || '',
@@ -397,14 +586,14 @@ export function derivePlanLegendFromLayers(
       geometrityp: entry?.geometrityp ?? 'Punkt',
       targetLayer: 'egenskapspunkt',
       beteckning: bet,
-      formulering: form || entry?.bestammelseformulering || '',
+      formulering: resolvedForm,
       fargNamn: null,
       symbolTyp: propStr(p, 'symbol_typ') || entry?.symbol || 'hojd_rh2000',
       vardeNumeriskt: propNum(p, 'varde_numeriskt'),
       sekundarGrans: false,
       isPlanWide: false,
-      params: {},
-      subscriptIndex: null,
+      params: meta.params,
+      subscriptIndex: meta.subscriptIndex,
     });
   }
 
@@ -415,6 +604,8 @@ export function derivePlanLegendFromLayers(
     const form = propStr(p, 'formulering');
     if (!katUuid && !bet && !form) continue;
     const entry = katUuid ? catalog.getByUuid(katUuid) : catalog.getByCode(propStr(p, 'bestammelsekod'));
+    const resolvedForm = form || entry?.bestammelseformulering || '';
+    const meta = inferDerivedMeta(p, entry, bet, resolvedForm);
     pushUnique({
       id: createUuid(),
       katalogUuid: katUuid || entry?.uuid || '',
@@ -425,14 +616,14 @@ export function derivePlanLegendFromLayers(
       geometrityp: entry?.geometrityp ?? 'Hela planområdet',
       targetLayer: 'administrativ_bestammelse',
       beteckning: bet,
-      formulering: form || entry?.bestammelseformulering || '',
+      formulering: resolvedForm,
       fargNamn: null,
       symbolTyp: null,
       vardeNumeriskt: null,
       sekundarGrans: false,
       isPlanWide: Number(p['galler_hela_planomradet'] ?? 1) === 1 || feat.geometry === null,
-      params: {},
-      subscriptIndex: null,
+      params: meta.params,
+      subscriptIndex: meta.subscriptIndex,
     });
   }
 

@@ -68,17 +68,36 @@ test('Teckenförklaring (kategorival + klick-och-rita) och manuell flytt av text
   await expect(page.getByTestId('legend-category-admin:Huvudmannaskap')).toBeVisible();
   await expect(page.getByTestId('legend-category-admin:Fastighetsindelningsbestämmelser')).toBeVisible();
 
-  // 3. Add B (Bostäder) in 1 click, plus parameterized nockhöjd h₁ = 16,5 m
+  // 3. Add B (Bostäder) in 1 click -> filter tab stays on Användning
   await page.getByTestId('legend-filter-anvandning').click();
   await page.getByTestId('legend-add-DP_KM_B2').click();
   await expect(page.getByTestId('plan-legend-panel')).toContainText('Bostäder');
+  await expect(page.getByTestId('legend-filter-anvandning')).toHaveAttribute('aria-selected', 'true');
 
+  // Switch to Egenskapsbestämmelser, add parameterized h₁ = 12 AND verify filter stays on Egenskapsbestämmelser
   await page.getByTestId('legend-filter-egenskap').click();
   await page.getByTestId('legend-add-DP_KM_Eg_Hojd_HogstaHojd_Nockhojd').click();
   await expect(page.getByTestId('legend-param-form')).toBeVisible();
-  await page.locator('input[data-testid^="legend-param-"]').first().fill('16,5');
+  await page.locator('input[data-testid^="legend-param-"]').first().fill('12');
   await page.getByTestId('legend-confirm-add').click();
+  await expect(page.getByTestId('plan-legend-panel')).toContainText('12');
+  await expect(page.getByTestId('legend-filter-egenskap')).toHaveAttribute('aria-selected', 'true');
+
+  // Verify adding a second egenskap provision works immediately without re-selecting filter
+  const limitGroup = page.getByTestId('legend-category-egenskap:Begränsning av markens utnyttjande');
+  await expect(limitGroup).toBeVisible();
+  await limitGroup.locator('button[data-testid^="legend-add-"]').first().click();
+  await expect(page.getByTestId('legend-filter-egenskap')).toHaveAttribute('aria-selected', 'true');
+
+  // 4. Click h₁ in Planens teckenförklaring to edit 12 -> 16,5 directly before drawing
+  const hTrigger = page.locator('[data-testid^="legend-edit-trigger-"]', { hasText: 'h₁' }).first();
+  await hTrigger.click();
+  await expect(page.getByTestId('legend-edit-form')).toBeVisible();
+  await page.locator('input[data-testid^="legend-edit-param-"]').first().fill('16,5');
+  await page.getByTestId('legend-edit-save-btn').click();
   await expect(page.getByTestId('plan-legend-panel')).toContainText('16,5');
+  await expect(page.getByTestId('legend-edit-form')).toHaveCount(0);
+  await expect(page.getByTestId('legend-filter-egenskap')).toHaveAttribute('aria-selected', 'true');
 
   // 4. Proceed to Step 3 (Rita plan) -> Teckenförklaring tab active with B and h₁
   await page.getByTestId('legend-go-to-draw-btn').click();
@@ -195,6 +214,34 @@ test('Teckenförklaring (kategorival + klick-och-rita) och manuell flytt av text
       page.evaluate(() => document.querySelector<HTMLCanvasElement>('[data-testid="map-canvas"]')?.dataset.customLabelsCount ?? ''),
     )
     .toBe('0');
+
+  // Stamp h₁ onto B area, then go back to Step 2 and edit h₁ formulering + value -> propagates to drawn map object
+  const hLegendBtn = page.locator('[data-testid^="rita-legend-item-"]', { hasText: 'h₁' }).first();
+  await hLegendBtn.click();
+  const canvasBox = await page.getByTestId('map-canvas').boundingBox();
+  expect(canvasBox).not.toBeNull();
+  await page.mouse.click(canvasBox!.x + canvasBox!.width * 0.5, canvasBox!.y + canvasBox!.height * 0.5);
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="2"]').click();
+  await page.locator('[data-testid^="legend-edit-trigger-"]', { hasText: 'h₁' }).first().click();
+  await expect(page.getByTestId('legend-edit-form')).toBeVisible();
+  await page.locator('input[data-testid^="legend-edit-param-"]').first().fill('18');
+  await page.getByTestId('legend-edit-save-btn').click();
+  await expect(page.getByTestId('plan-legend-panel')).toContainText('18');
+  await expect(page.getByTestId('plan-legend-panel')).toContainText('1 st ritade');
+
+  // Check Autosparning popover, toggle off/on, and status-saved clock display
+  const autosaveBtn = page.getByTestId('autosave-btn');
+  await expect(autosaveBtn).toContainText('Autosparning: På');
+  await expect(page.getByTestId('status-saved')).toHaveText(/Sparat \d{2}:\d{2}/);
+  await autosaveBtn.click();
+  await expect(page.getByTestId('autosave-popover')).toBeVisible();
+  const toggleCb = page.getByTestId('autosave-toggle-checkbox');
+  await toggleCb.uncheck();
+  await expect(autosaveBtn).toContainText('Autosparning: Av');
+  await toggleCb.check();
+  await expect(autosaveBtn).toContainText('Autosparning: På');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('autosave-popover')).toBeHidden();
 
   expect(failedRequests).toEqual([]);
   expect(pageErrors).toEqual([]);

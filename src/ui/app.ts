@@ -18,6 +18,7 @@ import {
   SOL_DATE_PRESETS,
   SOL_DEFAULT_HOURS,
   type EngineFeature,
+  type FeatureProperties,
   type PageFormat,
   type PageOrientation,
   type PlanLayersMap,
@@ -37,7 +38,13 @@ import {
   syncEngineLayersToGpkgDoc,
   type GpkgDocument,
 } from '../io/gpkg';
-import { openBinaryFile, saveBinaryFile } from '../io/files';
+import {
+  openBinaryFile,
+  saveBinaryFileWithHandle,
+  supportsDirectFileAutosave,
+  writeBinaryToFileHandle,
+  type FileSaveHandle,
+} from '../io/files';
 import { DEFAULT_ARC_MAX_SAGITTA_M } from '../io/dxf';
 import {
   isDwgBytesHeader,
@@ -90,13 +97,18 @@ import {
   buildFeaturePropsFromLegendItem,
   createDefaultStarterLegend,
   derivePlanLegendFromLayers,
+  legendItemDisplayTitle,
   legendSignature,
   type PlanLegendItem,
 } from './legend/planLegend';
 import { renderHelpModal } from './panels/helpModal';
 import type { GrundkartaLayerState } from './panels/layerPanel';
 import { renderStep1Underlag, type CadUnderlayRef } from './steps/step1Underlag';
-import { renderStep2Teckenforklaring } from './steps/step2Teckenforklaring';
+import {
+  createDefaultLegendBrowserUiState,
+  renderStep2Teckenforklaring,
+  type Step2LegendBrowserUiState,
+} from './steps/step2Teckenforklaring';
 import { renderStep2Rita } from './steps/step2Rita';
 import { renderStep3Granska } from './steps/step3Granska';
 import {
@@ -186,8 +198,11 @@ export interface AppState {
   isUnderlagDetailCollapsed: boolean;
   collapsedPanelSections: Set<string>;
   planLegend: PlanLegendItem[];
+  legendBrowserUi: Step2LegendBrowserUiState;
   activeLegendItemId: string | null;
   labelPositions: LabelPositionOverrides;
+  autosaveEnabled: boolean;
+  isAutosavePopoverOpen: boolean;
   pendingDraft: PlanDraftRecord | null;
   feedback: { kind: 'ok' | 'err'; message: string; step?: StepId } | null;
 }
@@ -258,6 +273,29 @@ function formatTimeHHMM(date: Date): string {
   return `${hh}:${mm}`;
 }
 
+const AUTOSAVE_PREF_KEY = 'plankan_autosave_enabled';
+
+function loadAutosavePref(): boolean {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage.getItem(AUTOSAVE_PREF_KEY) !== '0';
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+  return true;
+}
+
+function saveAutosavePref(enabled: boolean): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(AUTOSAVE_PREF_KEY, enabled ? '1' : '0');
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
 export class PlanverktygetApp {
   private readonly root: HTMLElement;
   private state: AppState;
@@ -265,13 +303,19 @@ export class PlanverktygetApp {
   private gkSnapDirty = false;
   private readonly handleKeyDownBound: (ev: KeyboardEvent) => void;
   private readonly handlePageHideBound: () => void;
+  private readonly handleVisibilityChangeBound: () => void;
+  private readonly handleDocPointerDownBound: (ev: PointerEvent) => void;
   private cleanupActiveStep: (() => void) | null = null;
   private coordNEl: HTMLElement | null = null;
   private coordEEl: HTMLElement | null = null;
   private scaleEl: HTMLElement | null = null;
   private savedEl: HTMLElement | null = null;
+  private autosavePopoverEl: HTMLElement | null = null;
+  private autosaveBtnEl: HTMLButtonElement | null = null;
+  private autosaveFileHandle: FileSaveHandle | null = null;
   private pendingAutoFitGrundkarta = false;
   private draftSaveTimer: number | null = null;
+  private diskSaveTimer: number | null = null;
   private draftSavePending = false;
   private draftSavingInFlight = false;
 
@@ -321,15 +365,30 @@ export class PlanverktygetApp {
       isUnderlagDetailCollapsed: false,
       collapsedPanelSections: new Set<string>(),
       planLegend: [],
+      legendBrowserUi: createDefaultLegendBrowserUiState(),
       activeLegendItemId: null,
       labelPositions: {},
+      autosaveEnabled: loadAutosavePref(),
+      isAutosavePopoverOpen: false,
       pendingDraft: null,
       feedback: null,
     };
     this.cadController = new DrawController(new PlanarGraph(), []);
 
     this.handleKeyDownBound = (ev: KeyboardEvent) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+        ev.preventDefault();
+        if (this.state.planDoc) {
+          void this.saveCurrentPlan();
+        }
+        return;
+      }
       if (ev.key === 'Escape') {
+        if (this.state.isAutosavePopoverOpen) {
+          this.state.isAutosavePopoverOpen = false;
+          if (this.autosavePopoverEl) this.autosavePopoverEl.hidden = true;
+          this.autosaveBtnEl?.setAttribute('aria-expanded', 'false');
+        }
         if (this.state.isHelpModalOpen || this.state.isOmModalOpen) {
           this.state.isHelpModalOpen = false;
           this.state.isOmModalOpen = false;
@@ -338,13 +397,34 @@ export class PlanverktygetApp {
       }
     };
     this.handlePageHideBound = () => {
-      if (this.draftSavePending && this.state.planDoc) {
+      if (this.state.autosaveEnabled && this.draftSavePending && this.state.planDoc) {
         void this.flushDraftSave();
+      }
+    };
+    this.handleVisibilityChangeBound = () => {
+      if (
+        document.visibilityState === 'hidden' &&
+        this.state.autosaveEnabled &&
+        this.draftSavePending &&
+        this.state.planDoc
+      ) {
+        void this.flushDraftSave();
+      }
+    };
+    this.handleDocPointerDownBound = (ev: PointerEvent) => {
+      if (!this.state.isAutosavePopoverOpen || !this.autosavePopoverEl) return;
+      const wrap = this.autosavePopoverEl.parentElement;
+      if (ev.target instanceof Node && wrap && !wrap.contains(ev.target)) {
+        this.state.isAutosavePopoverOpen = false;
+        this.autosavePopoverEl.hidden = true;
+        this.autosaveBtnEl?.setAttribute('aria-expanded', 'false');
       }
     };
     window.addEventListener('keydown', this.handleKeyDownBound);
     window.addEventListener('pagehide', this.handlePageHideBound);
     window.addEventListener('beforeunload', this.handlePageHideBound);
+    document.addEventListener('visibilitychange', this.handleVisibilityChangeBound);
+    window.addEventListener('pointerdown', this.handleDocPointerDownBound, true);
     const winHelper = window as WindowWithRefHelper;
     winHelper.__planverktygetRenderReference1500 = () => this.renderReference1500Png();
     winHelper.__planverktygetExportSheetPdf = (opts) => this.exportSheetPdfForHook(opts);
@@ -427,6 +507,8 @@ export class PlanverktygetApp {
       this.state.planLegend = derivedLegend;
       this.state.activeLegendItemId = null;
       this.state.labelPositions = draft.labelPositions ? { ...draft.labelPositions } : {};
+      this.autosaveFileHandle = null;
+      this.state.legendBrowserUi = createDefaultLegendBrowserUiState();
 
       const bounds = computePlanBounds(gpkgLayersToEngineLayers(doc.layers));
       if (bounds) {
@@ -533,6 +615,18 @@ export class PlanverktygetApp {
 
   private scheduleDraftSave(): void {
     if (!this.state.planDoc) return;
+    if (!this.state.autosaveEnabled) {
+      this.draftSavePending = false;
+      if (this.draftSaveTimer !== null) {
+        window.clearTimeout(this.draftSaveTimer);
+        this.draftSaveTimer = null;
+      }
+      if (this.diskSaveTimer !== null) {
+        window.clearTimeout(this.diskSaveTimer);
+        this.diskSaveTimer = null;
+      }
+      return;
+    }
     this.draftSavePending = true;
     if (this.draftSaveTimer !== null) {
       window.clearTimeout(this.draftSaveTimer);
@@ -541,10 +635,55 @@ export class PlanverktygetApp {
       this.draftSaveTimer = null;
       void this.flushDraftSave();
     }, 300);
+    if (this.autosaveFileHandle) {
+      this.scheduleDiskSave();
+    }
+  }
+
+  private scheduleDiskSave(): void {
+    if (!this.state.planDoc || !this.state.autosaveEnabled || !this.autosaveFileHandle) return;
+    if (this.diskSaveTimer !== null) {
+      window.clearTimeout(this.diskSaveTimer);
+    }
+    this.diskSaveTimer = window.setTimeout(() => {
+      this.diskSaveTimer = null;
+      void this.flushDiskSave();
+    }, 1200);
+  }
+
+  private async flushDiskSave(): Promise<void> {
+    if (!this.state.planDoc || !this.state.autosaveEnabled || !this.autosaveFileHandle) return;
+    try {
+      this.syncControllerToPlanDoc();
+      const bytes = await exportGpkg(this.state.planDoc);
+      const ok = await writeBinaryToFileHandle(this.autosaveFileHandle, bytes);
+      if (!ok) {
+        this.autosaveFileHandle = null;
+        this.syncAutosaveButtonLabel();
+      } else {
+        this.updateStatusSaved(formatTimeHHMM(new Date()));
+      }
+    } catch {
+      this.autosaveFileHandle = null;
+      this.syncAutosaveButtonLabel();
+    }
+  }
+
+  private syncAutosaveButtonLabel(): void {
+    if (!this.autosaveBtnEl) return;
+    const isFile = Boolean(this.autosaveFileHandle) && this.state.autosaveEnabled;
+    const lbl = !this.state.autosaveEnabled
+      ? 'Autosparning: Av'
+      : isFile
+        ? 'Autosparning: Fil'
+        : 'Autosparning: På';
+    this.autosaveBtnEl.textContent = lbl;
+    this.autosaveBtnEl.classList.toggle('is-off', !this.state.autosaveEnabled);
+    this.autosaveBtnEl.classList.toggle('is-file', isFile);
   }
 
   private async flushDraftSave(): Promise<void> {
-    if (!this.state.planDoc) return;
+    if (!this.state.planDoc || !this.state.autosaveEnabled) return;
     if (this.draftSaveTimer !== null) {
       window.clearTimeout(this.draftSaveTimer);
       this.draftSaveTimer = null;
@@ -576,7 +715,7 @@ export class PlanverktygetApp {
       // Ignorera bakgrundslagringsfel tyst
     } finally {
       this.draftSavingInFlight = false;
-      if (this.draftSavePending) {
+      if (this.draftSavePending && this.state.autosaveEnabled) {
         this.scheduleDraftSave();
       }
     }
@@ -1114,8 +1253,10 @@ export class PlanverktygetApp {
     this.state.planFileName = 'ny_detaljplan.gpkg';
     this.state.focusedIssue = null;
     this.state.planLegend = [];
+    this.state.legendBrowserUi = createDefaultLegendBrowserUiState();
     this.state.activeLegendItemId = null;
     this.state.labelPositions = {};
+    this.autosaveFileHandle = null;
     this.cadController = new DrawController(new PlanarGraph(), this.collectGrundkartaFeatures());
     this.state.pendingDraft = null;
     this.state.activeStep = 2;
@@ -1128,17 +1269,47 @@ export class PlanverktygetApp {
     this.render();
   }
 
-  private async saveCurrentPlan(): Promise<void> {
+  private async saveCurrentPlan(opts?: { readonly pickNewFile?: boolean }): Promise<void> {
     if (!this.state.planDoc) return;
     try {
       this.syncControllerToPlanDoc();
       const bytes = await exportGpkg(this.state.planDoc);
-      const outName = this.state.planFileName ?? 'detaljplan.gpkg';
-      const saved = await saveBinaryFile(bytes, outName, 'GeoPackage (.gpkg)', '.gpkg');
+      const suggestedName = this.state.planFileName ?? 'detaljplan.gpkg';
+
+      let saved = false;
+      let outName = suggestedName;
+      let linkedHandle = this.autosaveFileHandle;
+
+      if (!opts?.pickNewFile && this.autosaveFileHandle) {
+        const wroteDirect = await writeBinaryToFileHandle(this.autosaveFileHandle, bytes);
+        if (wroteDirect) {
+          saved = true;
+          outName = this.autosaveFileHandle.name || suggestedName;
+        } else {
+          this.autosaveFileHandle = null;
+          linkedHandle = null;
+        }
+      }
+
+      if (!saved) {
+        const res = await saveBinaryFileWithHandle(bytes, suggestedName, 'GeoPackage (.gpkg)', '.gpkg');
+        saved = res.saved;
+        outName = res.fileName;
+        linkedHandle = res.handle;
+        this.autosaveFileHandle = res.handle;
+      }
+
       if (saved) {
         this.state.planFileName = outName;
-        this.state.savedAt = formatTimeHHMM(new Date());
-        this.state.feedback = { kind: 'ok', message: I18N_SV.step1.saveSuccess, step: this.state.activeStep };
+        const hhmm = formatTimeHHMM(new Date());
+        this.updateStatusSaved(hhmm);
+        this.state.feedback = {
+          kind: 'ok',
+          message: linkedHandle
+            ? `${I18N_SV.step1.saveSuccess} Filen (${outName}) är nu länkad för automatisk sparning.`
+            : I18N_SV.step1.saveSuccess,
+          step: this.state.activeStep,
+        };
         void savePlanDraft({
           planGpkgBytes: bytes,
           fileName: outName,
@@ -1161,6 +1332,107 @@ export class PlanverktygetApp {
       };
       this.render();
     }
+  }
+
+  private updateLegendItemAndPropagate(id: string, updated: PlanLegendItem): void {
+    const oldItem = this.state.planLegend.find((item) => item.id === id);
+    if (!oldItem) return;
+
+    this.state.planLegend = this.state.planLegend.map((item) => (item.id === id ? updated : item));
+    this.state.legendBrowserUi.editingItemId = null;
+
+    const fullNextProps = buildFeaturePropsFromLegendItem(updated);
+    const patch: FeatureProperties = {};
+    for (const [k, v] of Object.entries(fullNextProps)) {
+      if (k !== 'objekt_uuid' && v !== undefined) {
+        patch[k] = v;
+      }
+    }
+    if (updated.targetLayer === 'egenskapsomrade') {
+      patch['sekundar_grans'] = updated.sekundarGrans ? 1 : 0;
+    }
+
+    const matchesOldItem = (props: FeatureProperties): boolean =>
+      String(props['katalog_uuid'] ?? '') === oldItem.katalogUuid &&
+      String(props['beteckning'] ?? '') === oldItem.beteckning &&
+      String(props['formulering'] ?? '') === oldItem.formulering;
+
+    let updatedCount = 0;
+    this.cadController.recordMutation(
+      `Uppdatera bestämmelse ${updated.beteckning || updated.formulering.slice(0, 24)}`,
+      () => {
+        if (updated.targetLayer === 'anvandningsomrade' || updated.targetLayer === 'egenskapsomrade') {
+          for (const face of this.cadController.graph.faces.values()) {
+            if (face.layer === updated.targetLayer && matchesOldItem(face.properties)) {
+              if (this.cadController.graph.updateFaceProperties(face.id, patch)) {
+                updatedCount += 1;
+              }
+            }
+          }
+        } else if (updated.targetLayer === 'egenskapslinje') {
+          for (const edge of this.cadController.graph.edges.values()) {
+            if (edge.roles.includes('egenskapslinje') && matchesOldItem(edge.properties)) {
+              for (const [k, v] of Object.entries(patch)) {
+                edge.properties[k] = v;
+              }
+              updatedCount += 1;
+            }
+          }
+        } else if (updated.targetLayer === 'egenskapspunkt') {
+          for (const pt of this.cadController.graph.points.values()) {
+            if (pt.layer === 'egenskapspunkt' && matchesOldItem(pt.properties)) {
+              for (const [k, v] of Object.entries(patch)) {
+                pt.properties[k] = v;
+              }
+              updatedCount += 1;
+            }
+          }
+        } else if (updated.targetLayer === 'administrativ_bestammelse') {
+          for (const af of this.cadController.graph.adminFeatures.values()) {
+            if (matchesOldItem(af.properties)) {
+              if (this.cadController.graph.updateAdminFeature(af.id, patch)) {
+                updatedCount += 1;
+              }
+            }
+          }
+        }
+        return updatedCount > 0;
+      },
+    );
+
+    if (
+      this.cadController.getActiveLegendMeta()?.id === oldItem.id &&
+      updated.targetLayer !== 'administrativ_bestammelse'
+    ) {
+      const areaMode =
+        updated.targetLayer === 'anvandningsomrade' || updated.targetLayer === 'egenskapsomrade'
+          ? this.cadController.getLegendAreaMode()
+          : undefined;
+      this.cadController.activateLegendPlacement(
+        {
+          id: updated.id,
+          title: legendItemDisplayTitle(updated),
+          formulering: updated.formulering,
+          targetLayer: updated.targetLayer,
+          anvandningsform: updated.anvandningsform,
+        },
+        fullNextProps,
+        areaMode,
+      );
+    }
+
+    this.syncControllerToPlanDoc();
+    this.scheduleDraftSave();
+    const label = updated.beteckning || legendItemDisplayTitle(updated);
+    this.state.feedback = {
+      kind: 'ok',
+      message:
+        updatedCount > 0
+          ? `Bestämmelse «${label}» uppdaterad (${updatedCount} ritade objekt i kartan synkades).`
+          : `Bestämmelse «${label}» uppdaterad i teckenförklaringen.`,
+      step: 2,
+    };
+    this.render();
   }
 
   private selectIssueObjectInController(issue: ValidationIssue | null): void {
@@ -1295,6 +1567,10 @@ export class PlanverktygetApp {
       window.clearTimeout(this.draftSaveTimer);
       this.draftSaveTimer = null;
     }
+    if (this.diskSaveTimer !== null) {
+      window.clearTimeout(this.diskSaveTimer);
+      this.diskSaveTimer = null;
+    }
     if (this.cleanupActiveStep) {
       this.cleanupActiveStep();
       this.cleanupActiveStep = null;
@@ -1302,6 +1578,8 @@ export class PlanverktygetApp {
     window.removeEventListener('keydown', this.handleKeyDownBound);
     window.removeEventListener('pagehide', this.handlePageHideBound);
     window.removeEventListener('beforeunload', this.handlePageHideBound);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChangeBound);
+    window.removeEventListener('pointerdown', this.handleDocPointerDownBound, true);
   }
 
   private feedbackForStep(step: StepId): { kind: 'ok' | 'err'; message: string } | null {
@@ -1801,8 +2079,10 @@ export class PlanverktygetApp {
               gpkgLayersToEngineLayers(doc.layers),
               BoverketCatalog.load(),
             );
+            this.state.legendBrowserUi = createDefaultLegendBrowserUiState();
             this.state.activeLegendItemId = null;
             this.state.labelPositions = {};
+            this.autosaveFileHandle = null;
             const loadedKod = this.state.planMetadata?.kommunkod ?? null;
             this.state.sheetConfig = {
               ...this.state.sheetConfig,
@@ -1952,6 +2232,7 @@ export class PlanverktygetApp {
           profileId: this.state.sheetConfig.profileId,
           hasPlan: this.state.planDoc !== null,
           feedback: this.feedbackForStep(2),
+          uiState: this.state.legendBrowserUi,
         },
         {
           onAddLegendItem: (item) => {
@@ -1966,6 +2247,9 @@ export class PlanverktygetApp {
             }
             this.scheduleDraftSave();
             this.render();
+          },
+          onUpdateLegendItem: (id, updated) => {
+            this.updateLegendItemAndPropagate(id, updated);
           },
           onRemoveLegendItem: (id) => {
             const removed = this.state.planLegend.find((i) => i.id === id);
@@ -2340,6 +2624,110 @@ export class PlanverktygetApp {
     const statusRight = document.createElement('div');
     statusRight.className = 'pv-status-right';
 
+    const autosaveWrap = document.createElement('div');
+    autosaveWrap.className = 'pv-autosave-wrap';
+
+    const autosaveBtn = document.createElement('button');
+    autosaveBtn.type = 'button';
+    autosaveBtn.className = 'pv-btn pv-btn-sm pv-autosave-btn';
+    autosaveBtn.setAttribute('data-testid', 'autosave-btn');
+    autosaveBtn.setAttribute('aria-haspopup', 'true');
+    autosaveBtn.setAttribute('aria-expanded', String(this.state.isAutosavePopoverOpen));
+    this.autosaveBtnEl = autosaveBtn;
+    this.syncAutosaveButtonLabel();
+
+    const autosavePopover = document.createElement('div');
+    autosavePopover.className = 'pv-autosave-popover';
+    autosavePopover.setAttribute('role', 'region');
+    autosavePopover.setAttribute('aria-label', 'Inställningar för autosparning');
+    autosavePopover.setAttribute('data-testid', 'autosave-popover');
+    autosavePopover.hidden = !this.state.isAutosavePopoverOpen;
+    this.autosavePopoverEl = autosavePopover;
+
+    const popTitle = document.createElement('div');
+    popTitle.className = 'pv-autosave-pop-title';
+    popTitle.textContent = 'Autosparning & säkerhetskopia';
+
+    const toggleRow = document.createElement('label');
+    toggleRow.className = 'pv-autosave-toggle';
+    const toggleCb = document.createElement('input');
+    toggleCb.type = 'checkbox';
+    toggleCb.checked = this.state.autosaveEnabled;
+    toggleCb.setAttribute('data-testid', 'autosave-toggle-checkbox');
+    const toggleText = document.createElement('span');
+    toggleText.textContent = 'Aktivera automatisk sparning i webbläsaren';
+    toggleRow.append(toggleCb, toggleText);
+
+    const statusInfo = document.createElement('div');
+    statusInfo.className = 'pv-autosave-pop-info';
+    const updatePopInfo = (): void => {
+      if (!this.state.autosaveEnabled) {
+        statusInfo.textContent =
+          'Autosparning är avstängd. Spara manuellt med «Spara .gpkg» eller Ctrl/⌘+S.';
+      } else if (this.autosaveFileHandle) {
+        statusInfo.textContent =
+          `Aktiv: ändringar sparas automatiskt i webbläsaren och till länkad fil (${this.autosaveFileHandle.name || this.state.planFileName || 'detaljplan.gpkg'}).`;
+      } else {
+        statusInfo.textContent =
+          'Aktiv: utkast sparas automatiskt vid varje ändring i webbläsarens lokala lagring (IndexedDB).';
+      }
+    };
+    updatePopInfo();
+
+    toggleCb.addEventListener('change', () => {
+      this.state.autosaveEnabled = toggleCb.checked;
+      saveAutosavePref(this.state.autosaveEnabled);
+      this.syncAutosaveButtonLabel();
+      updatePopInfo();
+      if (this.state.autosaveEnabled && this.state.planDoc) {
+        this.scheduleDraftSave();
+      }
+    });
+
+    const popActions = document.createElement('div');
+    popActions.className = 'pv-autosave-pop-actions';
+
+    const saveNowBtn = document.createElement('button');
+    saveNowBtn.type = 'button';
+    saveNowBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
+    saveNowBtn.setAttribute('data-testid', 'autosave-save-file-btn');
+    saveNowBtn.textContent = 'Spara .gpkg nu (Ctrl+S)';
+    saveNowBtn.disabled = !this.state.planDoc;
+    saveNowBtn.addEventListener('click', () => {
+      this.state.isAutosavePopoverOpen = false;
+      autosavePopover.hidden = true;
+      autosaveBtn.setAttribute('aria-expanded', 'false');
+      void this.saveCurrentPlan();
+    });
+    popActions.appendChild(saveNowBtn);
+
+    if (supportsDirectFileAutosave()) {
+      const linkBtn = document.createElement('button');
+      linkBtn.type = 'button';
+      linkBtn.className = 'pv-btn pv-btn-sm';
+      linkBtn.setAttribute('data-testid', 'autosave-link-file-btn');
+      linkBtn.textContent = this.autosaveFileHandle
+        ? 'Byt länkad .gpkg-fil…'
+        : 'Länka .gpkg-fil för direktsparning…';
+      linkBtn.disabled = !this.state.planDoc;
+      linkBtn.addEventListener('click', () => {
+        this.state.isAutosavePopoverOpen = false;
+        autosavePopover.hidden = true;
+        autosaveBtn.setAttribute('aria-expanded', 'false');
+        void this.saveCurrentPlan({ pickNewFile: true });
+      });
+      popActions.appendChild(linkBtn);
+    }
+
+    autosavePopover.append(popTitle, toggleRow, statusInfo, popActions);
+    autosaveBtn.addEventListener('click', () => {
+      this.state.isAutosavePopoverOpen = !this.state.isAutosavePopoverOpen;
+      autosavePopover.hidden = !this.state.isAutosavePopoverOpen;
+      autosaveBtn.setAttribute('aria-expanded', String(this.state.isAutosavePopoverOpen));
+      updatePopInfo();
+    });
+    autosaveWrap.append(autosaveBtn, autosavePopover);
+
     const savedEl = document.createElement('span');
     savedEl.className = 'pv-status-item';
     savedEl.setAttribute('data-testid', 'status-saved');
@@ -2359,7 +2747,7 @@ export class PlanverktygetApp {
       this.render();
     });
 
-    statusRight.append(savedEl, omBtn);
+    statusRight.append(autosaveWrap, savedEl, omBtn);
     statusBar.append(statusLeft, statusRight);
 
     const draftBanner = this.state.pendingDraft ? this.renderDraftRecoveryBanner(this.state.pendingDraft) : null;

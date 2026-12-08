@@ -25,7 +25,10 @@ import {
   buildFeaturePropsFromLegendItem,
   createDefaultStarterLegend,
   createLegendItemFromEntry,
+  extractInitialParamsFromFormulering,
+  extractSubscriptIndexFromBeteckning,
   legendItemDisplayTitle,
+  updateLegendItemFromEdit,
 } from '../../src/ui/legend/planLegend';
 import { DrawController } from '../../src/ui/tools/drawController';
 
@@ -1321,5 +1324,48 @@ describe('Round 2 UX & Topology: buildPlanBoundaryFromUseAreas, instant HUD refr
     const b = ptLbl!.box;
     const overlaps = a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY;
     expect(overlaps).toBe(false);
+  });
+
+  it('extracts subscript index, params, and updates a legend item + formulering cleanly', () => {
+    const catalog = BoverketCatalog.load();
+    const entry = catalog.getByCode('DP_KM_Eg_Hojd_HogstaHojd_Nockhojd')!;
+    expect(entry).toBeDefined();
+
+    const item = createLegendItemFromEntry(entry, catalog, { '[höjd:decimaltal]': '12' }, 1);
+    expect(item.beteckning).toBe('h₁');
+    expect(item.vardeNumeriskt).toBe(12);
+    expect(extractSubscriptIndexFromBeteckning(item.beteckning, entry.beteckning)).toBe(1);
+
+    const extracted = extractInitialParamsFromFormulering(entry, item.formulering, catalog);
+    expect(extracted['[höjd:decimaltal]']).toBe('12');
+
+    // Update numeric parameter + subscript index (from 12 -> 16,5 and index 2)
+    const updatedParam = updateLegendItemFromEdit(item, catalog, {
+      params: { '[höjd:decimaltal]': '16,5' },
+      subscriptIndex: 2,
+      formuleringOverride: null,
+      sekundarGrans: true,
+    });
+    expect(updatedParam.beteckning).toBe('h₂');
+    expect(updatedParam.vardeNumeriskt).toBe(16.5);
+    expect(updatedParam.formulering).toContain('16,5');
+    expect(updatedParam.sekundarGrans).toBe(true);
+    expect(updatedParam.params['[höjd:decimaltal]']).toBe('16,5');
+
+    // Custom free-text typo correction preserves explicit formuleringOverride
+    const fixedTypo = updateLegendItemFromEdit(updatedParam, catalog, {
+      params: { '[höjd:decimaltal]': '16,5' },
+      subscriptIndex: 1,
+      formuleringOverride: 'Högsta nockhöjd är 16,5 meter över angivet nollplan.',
+      sekundarGrans: false,
+    });
+    expect(fixedTypo.beteckning).toBe('h₁');
+    expect(fixedTypo.formulering).toBe('Högsta nockhöjd är 16,5 meter över angivet nollplan.');
+    expect(fixedTypo.sekundarGrans).toBe(false);
+    expect(fixedTypo.vardeNumeriskt).toBe(16.5);
+    const props = buildFeaturePropsFromLegendItem(fixedTypo);
+    expect(props.formulering).toBe('Högsta nockhöjd är 16,5 meter över angivet nollplan.');
+    expect(props.beteckning).toBe('h₁');
+    expect(JSON.parse(String(props.parameter_json))).toEqual({ '[höjd:decimaltal]': '16,5' });
   });
 });

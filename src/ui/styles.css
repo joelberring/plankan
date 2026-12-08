@@ -330,6 +330,114 @@ input[type='range'] {
   background: var(--pk-brun);
 }
 
+.pv-autosave-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.pv-autosave-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.pv-autosave-btn::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  background: var(--pk-ockra);
+  flex-shrink: 0;
+}
+
+.pv-autosave-btn.is-file::before {
+  background: var(--pk-ockra-ljus);
+}
+
+.pv-autosave-btn.is-off {
+  opacity: 0.78;
+}
+
+.pv-autosave-btn.is-off::before {
+  background: var(--pk-brun);
+}
+
+.pv-autosave-popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  width: 320px;
+  background: var(--pk-glod);
+  color: var(--pk-umbra);
+  border: 4px solid var(--pk-umbra);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 90;
+}
+
+.pv-autosave-popover[hidden] {
+  display: none;
+}
+
+.pv-autosave-pop-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--pk-umbra);
+}
+
+.pv-autosave-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--pk-umbra);
+  cursor: pointer;
+}
+
+.pv-autosave-pop-info {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--pk-text-2);
+  background: var(--pk-ljus);
+  padding: 8px 10px;
+}
+
+.pv-autosave-pop-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pv-statusbar .pv-autosave-pop-actions .pv-btn {
+  width: 100%;
+  height: 32px;
+  justify-content: center;
+  background: var(--pk-ockraljus);
+  color: var(--pk-umbra);
+}
+
+.pv-statusbar .pv-autosave-pop-actions .pv-btn:hover:not(:disabled) {
+  background: var(--pk-ockraljus-2);
+}
+
+.pv-statusbar .pv-autosave-pop-actions .pv-btn-primary {
+  background: var(--pk-tegel);
+  color: var(--pk-ljus);
+}
+
+.pv-statusbar .pv-autosave-pop-actions .pv-btn-primary:hover:not(:disabled) {
+  background: var(--pk-tegel-mork);
+}
+
 /* ---------- Arbetsyta & verktygslist ---------- */
 .pv-workspace {
   display: flex;
@@ -2939,6 +3047,16 @@ textarea {
   margin: 8px 0 4px;
 }
 
+.pv-legend-preview-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.pv-legend-preview-card.is-editing {
+  border-left: 4px solid var(--pk-ockra);
+  background: var(--pk-glod-2);
+}
+
 .pv-legend-preview-row {
   display: flex;
   align-items: center;
@@ -2948,9 +3066,63 @@ textarea {
   font-size: 13px;
 }
 
+.pv-legend-preview-row-clickable {
+  padding: 4px 6px;
+  gap: 6px;
+}
+
+.pv-legend-preview-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--pk-umbra);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.pv-legend-preview-main:hover,
+.pv-legend-preview-card.is-editing .pv-legend-preview-main {
+  background: var(--pk-ockraljus);
+}
+
 .pv-legend-preview-text {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.pv-legend-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 10px 12px;
+  background: var(--pk-glod-2);
+}
+
+.pv-legend-edit-form-field {
+  grid-column: 1 / -1;
+}
+
+.pv-legend-edit-textarea {
+  resize: vertical;
+  min-height: 54px;
+  line-height: 1.4;
+  font-family: inherit;
+}
+
+.pv-legend-edit-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--pk-umbra);
+  cursor: pointer;
 }
 
 .pv-legend-remove-btn {
