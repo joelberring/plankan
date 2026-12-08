@@ -15,6 +15,7 @@ export * from './magicfill';
 export * from './cadops';
 export * from './envelope3d';
 export * from './illustration';
+export * from './illustrationStudio';
 export * from './volumes';
 export * from './sol';
 export * from './shadows';

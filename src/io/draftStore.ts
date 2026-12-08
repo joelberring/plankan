@@ -1,4 +1,5 @@
 import { del, get, set } from 'idb-keyval';
+import type { IllustrationStudioDocument } from '../engine';
 
 export const DRAFT_KEY_PLAN = 'plan_draft';
 export const DRAFT_KEY_GRUNDKARTA = 'grundkarta_cache';
@@ -35,6 +36,7 @@ export interface PlanDraftRecord {
   labelPositions?: Record<string, readonly [number, number]>;
   sectionLines?: unknown;
   activeSectionId?: string | null;
+  illustrationStudio?: IllustrationStudioDocument;
 }
 
 export interface GrundkartaCacheRecord {

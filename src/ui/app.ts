@@ -9,16 +9,22 @@ import {
   listProfiles,
   type Kommun,
   build3dEnvelope,
+  createDefaultStudioDocument,
   DEFAULT_EXISTING_BUILDING_HEIGHT_M,
+  DEFAULT_STUDIO_STYLE_ID,
+  defaultStudioCaptionTitle,
   exportDetaljplanNgpV4,
   extractPlanMetadata,
   formatera,
   gpkgLayersToEngineLayers,
+  listIllustrationStyles,
+  parseStudioDocument,
   PlanarGraph,
   SOL_DATE_PRESETS,
   SOL_DEFAULT_HOURS,
   type EngineFeature,
   type FeatureProperties,
+  type IllustrationStudioDocument,
   type PageFormat,
   type PageOrientation,
   type PlanLayersMap,
@@ -199,6 +205,7 @@ export interface AppState {
   activeStep: StepId;
   step4Tab: Step4TabId;
   illustrationStyleId: string;
+  illustrationStudio: IllustrationStudioDocument;
   volumeStyleId: string;
   volumeCameraPreset: CameraPresetId;
   solstudieDates: string[];
@@ -406,7 +413,8 @@ export class PlanverktygetApp {
     this.state = {
       activeStep: 1,
       step4Tab: 'plankarta',
-      illustrationStyleId: 'arkitekt',
+      illustrationStyleId: DEFAULT_STUDIO_STYLE_ID,
+      illustrationStudio: createDefaultStudioDocument(),
       volumeStyleId: 'material',
       volumeCameraPreset: 'sw',
       solstudieDates: SOL_DATE_PRESETS.filter((p) => p.defaultEnabled).map((p) => p.dateIso),
@@ -603,6 +611,10 @@ export class PlanverktygetApp {
         : [];
       this.state.activeSectionId =
         typeof draft.activeSectionId === 'string' ? draft.activeSectionId : null;
+      this.state.illustrationStudio = draft.illustrationStudio
+        ? parseStudioDocument(JSON.stringify(draft.illustrationStudio))
+        : createDefaultStudioDocument(this.state.planMetadata.plannamn);
+      this.state.illustrationStyleId = this.state.illustrationStudio.studioStyleId;
       this.autosaveFileHandle = null;
       this.state.legendBrowserUi = createDefaultLegendBrowserUiState();
 
@@ -799,6 +811,7 @@ export class PlanverktygetApp {
       labelPositions: this.state.labelPositions,
       sectionLines: this.state.sectionLines,
       activeSectionId: this.state.activeSectionId,
+      illustrationStudio: this.state.illustrationStudio,
     };
   }
 
@@ -863,6 +876,11 @@ export class PlanverktygetApp {
     };
   }
 
+  private legacyIllustrationStyleId(): string {
+    const sid = this.state.illustrationStyleId;
+    return (listIllustrationStyles() as readonly string[]).includes(sid) ? sid : 'arkitekt';
+  }
+
   private renderIllustrationPngForHook(
     styleId?: string,
     opts?: ExportPdfHookOptions,
@@ -873,13 +891,19 @@ export class PlanverktygetApp {
       this.state.grundkartaDoc,
       this.state.grundkartaLayers,
     );
+    const effectiveStyle = styleId ?? this.state.illustrationStudio.studioStyleId;
+    const studioForHook: IllustrationStudioDocument = {
+      ...this.state.illustrationStudio,
+      studioStyleId: effectiveStyle,
+    };
     return renderIllustrationsplanPngDataUrl(
       project,
       gkItems,
       cfg,
-      styleId ?? this.state.illustrationStyleId,
+      effectiveStyle,
       2.5,
       this.state.sheetDisplayOptions,
+      studioForHook,
     ).dataUrl;
   }
 
@@ -893,12 +917,18 @@ export class PlanverktygetApp {
       this.state.grundkartaDoc,
       this.state.grundkartaLayers,
     );
+    const effectiveStyle = styleId ?? this.state.illustrationStudio.studioStyleId;
+    const studioForHook: IllustrationStudioDocument = {
+      ...this.state.illustrationStudio,
+      studioStyleId: effectiveStyle,
+    };
     return exportIllustrationsplanPdfBytes(
       project,
       gkItems,
       cfg,
-      styleId ?? this.state.illustrationStyleId,
+      effectiveStyle,
       this.state.sheetDisplayOptions,
+      studioForHook,
     );
   }
 
@@ -1023,7 +1053,7 @@ export class PlanverktygetApp {
       grundkartaLayers: this.state.grundkartaLayers,
       sheetConfig: this.state.sheetConfig,
       displayOptions: this.state.sheetDisplayOptions,
-      illustrationStyleId: this.state.illustrationStyleId,
+      illustrationStyleId: this.legacyIllustrationStyleId(),
       volumeStyleId: this.state.volumeStyleId,
       solstudieDates: this.state.solstudieDates,
       solstudieHours: this.state.solstudieHours,
@@ -1399,6 +1429,8 @@ export class PlanverktygetApp {
     this.state.labelPositions = {};
     this.state.sectionLines = [];
     this.state.activeSectionId = null;
+    this.state.illustrationStudio = createDefaultStudioDocument(meta.plannamn);
+    this.state.illustrationStyleId = this.state.illustrationStudio.studioStyleId;
     this.autosaveFileHandle = null;
     this.cadController = new DrawController(new PlanarGraph(), this.collectGrundkartaFeatures());
     this.state.pendingDraft = null;
@@ -1605,10 +1637,27 @@ export class PlanverktygetApp {
   }
 
   private applyMetadataPatch(patch: Partial<PlanMetadata>): void {
+    const prevPlanName = this.state.planMetadata.plannamn;
     this.state.planMetadata = {
       ...this.state.planMetadata,
       ...patch,
     };
+    if (patch.plannamn !== undefined) {
+      const prevDefaultTitle = defaultStudioCaptionTitle(prevPlanName);
+      const bareDefaultTitle = defaultStudioCaptionTitle(null);
+      if (
+        this.state.illustrationStudio.caption.title === prevDefaultTitle ||
+        this.state.illustrationStudio.caption.title === bareDefaultTitle
+      ) {
+        this.state.illustrationStudio = {
+          ...this.state.illustrationStudio,
+          caption: {
+            ...this.state.illustrationStudio.caption,
+            title: defaultStudioCaptionTitle(this.state.planMetadata.plannamn),
+          },
+        };
+      }
+    }
     for (const face of this.cadController.graph.faces.values()) {
       if (face.layer === 'planomrade') {
         for (const [k, v] of Object.entries(patch)) {
@@ -2440,6 +2489,10 @@ export class PlanverktygetApp {
             this.state.labelPositions = {};
             this.state.sectionLines = [];
             this.state.activeSectionId = null;
+            this.state.illustrationStudio = createDefaultStudioDocument(
+              this.state.planMetadata.plannamn,
+            );
+            this.state.illustrationStyleId = this.state.illustrationStudio.studioStyleId;
             this.autosaveFileHandle = null;
             const loadedKod = this.state.planMetadata?.kommunkod ?? null;
             this.state.sheetConfig = {
@@ -2829,6 +2882,7 @@ export class PlanverktygetApp {
           feedback: this.feedbackForStep(5),
           activeTab: this.state.step4Tab,
           illustrationStyleId: this.state.illustrationStyleId,
+          illustrationStudio: this.state.illustrationStudio,
           volumeStyleId: this.state.volumeStyleId,
           volumeCameraPreset: this.state.volumeCameraPreset,
           solstudieDates: this.state.solstudieDates,
@@ -2867,6 +2921,16 @@ export class PlanverktygetApp {
           },
           onIllustrationStyleChanged: (sid) => {
             this.state.illustrationStyleId = sid;
+            this.state.illustrationStudio = {
+              ...this.state.illustrationStudio,
+              studioStyleId: sid,
+            };
+            this.scheduleDraftSave();
+          },
+          onIllustrationStudioChanged: (nextStudio) => {
+            this.state.illustrationStudio = nextStudio;
+            this.state.illustrationStyleId = nextStudio.studioStyleId;
+            this.scheduleDraftSave();
           },
           onVolumeStyleChanged: (sid) => {
             this.state.volumeStyleId = sid;
@@ -2904,7 +2968,7 @@ export class PlanverktygetApp {
           grundkartaLayers: this.state.grundkartaLayers,
           sheetConfig: this.state.sheetConfig,
           displayOptions: this.state.sheetDisplayOptions,
-          illustrationStyleId: this.state.illustrationStyleId,
+          illustrationStyleId: this.legacyIllustrationStyleId(),
           volumeStyleId: this.state.volumeStyleId,
           solstudieDates: this.state.solstudieDates,
           solstudieHours: this.state.solstudieHours,

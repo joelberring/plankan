@@ -3,39 +3,69 @@ import {
   Box,
   Camera,
   createElement,
+  Eraser,
+  Fence,
   FileCode2,
   FileDown,
+  FolderOpen,
   Image as ImageIcon,
+  MapPin,
   Maximize2,
+  MousePointer,
   PenTool,
+  Redo2,
+  Save,
   Scissors,
+  Sparkles,
+  Spline,
+  Sprout,
+  Square,
   Sun,
+  Trash2,
+  TreeDeciduous,
+  Trees,
+  Type,
+  Undo2,
   X,
 } from 'lucide';
 import {
+  autoPopulateStudioGreenery,
   build3dEnvelope,
   computeDefaultSectionLine,
   computePlanRawBounds,
   computeSectionProfile,
   computeVolumeKeyFigures,
+  createDefaultStudioDocument,
   DEFAULT_EXISTING_BUILDING_HEIGHT_M,
   extractExistingBuildings,
   extractGkBuildingFeatures,
   extractPlanMetadata,
   extractPolygons2D,
   formatera,
-  getIllustrationStyle,
+  generateAlleyTrees,
   getVolumeStyle,
   gpkgLayersToEngineLayers,
+  hitTestStudioItem,
   legendSwatches,
-  listIllustrationStyles,
+  listStudioAreaMaterials,
+  listStudioStylePresets,
   listVolumeStyles,
   NON_BINDING_BANNER,
-  NON_BINDING_SUBTITLE,
+  parseStudioDocument,
   resolveFillColor,
+  resolveStudioTheme,
+  serializeStudioDocument,
   SOL_DATE_PRESETS,
   SOL_DEFAULT_HOURS,
+  STUDIO_AREA_MATERIALS,
+  STUDIO_DETAIL_KIND_LABELS,
+  STUDIO_HATCH_LABELS,
+  STUDIO_LINE_KIND_LABELS,
+  STUDIO_TEXT_STYLE_LABELS,
+  STUDIO_TREE_KIND_LABELS,
   volumeLegend,
+  type Coord2D,
+  type IllustrationStudioDocument,
   type LegendEntry,
   type PlanLayersMap,
   type PlanMetadata,
@@ -47,9 +77,21 @@ import {
   type ShadowOverrides,
   type SheetDisplayOptions,
   type SheetLayoutConfig,
+  type StudioAreaItem,
+  type StudioAreaMaterial,
+  type StudioDetailItem,
+  type StudioDetailKind,
+  type StudioHatchPattern,
+  type StudioItemCategory,
+  type StudioLineItem,
+  type StudioLineKind,
+  type StudioTextItem,
+  type StudioTextStyle,
+  type StudioTreeItem,
+  type StudioTreeKind,
 } from '../../engine';
 import type { ExtraLayerToggles, SolstudieOverridesRecord } from '../../io/draftStore';
-import { saveBinaryFile } from '../../io/files';
+import { openBinaryFile, saveBinaryFile } from '../../io/files';
 import { setElementTooltip } from '../tooltip';
 import {
   getCachedEngineFeaturesForGpkgLayer,
@@ -57,11 +99,15 @@ import {
 } from '../../io/gpkg';
 import {
   getFilteredGkSublayerFeatures,
+  paperMmToWorld,
   type GrundkartaLayerRenderItem,
   type LabelPositionOverrides,
 } from '../../render/mapView';
+import type { StudioInteractiveOverlay } from '../../render/illustrationStudioRenderer';
 import {
+  computeIllustrationSheetMapViewport,
   exportIllustrationsplanPdfBytes,
+  exportIllustrationsplanSvgString,
   renderIllustrationsplanPngDataUrl,
   renderIllustrationsplanSheetToCanvas,
 } from '../../sheet/illustrationSheet';
@@ -114,6 +160,7 @@ export interface Step4State {
   readonly feedback: { kind: 'ok' | 'err'; message: string } | null;
   readonly activeTab?: Step4TabId;
   readonly illustrationStyleId?: string;
+  readonly illustrationStudio?: IllustrationStudioDocument;
   readonly volumeStyleId?: string;
   readonly volumeCameraPreset?: CameraPresetId;
   readonly solstudieDates?: readonly string[];
@@ -130,6 +177,7 @@ export interface Step4Callbacks {
   onFeedback: (feedback: { kind: 'ok' | 'err'; message: string } | null) => void;
   onTabChanged?: (tab: Step4TabId) => void;
   onIllustrationStyleChanged?: (styleId: string) => void;
+  onIllustrationStudioChanged?: (studio: IllustrationStudioDocument) => void;
   onVolumeStyleChanged?: (styleId: string) => void;
   onVolumeCameraChanged?: (preset: CameraPresetId) => void;
   onSolstudieDatesChanged?: (dates: string[]) => void;
@@ -305,47 +353,911 @@ function buildTabStrip(
   return bar;
 }
 
-function renderIllustrationLegendPanel(panelEl: HTMLElement, styleId: string): void {
-  const st = getIllustrationStyle(styleId);
-  const swatches = legendSwatches(st.style_id);
+type IllStudioTool =
+  | 'select'
+  | 'tree'
+  | 'alley'
+  | 'shrub'
+  | 'hedge'
+  | 'area'
+  | 'line'
+  | 'text'
+  | 'detail'
+  | 'delete';
 
+interface StudioToolDefaults {
+  treeKind: StudioTreeKind;
+  treeRadiusM: number;
+  alleySpacingM: number;
+  areaMaterial: StudioAreaMaterial;
+  areaHatch: StudioHatchPattern;
+  areaOpacity: number;
+  lineKind: StudioLineKind;
+  lineWidthM: number;
+  textStyle: StudioTextStyle;
+  textSizePt: number;
+  textRotationDeg: number;
+  textDefault: string;
+  detailKind: StudioDetailKind;
+}
+
+const STUDIO_CATEGORY_LABELS: Readonly<Record<StudioItemCategory, string>> = {
+  tree: 'Träd / buske',
+  area: 'Skrafferad yta',
+  line: 'Stråk / linje',
+  text: 'Text',
+  detail: 'Detalj',
+};
+
+let studioIdSeq = 1;
+function nextStudioId(prefix: string): string {
+  studioIdSeq += 1;
+  return `studio_${prefix}_${Date.now().toString(36)}_${studioIdSeq}`;
+}
+
+function cloneStudioDoc(doc: IllustrationStudioDocument): IllustrationStudioDocument {
+  return {
+    ...doc,
+    caption: { ...doc.caption },
+    shadow: { ...doc.shadow },
+    trees: doc.trees.map((t) => ({ ...t })),
+    areas: doc.areas.map((a) => ({
+      ...a,
+      ring: a.ring.map((p) => [p[0], p[1]] as Coord2D),
+    })),
+    lines: doc.lines.map((l) => ({
+      ...l,
+      points: l.points.map((p) => [p[0], p[1]] as Coord2D),
+    })),
+    texts: doc.texts.map((x) => ({ ...x })),
+    details: doc.details.map((d) => ({ ...d })),
+  };
+}
+
+function translateStudioItem(
+  doc: IllustrationStudioDocument,
+  kind: StudioItemCategory,
+  id: string,
+  dx: number,
+  dy: number,
+): IllustrationStudioDocument {
+  if (kind === 'tree') {
+    return {
+      ...doc,
+      trees: doc.trees.map((t) => (t.id === id ? { ...t, x: t.x + dx, y: t.y + dy } : t)),
+    };
+  }
+  if (kind === 'text') {
+    return {
+      ...doc,
+      texts: doc.texts.map((t) => (t.id === id ? { ...t, x: t.x + dx, y: t.y + dy } : t)),
+    };
+  }
+  if (kind === 'detail') {
+    return {
+      ...doc,
+      details: doc.details.map((d) => (d.id === id ? { ...d, x: d.x + dx, y: d.y + dy } : d)),
+    };
+  }
+  if (kind === 'line') {
+    return {
+      ...doc,
+      lines: doc.lines.map((l) =>
+        l.id === id
+          ? { ...l, points: l.points.map((p) => [p[0] + dx, p[1] + dy] as Coord2D) }
+          : l,
+      ),
+    };
+  }
+  return {
+    ...doc,
+    areas: doc.areas.map((a) =>
+      a.id === id
+        ? { ...a, ring: a.ring.map((p) => [p[0] + dx, p[1] + dy] as Coord2D) }
+        : a,
+    ),
+  };
+}
+
+function removeStudioItem(
+  doc: IllustrationStudioDocument,
+  kind: StudioItemCategory,
+  id: string,
+): IllustrationStudioDocument {
+  if (kind === 'tree') return { ...doc, trees: doc.trees.filter((t) => t.id !== id) };
+  if (kind === 'area') return { ...doc, areas: doc.areas.filter((a) => a.id !== id) };
+  if (kind === 'line') return { ...doc, lines: doc.lines.filter((l) => l.id !== id) };
+  if (kind === 'text') return { ...doc, texts: doc.texts.filter((t) => t.id !== id) };
+  return { ...doc, details: doc.details.filter((d) => d.id !== id) };
+}
+
+function buildIllustrationStyleSelect(currentStyleId: string): HTMLSelectElement {
+  const styleSel = document.createElement('select');
+  styleSel.className = 'pv-select';
+  styleSel.setAttribute('data-testid', 'illustration-style-select');
+
+  const grpGer = document.createElement('optgroup');
+  grpGer.label = I18N_SV.step4.illStudio.groupGermanNordic;
+  for (const preset of listStudioStylePresets('tysk_nordisk')) {
+    const opt = document.createElement('option');
+    opt.value = preset.id;
+    opt.textContent = preset.label;
+    opt.selected = preset.id === currentStyleId;
+    grpGer.appendChild(opt);
+  }
+
+  const grpClassic = document.createElement('optgroup');
+  grpClassic.label = I18N_SV.step4.illStudio.groupClassic;
+  for (const preset of listStudioStylePresets('klassisk')) {
+    const opt = document.createElement('option');
+    opt.value = preset.id;
+    opt.textContent = preset.label;
+    opt.selected = preset.id === currentStyleId;
+    grpClassic.appendChild(opt);
+  }
+
+  styleSel.append(grpGer, grpClassic);
+  return styleSel;
+}
+
+function makeLabeledCheckbox(
+  label: string,
+  checked: boolean,
+  testId: string,
+  onChange: (next: boolean) => void,
+): HTMLLabelElement {
+  const lbl = document.createElement('label');
+  lbl.className = 'pv-ill-check-row';
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.checked = checked;
+  cb.setAttribute('data-testid', testId);
+  cb.addEventListener('change', () => onChange(cb.checked));
+  lbl.append(cb, document.createTextNode(label));
+  return lbl;
+}
+
+function makeSelectField(
+  label: string,
+  testId: string,
+  options: ReadonlyArray<readonly [string, string]>,
+  selectedValue: string,
+  onChange: (value: string) => void,
+): HTMLLabelElement {
+  const wrap = document.createElement('label');
+  wrap.className = 'pv-ill-field';
+  const title = document.createElement('span');
+  title.textContent = label;
+  const sel = document.createElement('select');
+  sel.className = 'pv-select';
+  sel.setAttribute('data-testid', testId);
+  for (const [val, txt] of options) {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = txt;
+    opt.selected = val === selectedValue;
+    sel.appendChild(opt);
+  }
+  sel.addEventListener('change', () => onChange(sel.value));
+  wrap.append(title, sel);
+  return wrap;
+}
+
+function makeSliderField(
+  label: string,
+  testId: string,
+  min: number,
+  max: number,
+  step: number,
+  value: number,
+  formatVal: (v: number) => string,
+  onLive: (v: number) => void,
+  onCommit: (v: number) => void,
+): HTMLDivElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'pv-ill-field';
+  const lbl = document.createElement('span');
+  lbl.textContent = label;
+  const row = document.createElement('div');
+  row.className = 'pv-ill-slider-row';
+  const range = document.createElement('input');
+  range.type = 'range';
+  range.min = String(min);
+  range.max = String(max);
+  range.step = String(step);
+  range.value = String(value);
+  range.setAttribute('data-testid', testId);
+  const valSpan = document.createElement('span');
+  valSpan.className = 'pv-ill-slider-val';
+  valSpan.textContent = formatVal(value);
+  range.addEventListener('input', () => {
+    const num = Number(range.value);
+    valSpan.textContent = formatVal(num);
+    onLive(num);
+  });
+  range.addEventListener('change', () => {
+    const num = Number(range.value);
+    valSpan.textContent = formatVal(num);
+    onCommit(num);
+  });
+  row.append(range, valSpan);
+  wrap.append(lbl, row);
+  return wrap;
+}
+
+interface StudioInspectorCallbacks {
+  getDoc: () => IllustrationStudioDocument;
+  onLiveChange: (next: IllustrationStudioDocument) => void;
+  onCommitChange: (next: IllustrationStudioDocument, resyncPanel?: boolean) => void;
+  onDeselect: () => void;
+  onDeleteSelected: () => void;
+}
+
+function renderStudioInspectorPanel(
+  panelEl: HTMLElement,
+  doc: IllustrationStudioDocument,
+  activeTool: IllStudioTool,
+  selectedItem: { kind: StudioItemCategory; id: string } | null,
+  defaults: StudioToolDefaults,
+  cb: StudioInspectorCallbacks,
+): void {
+  const sv = I18N_SV.step4.illStudio;
   const sec = document.createElement('section');
   sec.className = 'pv-panel-section';
 
-  const h = document.createElement('h3');
-  h.textContent = `${I18N_SV.step4.tabIllustrationsplan} \u2014 ${st.label}`;
+  // 1) Rubrik under illustrationen
+  const gCap = document.createElement('div');
+  gCap.className = 'pv-ill-panel-group';
+  const hCap = document.createElement('h4');
+  hCap.className = 'pv-ill-panel-heading';
+  hCap.textContent = sv.captionHeading;
 
-  const desc = document.createElement('p');
-  desc.className = 'pv-hint';
-  desc.textContent = st.description;
+  const titleWrap = document.createElement('label');
+  titleWrap.className = 'pv-ill-field';
+  titleWrap.textContent = sv.captionTitleLabel;
+  const titleInp = document.createElement('input');
+  titleInp.type = 'text';
+  titleInp.className = 'pv-input';
+  titleInp.setAttribute('data-testid', 'ill-caption-title-input');
+  titleInp.value = doc.caption.title;
+  titleInp.addEventListener('input', () => {
+    const cur = cb.getDoc();
+    cb.onLiveChange({ ...cur, caption: { ...cur.caption, title: titleInp.value } });
+  });
+  titleInp.addEventListener('change', () => {
+    const cur = cb.getDoc();
+    cb.onCommitChange({ ...cur, caption: { ...cur.caption, title: titleInp.value } }, false);
+  });
+  titleWrap.appendChild(titleInp);
 
-  const stamp = document.createElement('div');
-  stamp.className = 'pv-non-binding-stamp';
-  stamp.textContent = NON_BINDING_BANNER;
+  const subWrap = document.createElement('label');
+  subWrap.className = 'pv-ill-field';
+  subWrap.textContent = sv.captionSubtitleLabel;
+  const subInp = document.createElement('input');
+  subInp.type = 'text';
+  subInp.className = 'pv-input';
+  subInp.setAttribute('data-testid', 'ill-caption-subtitle-input');
+  subInp.value = doc.caption.subtitle;
+  subInp.addEventListener('input', () => {
+    const cur = cb.getDoc();
+    cb.onLiveChange({ ...cur, caption: { ...cur.caption, subtitle: subInp.value } });
+  });
+  subInp.addEventListener('change', () => {
+    const cur = cb.getDoc();
+    cb.onCommitChange({ ...cur, caption: { ...cur.caption, subtitle: subInp.value } }, false);
+  });
+  subWrap.appendChild(subInp);
 
-  const subNote = document.createElement('p');
-  subNote.className = 'pv-hint';
-  subNote.textContent = NON_BINDING_SUBTITLE;
+  gCap.append(
+    hCap,
+    titleWrap,
+    subWrap,
+    makeLabeledCheckbox(sv.showScalebarLabel, doc.caption.showScalebar, 'ill-caption-scalebar-check', (v) => {
+      const cur = cb.getDoc();
+      cb.onCommitChange({ ...cur, caption: { ...cur.caption, showScalebar: v } }, false);
+    }),
+    makeLabeledCheckbox(sv.showNorthArrowLabel, doc.caption.showNorthArrow, 'ill-caption-north-check', (v) => {
+      const cur = cb.getDoc();
+      cb.onCommitChange({ ...cur, caption: { ...cur.caption, showNorthArrow: v } }, false);
+    }),
+    makeLabeledCheckbox(sv.showMiniLegendLabel, doc.caption.showMiniLegend, 'ill-caption-legend-check', (v) => {
+      const cur = cb.getDoc();
+      cb.onCommitChange({ ...cur, caption: { ...cur.caption, showMiniLegend: v } }, false);
+    }),
+    makeLabeledCheckbox(
+      sv.showNonBindingNoteLabel,
+      doc.caption.showNonBindingNote,
+      'ill-caption-nonbinding-check',
+      (v) => {
+        const cur = cb.getDoc();
+        cb.onCommitChange({ ...cur, caption: { ...cur.caption, showNonBindingNote: v } }, false);
+      },
+    ),
+  );
 
-  const legTitle = document.createElement('h4');
-  legTitle.className = 'pv-panel-subheading';
-  legTitle.textContent = 'Teckenförklaring';
+  // 2) Sol, skugga & skraffering
+  const gShadow = document.createElement('div');
+  gShadow.className = 'pv-ill-panel-group';
+  const hShadow = document.createElement('h4');
+  hShadow.className = 'pv-ill-panel-heading';
+  hShadow.textContent = sv.shadowHeading;
 
+  const compassGrid = document.createElement('div');
+  compassGrid.className = 'pv-ill-compass-grid';
+  for (const [deg, lbl] of [
+    [225, 'SV 225°'],
+    [180, 'S 180°'],
+    [135, 'SÖ 135°'],
+    [270, 'V 270°'],
+  ] as const) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className =
+      Math.round(doc.shadow.azimuthDeg) === deg
+        ? 'pv-ill-compass-btn is-active'
+        : 'pv-ill-compass-btn';
+    btn.setAttribute('data-testid', `ill-shadow-az-${deg}`);
+    btn.textContent = lbl;
+    btn.addEventListener('click', () => {
+      const cur = cb.getDoc();
+      cb.onCommitChange({ ...cur, shadow: { ...cur.shadow, azimuthDeg: deg } }, true);
+    });
+    compassGrid.appendChild(btn);
+  }
+
+  gShadow.append(
+    hShadow,
+    makeLabeledCheckbox(sv.shadowEnabledLabel, doc.shadow.enabled, 'ill-shadow-enabled', (v) => {
+      const cur = cb.getDoc();
+      cb.onCommitChange({ ...cur, shadow: { ...cur.shadow, enabled: v } }, false);
+    }),
+    compassGrid,
+    makeSliderField(
+      sv.shadowAzimuthLabel,
+      'ill-shadow-azimuth-range',
+      0,
+      360,
+      5,
+      doc.shadow.azimuthDeg,
+      (v) => `${Math.round(v)}°`,
+      (v) => {
+        const cur = cb.getDoc();
+        cb.onLiveChange({ ...cur, shadow: { ...cur.shadow, azimuthDeg: v } });
+      },
+      (v) => {
+        const cur = cb.getDoc();
+        cb.onCommitChange({ ...cur, shadow: { ...cur.shadow, azimuthDeg: v } }, true);
+      },
+    ),
+    makeSliderField(
+      sv.shadowLengthLabel,
+      'ill-shadow-length-range',
+      0.2,
+      1.6,
+      0.05,
+      doc.shadow.lengthFactor,
+      (v) => `${v.toFixed(2)}×`,
+      (v) => {
+        const cur = cb.getDoc();
+        cb.onLiveChange({ ...cur, shadow: { ...cur.shadow, lengthFactor: v } });
+      },
+      (v) => {
+        const cur = cb.getDoc();
+        cb.onCommitChange({ ...cur, shadow: { ...cur.shadow, lengthFactor: v } }, false);
+      },
+    ),
+    makeSliderField(
+      sv.shadowOpacityLabel,
+      'ill-shadow-opacity-range',
+      0.05,
+      0.6,
+      0.02,
+      doc.shadow.opacity,
+      (v) => `${Math.round(v * 100)}%`,
+      (v) => {
+        const cur = cb.getDoc();
+        cb.onLiveChange({ ...cur, shadow: { ...cur.shadow, opacity: v } });
+      },
+      (v) => {
+        const cur = cb.getDoc();
+        cb.onCommitChange({ ...cur, shadow: { ...cur.shadow, opacity: v } }, false);
+      },
+    ),
+    makeLabeledCheckbox(sv.autoHatchLabel, doc.autoSurfaceHatching, 'ill-auto-hatch', (v) => {
+      const cur = cb.getDoc();
+      cb.onCommitChange({ ...cur, autoSurfaceHatching: v }, false);
+    }),
+  );
+
+  // 3) Verktyg & markerat objekt
+  const gProps = document.createElement('div');
+  gProps.className = 'pv-ill-panel-group';
+  const hProps = document.createElement('h4');
+  hProps.className = 'pv-ill-panel-heading';
+  hProps.textContent = sv.toolPropsHeading;
+  gProps.appendChild(hProps);
+
+  const selTree =
+    selectedItem?.kind === 'tree' ? doc.trees.find((t) => t.id === selectedItem.id) ?? null : null;
+  const selArea =
+    selectedItem?.kind === 'area' ? doc.areas.find((a) => a.id === selectedItem.id) ?? null : null;
+  const selLine =
+    selectedItem?.kind === 'line' ? doc.lines.find((l) => l.id === selectedItem.id) ?? null : null;
+  const selText =
+    selectedItem?.kind === 'text' ? doc.texts.find((t) => t.id === selectedItem.id) ?? null : null;
+  const selDetail =
+    selectedItem?.kind === 'detail'
+      ? doc.details.find((d) => d.id === selectedItem.id) ?? null
+      : null;
+
+  if (selectedItem) {
+    const badge = document.createElement('div');
+    badge.className = 'pv-ill-selection-badge';
+    const lbl = document.createElement('span');
+    lbl.textContent = `${sv.selectedPrefix}${STUDIO_CATEGORY_LABELS[selectedItem.kind]}`;
+    const btns = document.createElement('div');
+    btns.className = 'pv-map-toolbar-group';
+    const deselBtn = document.createElement('button');
+    deselBtn.type = 'button';
+    deselBtn.className = 'pv-btn pv-btn-sm';
+    deselBtn.textContent = sv.deselectBtn;
+    deselBtn.addEventListener('click', () => cb.onDeselect());
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'pv-btn pv-btn-sm';
+    delBtn.setAttribute('data-testid', 'ill-delete-selected-btn');
+    delBtn.textContent = sv.deleteSelectedBtn;
+    delBtn.addEventListener('click', () => cb.onDeleteSelected());
+    btns.append(deselBtn, delBtn);
+    badge.append(lbl, btns);
+    gProps.appendChild(badge);
+  }
+
+  const showTreeControls =
+    Boolean(selTree) ||
+    activeTool === 'tree' ||
+    activeTool === 'alley' ||
+    activeTool === 'shrub' ||
+    (activeTool === 'select' && !selectedItem);
+  const showAreaControls =
+    Boolean(selArea) || activeTool === 'area' || (activeTool === 'select' && !selectedItem);
+  const showLineControls =
+    Boolean(selLine) || activeTool === 'line' || activeTool === 'hedge';
+  const showTextControls = Boolean(selText) || activeTool === 'text';
+  const showDetailControls = Boolean(selDetail) || activeTool === 'detail';
+
+  if (showTreeControls) {
+    const curKind = selTree?.kind ?? defaults.treeKind;
+    const curRadius = selTree?.radiusM ?? defaults.treeRadiusM;
+    gProps.appendChild(
+      makeSelectField(
+        sv.treeKindLabel,
+        'ill-tree-kind-select',
+        Object.entries(STUDIO_TREE_KIND_LABELS),
+        curKind,
+        (val) => {
+          const k = val as StudioTreeKind;
+          defaults.treeKind = k;
+          if (selTree) {
+            const cur = cb.getDoc();
+            cb.onCommitChange(
+              { ...cur, trees: cur.trees.map((t) => (t.id === selTree.id ? { ...t, kind: k } : t)) },
+              true,
+            );
+          }
+        },
+      ),
+    );
+    gProps.appendChild(
+      makeSliderField(
+        sv.treeRadiusLabel,
+        'ill-tree-radius-range',
+        1.0,
+        10.0,
+        0.2,
+        curRadius,
+        (v) => `${v.toFixed(1)} m`,
+        (v) => {
+          defaults.treeRadiusM = v;
+          if (selTree) {
+            const cur = cb.getDoc();
+            cb.onLiveChange({
+              ...cur,
+              trees: cur.trees.map((t) => (t.id === selTree.id ? { ...t, radiusM: v } : t)),
+            });
+          }
+        },
+        (v) => {
+          defaults.treeRadiusM = v;
+          if (selTree) {
+            const cur = cb.getDoc();
+            cb.onCommitChange(
+              { ...cur, trees: cur.trees.map((t) => (t.id === selTree.id ? { ...t, radiusM: v } : t)) },
+              false,
+            );
+          }
+        },
+      ),
+    );
+    if (activeTool === 'alley') {
+      gProps.appendChild(
+        makeSliderField(
+          sv.alleySpacingLabel,
+          'ill-alley-spacing-range',
+          3.5,
+          24.0,
+          0.5,
+          defaults.alleySpacingM,
+          (v) => `${v.toFixed(1)} m`,
+          (v) => {
+            defaults.alleySpacingM = v;
+          },
+          (v) => {
+            defaults.alleySpacingM = v;
+          },
+        ),
+      );
+    }
+  }
+
+  if (showAreaControls) {
+    const curMat = selArea?.material ?? defaults.areaMaterial;
+    const curHatch = selArea?.hatch ?? defaults.areaHatch;
+    const curOpacity = selArea?.opacity ?? defaults.areaOpacity;
+
+    const matLbl = document.createElement('span');
+    matLbl.className = 'pv-ill-field';
+    matLbl.textContent = sv.areaMaterialLabel;
+    const matGrid = document.createElement('div');
+    matGrid.className = 'pv-ill-swatch-grid';
+    for (const spec of listStudioAreaMaterials()) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className =
+        spec.id === curMat ? 'pv-ill-swatch-btn is-active' : 'pv-ill-swatch-btn';
+      btn.setAttribute('data-testid', `ill-material-${spec.id}`);
+      const chip = document.createElement('span');
+      chip.className = 'pv-ill-swatch-chip';
+      chip.style.background = spec.fillHex;
+      chip.style.borderColor = spec.strokeHex;
+      btn.append(chip, document.createTextNode(spec.label));
+      btn.addEventListener('click', () => {
+        defaults.areaMaterial = spec.id;
+        defaults.areaHatch = spec.hatch;
+        defaults.areaOpacity = spec.opacity;
+        if (selArea) {
+          const cur = cb.getDoc();
+          cb.onCommitChange(
+            {
+              ...cur,
+              areas: cur.areas.map((a) =>
+                a.id === selArea.id
+                  ? {
+                      ...a,
+                      material: spec.id,
+                      hatch: spec.hatch,
+                      fillHex: spec.fillHex,
+                      strokeHex: spec.strokeHex,
+                      opacity: spec.opacity,
+                      hatchSpacingMm: spec.hatchSpacingMm,
+                    }
+                  : a,
+              ),
+            },
+            true,
+          );
+        } else {
+          renderStudioInspectorPanel(panelEl, cb.getDoc(), activeTool, selectedItem, defaults, cb);
+        }
+      });
+      matGrid.appendChild(btn);
+    }
+
+    gProps.append(
+      matLbl,
+      matGrid,
+      makeSelectField(
+        sv.areaHatchLabel,
+        'ill-hatch-select',
+        Object.entries(STUDIO_HATCH_LABELS),
+        curHatch,
+        (val) => {
+          const h = val as StudioHatchPattern;
+          defaults.areaHatch = h;
+          if (selArea) {
+            const cur = cb.getDoc();
+            cb.onCommitChange(
+              { ...cur, areas: cur.areas.map((a) => (a.id === selArea.id ? { ...a, hatch: h } : a)) },
+              false,
+            );
+          }
+        },
+      ),
+      makeSliderField(
+        sv.areaOpacityLabel,
+        'ill-area-opacity-range',
+        0.15,
+        1.0,
+        0.05,
+        curOpacity,
+        (v) => `${Math.round(v * 100)}%`,
+        (v) => {
+          defaults.areaOpacity = v;
+          if (selArea) {
+            const cur = cb.getDoc();
+            cb.onLiveChange({
+              ...cur,
+              areas: cur.areas.map((a) => (a.id === selArea.id ? { ...a, opacity: v } : a)),
+            });
+          }
+        },
+        (v) => {
+          defaults.areaOpacity = v;
+          if (selArea) {
+            const cur = cb.getDoc();
+            cb.onCommitChange(
+              { ...cur, areas: cur.areas.map((a) => (a.id === selArea.id ? { ...a, opacity: v } : a)) },
+              false,
+            );
+          }
+        },
+      ),
+    );
+  }
+
+  if (showLineControls) {
+    const curLineKind = selLine?.kind ?? (activeTool === 'hedge' ? 'hack' : defaults.lineKind);
+    const curLineW = selLine?.widthM ?? defaults.lineWidthM;
+    gProps.appendChild(
+      makeSelectField(
+        sv.lineKindLabel,
+        'ill-line-kind-select',
+        Object.entries(STUDIO_LINE_KIND_LABELS),
+        curLineKind,
+        (val) => {
+          const k = val as StudioLineKind;
+          defaults.lineKind = k;
+          if (selLine) {
+            const cur = cb.getDoc();
+            cb.onCommitChange(
+              { ...cur, lines: cur.lines.map((l) => (l.id === selLine.id ? { ...l, kind: k } : l)) },
+              false,
+            );
+          }
+        },
+      ),
+    );
+    gProps.appendChild(
+      makeSliderField(
+        sv.lineWidthLabel,
+        'ill-line-width-range',
+        0.5,
+        6.0,
+        0.2,
+        curLineW,
+        (v) => `${v.toFixed(1)} m`,
+        (v) => {
+          defaults.lineWidthM = v;
+          if (selLine) {
+            const cur = cb.getDoc();
+            cb.onLiveChange({
+              ...cur,
+              lines: cur.lines.map((l) => (l.id === selLine.id ? { ...l, widthM: v } : l)),
+            });
+          }
+        },
+        (v) => {
+          defaults.lineWidthM = v;
+          if (selLine) {
+            const cur = cb.getDoc();
+            cb.onCommitChange(
+              { ...cur, lines: cur.lines.map((l) => (l.id === selLine.id ? { ...l, widthM: v } : l)) },
+              false,
+            );
+          }
+        },
+      ),
+    );
+  }
+
+  if (showTextControls) {
+    const curTextVal = selText?.text ?? defaults.textDefault;
+    const curTextStyle = selText?.style ?? defaults.textStyle;
+    const curTextSize = selText?.fontSizePt ?? defaults.textSizePt;
+    const curTextRot = selText?.rotationDeg ?? defaults.textRotationDeg;
+
+    const txtWrap = document.createElement('label');
+    txtWrap.className = 'pv-ill-field';
+    txtWrap.textContent = sv.textValueLabel;
+    const txtInp = document.createElement('input');
+    txtInp.type = 'text';
+    txtInp.className = 'pv-input';
+    txtInp.setAttribute('data-testid', 'ill-prop-text-input');
+    txtInp.value = curTextVal;
+    txtInp.addEventListener('input', () => {
+      defaults.textDefault = txtInp.value;
+      if (selText) {
+        const cur = cb.getDoc();
+        cb.onLiveChange({
+          ...cur,
+          texts: cur.texts.map((t) => (t.id === selText.id ? { ...t, text: txtInp.value } : t)),
+        });
+      }
+    });
+    txtInp.addEventListener('change', () => {
+      defaults.textDefault = txtInp.value;
+      if (selText) {
+        const cur = cb.getDoc();
+        cb.onCommitChange(
+          {
+            ...cur,
+            texts: cur.texts.map((t) => (t.id === selText.id ? { ...t, text: txtInp.value } : t)),
+          },
+          false,
+        );
+      }
+    });
+    txtWrap.appendChild(txtInp);
+    gProps.appendChild(txtWrap);
+
+    gProps.appendChild(
+      makeSelectField(
+        sv.textStyleLabel,
+        'ill-text-style-select',
+        Object.entries(STUDIO_TEXT_STYLE_LABELS),
+        curTextStyle,
+        (val) => {
+          const st = val as StudioTextStyle;
+          defaults.textStyle = st;
+          if (selText) {
+            const cur = cb.getDoc();
+            cb.onCommitChange(
+              { ...cur, texts: cur.texts.map((t) => (t.id === selText.id ? { ...t, style: st } : t)) },
+              false,
+            );
+          }
+        },
+      ),
+    );
+    gProps.appendChild(
+      makeSliderField(
+        sv.textSizeLabel,
+        'ill-text-size-range',
+        5,
+        24,
+        0.5,
+        curTextSize,
+        (v) => `${v.toFixed(1)} pt`,
+        (v) => {
+          defaults.textSizePt = v;
+          if (selText) {
+            const cur = cb.getDoc();
+            cb.onLiveChange({
+              ...cur,
+              texts: cur.texts.map((t) => (t.id === selText.id ? { ...t, fontSizePt: v } : t)),
+            });
+          }
+        },
+        (v) => {
+          defaults.textSizePt = v;
+          if (selText) {
+            const cur = cb.getDoc();
+            cb.onCommitChange(
+              { ...cur, texts: cur.texts.map((t) => (t.id === selText.id ? { ...t, fontSizePt: v } : t)) },
+              false,
+            );
+          }
+        },
+      ),
+    );
+    gProps.appendChild(
+      makeSliderField(
+        sv.textRotationLabel,
+        'ill-text-rotation-range',
+        -180,
+        180,
+        5,
+        curTextRot,
+        (v) => `${Math.round(v)}°`,
+        (v) => {
+          defaults.textRotationDeg = v;
+          if (selText) {
+            const cur = cb.getDoc();
+            cb.onLiveChange({
+              ...cur,
+              texts: cur.texts.map((t) => (t.id === selText.id ? { ...t, rotationDeg: v } : t)),
+            });
+          }
+        },
+        (v) => {
+          defaults.textRotationDeg = v;
+          if (selText) {
+            const cur = cb.getDoc();
+            cb.onCommitChange(
+              { ...cur, texts: cur.texts.map((t) => (t.id === selText.id ? { ...t, rotationDeg: v } : t)) },
+              false,
+            );
+          }
+        },
+      ),
+    );
+  }
+
+  if (showDetailControls) {
+    const curDetKind = selDetail?.kind ?? defaults.detailKind;
+    gProps.appendChild(
+      makeSelectField(
+        sv.detailKindLabel,
+        'ill-detail-kind-select',
+        Object.entries(STUDIO_DETAIL_KIND_LABELS),
+        curDetKind,
+        (val) => {
+          const dk = val as StudioDetailKind;
+          defaults.detailKind = dk;
+          if (selDetail) {
+            const cur = cb.getDoc();
+            cb.onCommitChange(
+              {
+                ...cur,
+                details: cur.details.map((d) => (d.id === selDetail.id ? { ...d, kind: dk } : d)),
+              },
+              false,
+            );
+          }
+        },
+      ),
+    );
+  }
+
+  // 4) Lager i illustration
+  const gLayers = document.createElement('div');
+  gLayers.className = 'pv-ill-panel-group';
+  const hLayers = document.createElement('h4');
+  hLayers.className = 'pv-ill-panel-heading';
+  hLayers.textContent = sv.layersHeading;
+  gLayers.append(
+    hLayers,
+    makeLabeledCheckbox(
+      sv.layerAutoBuildings,
+      doc.showAutoIllustration,
+      'ill-layer-auto-buildings',
+      (v) => {
+        const cur = cb.getDoc();
+        cb.onCommitChange({ ...cur, showAutoIllustration: v }, false);
+      },
+    ),
+    makeLabeledCheckbox(sv.layerAutoTrees, doc.showAutoTrees, 'ill-layer-auto-trees', (v) => {
+      const cur = cb.getDoc();
+      cb.onCommitChange({ ...cur, showAutoTrees: v }, false);
+    }),
+    makeLabeledCheckbox(sv.layerPlanBorder, doc.showPlanBorder, 'ill-layer-plan-border', (v) => {
+      const cur = cb.getDoc();
+      cb.onCommitChange({ ...cur, showPlanBorder: v }, false);
+    }),
+  );
+
+  // 5) Kompakt stil-teckenförklaring (alltid tillgänglig längst ner)
+  const theme = resolveStudioTheme(doc.studioStyleId);
+  const swatches = legendSwatches(theme.baseIllustrationStyle.style_id);
+  const legDetails = document.createElement('details');
+  legDetails.open = doc.layoutMode === 'classic';
+  const legSummary = document.createElement('summary');
+  legSummary.className = 'pv-ill-panel-heading';
+  legSummary.style.cursor = 'pointer';
+  legSummary.textContent = `Teckenförklaring (${theme.label})`;
   const legList = document.createElement('div');
+  legList.style.marginTop = '6px';
   const items: ReadonlyArray<readonly [string, string]> = [
-    ['building_pitched', 'Byggnad, tak med nock och skugga'],
+    ['building_pitched', 'Byggnad, tak och skugga'],
     ['accessory', 'Komplementbyggnad'],
-    ['street_curb', 'Körbana, trottoar och kantsten'],
-    ['plaza', 'Torg / hårdgjord plats'],
-    ['footpath', 'Gång- och cykelväg'],
+    ['street_curb', 'Gata, trottoar och kantsten'],
+    ['plaza', 'Torg / hårdgjord yta'],
     ['courtyard', 'Gård / grönyta'],
     ['park', 'Park / naturmark'],
     ['tree', 'Träd'],
     ['water', 'Vatten'],
     ['entrance', 'Entré'],
-    ['plan_border', 'Planområdesgräns (orienterande)'],
   ];
-
   for (const [key, label] of items) {
     const row = document.createElement('div');
     row.className = 'pv-legend-swatch-row';
@@ -356,7 +1268,7 @@ function renderIllustrationLegendPanel(panelEl: HTMLElement, styleId: string): v
       img.width = 34;
       img.height = 16;
       img.alt = label;
-      img.style.background = st.paper;
+      img.style.background = theme.paper;
       img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
       row.appendChild(img);
     }
@@ -365,8 +1277,9 @@ function renderIllustrationLegendPanel(panelEl: HTMLElement, styleId: string): v
     row.appendChild(span);
     legList.appendChild(row);
   }
+  legDetails.append(legSummary, legList);
 
-  sec.append(h, desc, stamp, subNote, legTitle, legList);
+  sec.append(gCap, gShadow, gProps, gLayers, legDetails);
   panelEl.replaceChildren(sec);
 }
 
@@ -578,7 +1491,32 @@ export function renderStep4Blad(
   let activeTab: Step4TabId = state.activeTab ?? 'plankarta';
   let currentConfig = state.sheetConfig;
   let currentDisplay = state.displayOptions;
-  let currentIllStyle = state.illustrationStyleId ?? 'arkitekt';
+  let currentStudio: IllustrationStudioDocument = state.illustrationStudio
+    ? cloneStudioDoc(state.illustrationStudio)
+    : createDefaultStudioDocument(buildPlanProjectForSheet(state.planDoc).metadata?.plannamn);
+  let currentIllStyle = state.illustrationStyleId ?? currentStudio.studioStyleId;
+  if (currentStudio.studioStyleId !== currentIllStyle && state.illustrationStudio) {
+    currentIllStyle = currentStudio.studioStyleId;
+  }
+  const illUndoStack: IllustrationStudioDocument[] = [];
+  const illRedoStack: IllustrationStudioDocument[] = [];
+  let activeIllTool: IllStudioTool = 'select';
+  let selectedIllItem: { kind: StudioItemCategory; id: string } | null = null;
+  const studioToolDefaults: StudioToolDefaults = {
+    treeKind: 'lovtrad_tysk',
+    treeRadiusM: 3.2,
+    alleySpacingM: 9.0,
+    areaMaterial: 'torgsten',
+    areaHatch: STUDIO_AREA_MATERIALS.torgsten.hatch,
+    areaOpacity: STUDIO_AREA_MATERIALS.torgsten.opacity,
+    lineKind: 'gangstrak',
+    lineWidthM: 1.8,
+    textStyle: 'platsnamn',
+    textSizePt: 9.5,
+    textRotationDeg: 0,
+    textDefault: 'Gårdsrum',
+    detailKind: 'entre',
+  };
   let currentVolStyle = state.volumeStyleId ?? 'material';
   let currentCamPreset: CameraPresetId = state.volumeCameraPreset ?? 'sw';
   let currentSolDates: string[] = [
@@ -966,60 +1904,786 @@ export function renderStep4Blad(
     }
 
     // -----------------------------------------------------------------
-    // Tab 2: Illustrationsplan
+    // Tab 2: Illustrationsplan-studio
     // -----------------------------------------------------------------
     if (activeTab === 'illustrationsplan') {
+      subViewAbort = new AbortController();
+      const { signal } = subViewAbort;
+      const sv = I18N_SV.step4.illStudio;
+
       const illCanvas = document.createElement('canvas');
       illCanvas.className = 'pv-sheet-canvas';
       illCanvas.setAttribute('data-testid', 'illustration-preview-canvas');
 
-      const styleSel = document.createElement('select');
-      styleSel.className = 'pv-select';
-      styleSel.setAttribute('data-testid', 'illustration-style-select');
-      for (const sid of listIllustrationStyles()) {
-        const st = getIllustrationStyle(sid);
-        const opt = document.createElement('option');
-        opt.value = sid;
-        opt.textContent = st.label;
-        opt.selected = sid === currentIllStyle;
-        styleSel.appendChild(opt);
-      }
+      const canvasWrap = document.createElement('div');
+      canvasWrap.className = 'pv-ill-canvas-wrap';
+      canvasWrap.appendChild(illCanvas);
 
       const viewport = document.createElement('div');
-      viewport.className = 'pv-sheet-viewport';
-      viewport.appendChild(illCanvas);
+      viewport.className = 'pv-sheet-viewport pv-ill-viewport';
+      viewport.appendChild(canvasWrap);
       const illZoomCtl = attachSheetPreviewZoom(viewport, illCanvas);
 
-      const redrawIllustration = (): void => {
+      let draftPoints: Coord2D[] = [];
+      let hoverWorld: Coord2D | null = null;
+      let hoverIllItem: { kind: StudioItemCategory; id: string } | null = null;
+      let dragState: {
+        kind: StudioItemCategory;
+        id: string;
+        startWorld: Coord2D;
+        beforeDoc: IllustrationStudioDocument;
+        moved: boolean;
+      } | null = null;
+      let inlineTextBoxEl: HTMLDivElement | null = null;
+      let seedCounter = 100;
+      const nextSeed = (): number => {
+        seedCounter += 37;
+        return seedCounter;
+      };
+
+      const styleSel = buildIllustrationStyleSelect(currentStudio.studioStyleId);
+
+      const layoutFramelessBtn = document.createElement('button');
+      layoutFramelessBtn.type = 'button';
+      layoutFramelessBtn.setAttribute('data-testid', 'illustration-layout-frameless');
+      layoutFramelessBtn.textContent = sv.layoutFrameless;
+
+      const layoutClassicBtn = document.createElement('button');
+      layoutClassicBtn.type = 'button';
+      layoutClassicBtn.setAttribute('data-testid', 'illustration-layout-classic');
+      layoutClassicBtn.textContent = sv.layoutClassic;
+
+      const undoBtn = document.createElement('button');
+      undoBtn.type = 'button';
+      undoBtn.className = 'pv-btn pv-btn-sm';
+      undoBtn.setAttribute('data-testid', 'ill-undo-btn');
+      setElementTooltip(undoBtn, { title: `${sv.undoBtn} (⌘Z / Ctrl+Z)`, side: 'bottom' });
+      undoBtn.append(makeIcon(Undo2), document.createTextNode(sv.undoBtn));
+
+      const redoBtn = document.createElement('button');
+      redoBtn.type = 'button';
+      redoBtn.className = 'pv-btn pv-btn-sm';
+      redoBtn.setAttribute('data-testid', 'ill-redo-btn');
+      setElementTooltip(redoBtn, { title: `${sv.redoBtn} (⌘⇧Z / Ctrl+Y)`, side: 'bottom' });
+      redoBtn.append(makeIcon(Redo2), document.createTextNode(sv.redoBtn));
+
+      const statusHintEl = document.createElement('div');
+      statusHintEl.className = 'pv-ill-status-hint';
+      const statusHintText = document.createElement('span');
+      const statusCountsEl = document.createElement('span');
+      statusCountsEl.className = 'pv-sheet-meta';
+      statusHintEl.append(statusHintText, statusCountsEl);
+
+      const closeInlineTextBox = (): void => {
+        if (inlineTextBoxEl) {
+          inlineTextBoxEl.remove();
+          inlineTextBoxEl = null;
+        }
+      };
+
+      const syncToolbarUi = (): void => {
+        styleSel.value = currentStudio.studioStyleId;
+        layoutFramelessBtn.className =
+          currentStudio.layoutMode === 'frameless'
+            ? 'pv-ill-layout-btn is-active'
+            : 'pv-ill-layout-btn';
+        layoutClassicBtn.className =
+          currentStudio.layoutMode === 'classic'
+            ? 'pv-ill-layout-btn is-active'
+            : 'pv-ill-layout-btn';
+        undoBtn.disabled = illUndoStack.length === 0;
+        redoBtn.disabled = illRedoStack.length === 0;
+
+        illCanvas.classList.remove(
+          'is-tool-select',
+          'is-tool-draw',
+          'is-tool-move',
+          'is-tool-text',
+          'is-tool-delete',
+        );
+        if (dragState) illCanvas.classList.add('is-tool-move');
+        else if (activeIllTool === 'select') illCanvas.classList.add('is-tool-select');
+        else if (activeIllTool === 'text') illCanvas.classList.add('is-tool-text');
+        else if (activeIllTool === 'delete') illCanvas.classList.add('is-tool-delete');
+        else illCanvas.classList.add('is-tool-draw');
+
+        const hintMap: Record<IllStudioTool, string> = {
+          select: sv.hintSelect,
+          tree: sv.hintTree,
+          alley: draftPoints.length === 0 ? sv.hintAlleyFirst : sv.hintAlleySecond,
+          shrub: sv.hintShrub,
+          hedge: sv.hintHedge,
+          area: sv.hintArea,
+          line: sv.hintLine,
+          text: sv.hintText,
+          detail: sv.hintDetail,
+          delete: sv.hintDelete,
+        };
+        statusHintText.textContent = hintMap[activeIllTool];
+        statusCountsEl.textContent = `Träd: ${currentStudio.trees.length} · Ytor: ${currentStudio.areas.length} · Linjer: ${currentStudio.lines.length} · Text: ${currentStudio.texts.length}`;
+      };
+
+      const buildInteractiveOverlay = (): StudioInteractiveOverlay => {
+        const previewPts: (readonly [number, number])[] =
+          draftPoints.length > 0
+            ? [
+                ...draftPoints.map((p) => [p[0], p[1]] as const),
+                ...(hoverWorld ? [[hoverWorld[0], hoverWorld[1]] as const] : []),
+              ]
+            : [];
+        return {
+          selectedItem: selectedIllItem
+            ? { kind: selectedIllItem.kind, id: selectedIllItem.id }
+            : null,
+          hoverItem: hoverIllItem
+            ? { kind: hoverIllItem.kind, id: hoverIllItem.id }
+            : null,
+          previewPoints: previewPts.length > 0 ? previewPts : undefined,
+          previewKind:
+            activeIllTool === 'area'
+              ? 'area'
+              : activeIllTool === 'alley'
+                ? 'alley'
+                : 'line',
+          previewRadiusM: studioToolDefaults.treeRadiusM,
+        };
+      };
+
+      const syncPanel = (): void => {
+        renderStudioInspectorPanel(
+          panelEl,
+          currentStudio,
+          activeIllTool,
+          selectedIllItem,
+          studioToolDefaults,
+          {
+            getDoc: () => currentStudio,
+            onLiveChange: (next) => {
+              currentStudio = next;
+              currentIllStyle = next.studioStyleId;
+              callbacks.onIllustrationStudioChanged?.(currentStudio);
+              redrawIllustration(false);
+            },
+            onCommitChange: (next, resyncPanel = false) => {
+              commitStudio(next, true, resyncPanel);
+            },
+            onDeselect: () => {
+              selectedIllItem = null;
+              redrawIllustration(true);
+            },
+            onDeleteSelected: () => {
+              deleteSelectedItem();
+            },
+          },
+        );
+      };
+
+      const redrawIllustration = (resyncPanel = true): void => {
         const latest = buildPlanProjectForSheet(state.planDoc);
-        const pageFormat = currentConfig.pageFormat;
-        const cssPxPerMm = pageFormat === 'A0' || pageFormat === 'A1' ? 1.0 : 2.1;
+        const vpInfo = computeIllustrationSheetMapViewport(
+          latest.project,
+          currentConfig,
+          currentStudio,
+        );
+        const availW = Math.max(240, (viewport.clientWidth || 920) - 28);
+        const availH = Math.max(180, (viewport.clientHeight || 560) - 16);
+        const fitCssPxPerMm = Math.min(
+          2.4,
+          Math.min(availW / Math.max(1, vpInfo.pageW), availH / Math.max(1, vpInfo.pageH)),
+        );
+        const renderPxPerMm = Math.max(2.0, fitCssPxPerMm);
         const dpr = Math.min(2, window.devicePixelRatio || 1);
         renderIllustrationsplanSheetToCanvas(
           illCanvas,
           latest.project,
           gkItems,
           currentConfig,
-          currentIllStyle,
-          cssPxPerMm * dpr,
+          currentStudio.studioStyleId,
+          renderPxPerMm * dpr,
           currentDisplay,
+          currentStudio,
+          buildInteractiveOverlay(),
         );
         illZoomCtl.setBaseSize(
-          Math.round(illCanvas.width / dpr),
-          Math.round(illCanvas.height / dpr),
+          Math.max(120, Math.floor(vpInfo.pageW * fitCssPxPerMm)),
+          Math.max(90, Math.floor(vpInfo.pageH * fitCssPxPerMm)),
         );
-        renderIllustrationLegendPanel(panelEl, currentIllStyle);
+        syncToolbarUi();
+        if (resyncPanel) syncPanel();
       };
 
+      const commitStudio = (
+        next: IllustrationStudioDocument,
+        recordUndo = true,
+        resyncPanel = true,
+      ): void => {
+        if (recordUndo) {
+          illUndoStack.push(cloneStudioDoc(currentStudio));
+          if (illUndoStack.length > 50) illUndoStack.shift();
+          illRedoStack.length = 0;
+        }
+        currentStudio = next;
+        currentIllStyle = next.studioStyleId;
+        callbacks.onIllustrationStudioChanged?.(currentStudio);
+        redrawIllustration(resyncPanel);
+      };
+
+      const performUndo = (): void => {
+        const prev = illUndoStack.pop();
+        if (!prev) return;
+        illRedoStack.push(cloneStudioDoc(currentStudio));
+        currentStudio = prev;
+        currentIllStyle = prev.studioStyleId;
+        selectedIllItem = null;
+        callbacks.onIllustrationStudioChanged?.(currentStudio);
+        redrawIllustration(true);
+      };
+
+      const performRedo = (): void => {
+        const next = illRedoStack.pop();
+        if (!next) return;
+        illUndoStack.push(cloneStudioDoc(currentStudio));
+        currentStudio = next;
+        currentIllStyle = next.studioStyleId;
+        selectedIllItem = null;
+        callbacks.onIllustrationStudioChanged?.(currentStudio);
+        redrawIllustration(true);
+      };
+
+      const deleteSelectedItem = (): void => {
+        if (!selectedIllItem) return;
+        const next = removeStudioItem(currentStudio, selectedIllItem.kind, selectedIllItem.id);
+        selectedIllItem = null;
+        commitStudio(next, true, true);
+      };
+
+      const railButtons = new Map<IllStudioTool, HTMLButtonElement>();
+      const setIllTool = (tool: IllStudioTool): void => {
+        activeIllTool = tool;
+        draftPoints = [];
+        hoverWorld = null;
+        closeInlineTextBox();
+        for (const [t, btn] of railButtons) {
+          btn.classList.toggle('is-active', t === tool);
+        }
+        redrawIllustration(true);
+      };
+
+      const toolSpecs: ReadonlyArray<{
+        readonly id: IllStudioTool;
+        readonly label: string;
+        readonly testId: string;
+        readonly kbd: string;
+        readonly icon: Parameters<typeof createElement>[0];
+      }> = [
+        { id: 'select', label: sv.toolSelect, testId: 'ill-tool-select', kbd: 'V', icon: MousePointer },
+        { id: 'tree', label: sv.toolTree, testId: 'ill-tool-tree', kbd: 'T', icon: TreeDeciduous },
+        { id: 'alley', label: sv.toolAlley, testId: 'ill-tool-alley', kbd: 'A', icon: Trees },
+        { id: 'shrub', label: sv.toolShrub, testId: 'ill-tool-shrub', kbd: 'B', icon: Sprout },
+        { id: 'hedge', label: sv.toolHedge, testId: 'ill-tool-hedge', kbd: 'H', icon: Fence },
+        { id: 'area', label: sv.toolArea, testId: 'ill-tool-area', kbd: 'Y', icon: Square },
+        { id: 'line', label: sv.toolLine, testId: 'ill-tool-line', kbd: 'L', icon: Spline },
+        { id: 'text', label: sv.toolText, testId: 'ill-tool-text', kbd: 'X', icon: Type },
+        { id: 'detail', label: sv.toolDetail, testId: 'ill-tool-detail', kbd: 'D', icon: MapPin },
+        { id: 'delete', label: sv.toolDelete, testId: 'ill-tool-delete', kbd: 'Del', icon: Trash2 },
+      ];
+
+      const railNodes: HTMLElement[] = [];
+      for (const spec of toolSpecs) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = spec.id === activeIllTool ? 'pv-rail-tool is-active' : 'pv-rail-tool';
+        btn.setAttribute('data-testid', spec.testId);
+        btn.setAttribute('aria-label', spec.label);
+        setElementTooltip(btn, { title: spec.label, side: 'right' });
+        const kbdEl = document.createElement('span');
+        kbdEl.className = 'pv-rail-kbd';
+        kbdEl.textContent = spec.kbd;
+        btn.append(makeIcon(spec.icon), kbdEl);
+        btn.addEventListener('click', () => setIllTool(spec.id));
+        railButtons.set(spec.id, btn);
+        railNodes.push(btn);
+      }
+
+      const railDiv = document.createElement('div');
+      railDiv.className = 'pv-rail-divider';
+      const railPdfBtn = document.createElement('button');
+      railPdfBtn.type = 'button';
+      railPdfBtn.className = 'pv-rail-badge';
+      setElementTooltip(railPdfBtn, { title: I18N_SV.step4.exportIllPdfBtn, side: 'right' });
+      railPdfBtn.setAttribute('aria-label', I18N_SV.step4.exportIllPdfBtn);
+      railPdfBtn.appendChild(makeIcon(FileDown));
+      railNodes.push(railDiv, railPdfBtn);
+      railEl.replaceChildren(...railNodes);
+
+      const finishPolyTool = (): void => {
+        if (activeIllTool === 'area') {
+          if (draftPoints.length < 3) return;
+          const spec = STUDIO_AREA_MATERIALS[studioToolDefaults.areaMaterial];
+          const newArea: StudioAreaItem = {
+            id: nextStudioId('area'),
+            material: studioToolDefaults.areaMaterial,
+            ring: draftPoints.map((p) => [p[0], p[1]] as Coord2D),
+            hatch: studioToolDefaults.areaHatch,
+            fillHex: spec.fillHex,
+            strokeHex: spec.strokeHex,
+            opacity: studioToolDefaults.areaOpacity,
+            hatchSpacingMm: spec.hatchSpacingMm,
+          };
+          draftPoints = [];
+          hoverWorld = null;
+          selectedIllItem = { kind: 'area', id: newArea.id };
+          commitStudio({ ...currentStudio, areas: [...currentStudio.areas, newArea] }, true, true);
+          return;
+        }
+        if (activeIllTool === 'line' || activeIllTool === 'hedge') {
+          if (draftPoints.length < 2) return;
+          const kind: StudioLineKind =
+            activeIllTool === 'hedge' ? 'hack' : studioToolDefaults.lineKind;
+          const newLine: StudioLineItem = {
+            id: nextStudioId('line'),
+            kind,
+            points: draftPoints.map((p) => [p[0], p[1]] as Coord2D),
+            widthM: studioToolDefaults.lineWidthM,
+          };
+          draftPoints = [];
+          hoverWorld = null;
+          selectedIllItem = { kind: 'line', id: newLine.id };
+          commitStudio({ ...currentStudio, lines: [...currentStudio.lines, newLine] }, true, true);
+        }
+      };
+
+      const canvasEventToMap = (ev: MouseEvent) => {
+        const latest = buildPlanProjectForSheet(state.planDoc);
+        const vpInfo = computeIllustrationSheetMapViewport(
+          latest.project,
+          currentConfig,
+          currentStudio,
+        );
+        const rect = illCanvas.getBoundingClientRect();
+        const xMm = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * vpInfo.pageW;
+        const yMm = ((ev.clientY - rect.top) / Math.max(1, rect.height)) * vpInfo.pageH;
+        const [mx, my, mw, mh] = vpInfo.mapBox;
+        const insideMap = xMm >= mx && xMm <= mx + mw && yMm >= my && yMm <= my + mh;
+        const [worldX, worldY] = paperMmToWorld(xMm, yMm, vpInfo.mapVp);
+        const mmPerPx = vpInfo.pageW / Math.max(1, rect.width);
+        const tolM = Math.max(1.5, (6 * mmPerPx * vpInfo.effectiveScale) / 1000.0);
+        return { insideMap, worldX, worldY, tolM };
+      };
+
+      const openInlineTextEditor = (ev: PointerEvent, worldX: number, worldY: number): void => {
+        closeInlineTextBox();
+        const wrapRect = canvasWrap.getBoundingClientRect();
+        const box = document.createElement('div');
+        box.className = 'pv-ill-inline-text-box';
+        const leftPx = Math.max(4, Math.min(wrapRect.width - 260, ev.clientX - wrapRect.left));
+        const topPx = Math.max(4, Math.min(wrapRect.height - 44, ev.clientY - wrapRect.top));
+        box.style.left = `${Math.round(leftPx)}px`;
+        box.style.top = `${Math.round(topPx)}px`;
+
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.className = 'pv-input';
+        inp.setAttribute('data-testid', 'ill-inline-text-input');
+        inp.placeholder = 'Skriv text…';
+        inp.value = studioToolDefaults.textDefault;
+
+        const okBtn = document.createElement('button');
+        okBtn.type = 'button';
+        okBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
+        okBtn.setAttribute('data-testid', 'ill-inline-text-ok');
+        okBtn.textContent = 'OK';
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'pv-btn pv-btn-sm';
+        cancelBtn.textContent = 'Avbryt';
+
+        const submitText = (): void => {
+          const val = inp.value.trim();
+          closeInlineTextBox();
+          if (!val) return;
+          studioToolDefaults.textDefault = val;
+          const item: StudioTextItem = {
+            id: nextStudioId('text'),
+            x: worldX,
+            y: worldY,
+            text: val,
+            style: studioToolDefaults.textStyle,
+            fontSizePt: studioToolDefaults.textSizePt,
+            rotationDeg: studioToolDefaults.textRotationDeg,
+          };
+          selectedIllItem = { kind: 'text', id: item.id };
+          commitStudio({ ...currentStudio, texts: [...currentStudio.texts, item] }, true, true);
+        };
+
+        okBtn.addEventListener('click', submitText);
+        cancelBtn.addEventListener('click', () => closeInlineTextBox());
+        inp.addEventListener('keydown', (kev) => {
+          if (kev.key === 'Enter') {
+            kev.preventDefault();
+            submitText();
+          } else if (kev.key === 'Escape') {
+            kev.preventDefault();
+            closeInlineTextBox();
+          }
+        });
+
+        box.append(inp, okBtn, cancelBtn);
+        canvasWrap.appendChild(box);
+        inlineTextBoxEl = box;
+        queueMicrotask(() => {
+          inp.focus();
+          inp.select();
+        });
+      };
+
+      illCanvas.addEventListener(
+        'pointerdown',
+        (ev) => {
+          if (ev.button !== 0) return;
+          const { insideMap, worldX, worldY, tolM } = canvasEventToMap(ev);
+          if (!insideMap) return;
+
+          if (activeIllTool === 'select') {
+            const hit = hitTestStudioItem(currentStudio, worldX, worldY, tolM);
+            if (hit) {
+              selectedIllItem = { kind: hit.kind, id: hit.id };
+              dragState = {
+                kind: hit.kind,
+                id: hit.id,
+                startWorld: [worldX, worldY],
+                beforeDoc: cloneStudioDoc(currentStudio),
+                moved: false,
+              };
+              illCanvas.setPointerCapture(ev.pointerId);
+              redrawIllustration(true);
+            } else {
+              selectedIllItem = null;
+              redrawIllustration(true);
+            }
+            return;
+          }
+
+          if (activeIllTool === 'delete') {
+            const hit = hitTestStudioItem(currentStudio, worldX, worldY, tolM);
+            if (hit) {
+              const next = removeStudioItem(currentStudio, hit.kind, hit.id);
+              if (selectedIllItem?.id === hit.id) selectedIllItem = null;
+              hoverIllItem = null;
+              commitStudio(next, true, true);
+            }
+            return;
+          }
+
+          if (activeIllTool === 'tree' || activeIllTool === 'shrub') {
+            const isShrub = activeIllTool === 'shrub';
+            const item: StudioTreeItem = {
+              id: nextStudioId(isShrub ? 'shrub' : 'tree'),
+              kind: isShrub ? 'buske' : studioToolDefaults.treeKind,
+              x: worldX,
+              y: worldY,
+              radiusM: isShrub ? 1.45 : studioToolDefaults.treeRadiusM,
+              seed: nextSeed(),
+            };
+            selectedIllItem = { kind: 'tree', id: item.id };
+            commitStudio({ ...currentStudio, trees: [...currentStudio.trees, item] }, true, true);
+            return;
+          }
+
+          if (activeIllTool === 'alley') {
+            if (draftPoints.length === 0) {
+              draftPoints = [[worldX, worldY]];
+              hoverWorld = [worldX, worldY];
+              redrawIllustration(false);
+            } else {
+              const a = draftPoints[0];
+              const b: Coord2D = [worldX, worldY];
+              if (Math.hypot(b[0] - a[0], b[1] - a[1]) >= 1.5) {
+                const alleyTrees = generateAlleyTrees(
+                  a,
+                  b,
+                  studioToolDefaults.alleySpacingM,
+                  studioToolDefaults.treeKind,
+                  studioToolDefaults.treeRadiusM,
+                  nextSeed(),
+                );
+                draftPoints = [];
+                hoverWorld = null;
+                selectedIllItem =
+                  alleyTrees.length > 0
+                    ? { kind: 'tree', id: alleyTrees[alleyTrees.length - 1].id }
+                    : null;
+                commitStudio(
+                  { ...currentStudio, trees: [...currentStudio.trees, ...alleyTrees] },
+                  true,
+                  true,
+                );
+              }
+            }
+            return;
+          }
+
+          if (activeIllTool === 'area' || activeIllTool === 'line' || activeIllTool === 'hedge') {
+            const last = draftPoints[draftPoints.length - 1];
+            if (!last || Math.hypot(worldX - last[0], worldY - last[1]) >= 0.15) {
+              draftPoints = [...draftPoints, [worldX, worldY]];
+            }
+            hoverWorld = [worldX, worldY];
+            redrawIllustration(false);
+            return;
+          }
+
+          if (activeIllTool === 'text') {
+            openInlineTextEditor(ev, worldX, worldY);
+            return;
+          }
+
+          if (activeIllTool === 'detail') {
+            const item: StudioDetailItem = {
+              id: nextStudioId('detail'),
+              kind: studioToolDefaults.detailKind,
+              x: worldX,
+              y: worldY,
+              rotationDeg: 0,
+              scale: 1.0,
+            };
+            selectedIllItem = { kind: 'detail', id: item.id };
+            commitStudio(
+              { ...currentStudio, details: [...currentStudio.details, item] },
+              true,
+              true,
+            );
+          }
+        },
+        { signal },
+      );
+
+      illCanvas.addEventListener(
+        'pointermove',
+        (ev) => {
+          const { insideMap, worldX, worldY, tolM } = canvasEventToMap(ev);
+          if (dragState) {
+            const dx = worldX - dragState.startWorld[0];
+            const dy = worldY - dragState.startWorld[1];
+            if (Math.hypot(dx, dy) > 0.05) dragState.moved = true;
+            currentStudio = translateStudioItem(
+              dragState.beforeDoc,
+              dragState.kind,
+              dragState.id,
+              dx,
+              dy,
+            );
+            redrawIllustration(false);
+            return;
+          }
+          if (draftPoints.length > 0 && insideMap) {
+            hoverWorld = [worldX, worldY];
+            redrawIllustration(false);
+            return;
+          }
+          if ((activeIllTool === 'select' || activeIllTool === 'delete') && insideMap) {
+            const hit = hitTestStudioItem(currentStudio, worldX, worldY, tolM);
+            const nextHover = hit ? { kind: hit.kind, id: hit.id } : null;
+            if (nextHover?.id !== hoverIllItem?.id || nextHover?.kind !== hoverIllItem?.kind) {
+              hoverIllItem = nextHover;
+              redrawIllustration(false);
+            }
+          }
+        },
+        { signal },
+      );
+
+      const endCanvasDrag = (ev: PointerEvent): void => {
+        if (!dragState) return;
+        if (illCanvas.hasPointerCapture(ev.pointerId)) {
+          illCanvas.releasePointerCapture(ev.pointerId);
+        }
+        if (dragState.moved) {
+          illUndoStack.push(dragState.beforeDoc);
+          if (illUndoStack.length > 50) illUndoStack.shift();
+          illRedoStack.length = 0;
+          callbacks.onIllustrationStudioChanged?.(currentStudio);
+        }
+        dragState = null;
+        redrawIllustration(true);
+      };
+      illCanvas.addEventListener('pointerup', endCanvasDrag, { signal });
+      illCanvas.addEventListener('pointercancel', endCanvasDrag, { signal });
+      illCanvas.addEventListener(
+        'dblclick',
+        (ev) => {
+          if (activeIllTool === 'area' || activeIllTool === 'line' || activeIllTool === 'hedge') {
+            ev.preventDefault();
+            finishPolyTool();
+          }
+        },
+        { signal },
+      );
+
+      window.addEventListener(
+        'keydown',
+        (ev) => {
+          if (disposed || activeTab !== 'illustrationsplan') return;
+          const target = ev.target;
+          if (
+            target instanceof HTMLInputElement ||
+            target instanceof HTMLTextAreaElement ||
+            target instanceof HTMLSelectElement ||
+            (target instanceof HTMLElement && target.isContentEditable)
+          ) {
+            return;
+          }
+          if (document.querySelector('.pv-modal-backdrop') !== null) return;
+
+          const keyLower = ev.key.toLowerCase();
+          if ((ev.metaKey || ev.ctrlKey) && keyLower === 'z') {
+            ev.preventDefault();
+            if (ev.shiftKey) performRedo();
+            else performUndo();
+            return;
+          }
+          if ((ev.metaKey || ev.ctrlKey) && keyLower === 'y') {
+            ev.preventDefault();
+            performRedo();
+            return;
+          }
+          if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+
+          const shortcutMap: Record<string, IllStudioTool> = {
+            v: 'select',
+            t: 'tree',
+            a: 'alley',
+            b: 'shrub',
+            h: 'hedge',
+            y: 'area',
+            l: 'line',
+            x: 'text',
+            d: 'detail',
+          };
+          if (keyLower in shortcutMap) {
+            ev.preventDefault();
+            setIllTool(shortcutMap[keyLower]);
+            return;
+          }
+          if (ev.key === 'Enter' && draftPoints.length > 0) {
+            ev.preventDefault();
+            finishPolyTool();
+            return;
+          }
+          if (ev.key === 'Escape') {
+            if (inlineTextBoxEl) {
+              closeInlineTextBox();
+              return;
+            }
+            if (draftPoints.length > 0) {
+              draftPoints = [];
+              hoverWorld = null;
+              redrawIllustration(false);
+              return;
+            }
+            if (selectedIllItem) {
+              selectedIllItem = null;
+              redrawIllustration(true);
+            }
+            return;
+          }
+          if ((ev.key === 'Backspace' || ev.key === 'Delete') && selectedIllItem) {
+            ev.preventDefault();
+            deleteSelectedItem();
+          }
+        },
+        { signal },
+      );
+
       styleSel.addEventListener('change', () => {
-        currentIllStyle = styleSel.value;
-        callbacks.onIllustrationStyleChanged?.(currentIllStyle);
-        redrawIllustration();
+        commitStudio({ ...currentStudio, studioStyleId: styleSel.value }, true, true);
+      });
+
+      layoutFramelessBtn.addEventListener('click', () => {
+        if (currentStudio.layoutMode !== 'frameless') {
+          commitStudio({ ...currentStudio, layoutMode: 'frameless' }, true, true);
+        }
+      });
+      layoutClassicBtn.addEventListener('click', () => {
+        if (currentStudio.layoutMode !== 'classic') {
+          commitStudio({ ...currentStudio, layoutMode: 'classic' }, true, true);
+        }
+      });
+
+      undoBtn.addEventListener('click', () => {
+        undoBtn.blur();
+        performUndo();
+      });
+      redoBtn.addEventListener('click', () => {
+        redoBtn.blur();
+        performRedo();
+      });
+
+      const autoPopulateBtn = document.createElement('button');
+      autoPopulateBtn.type = 'button';
+      autoPopulateBtn.className = 'pv-btn pv-btn-sm';
+      autoPopulateBtn.setAttribute('data-testid', 'ill-autopopulate-btn');
+      autoPopulateBtn.append(makeIcon(Sparkles), document.createTextNode(sv.autopopulateBtn));
+      autoPopulateBtn.addEventListener('click', () => {
+        const latest = buildPlanProjectForSheet(state.planDoc);
+        const added = autoPopulateStudioGreenery(latest.project.layers, currentStudio.trees);
+        if (added.trees.length === 0 && added.lines.length === 0) {
+          statusHintText.textContent = 'Inga nya fria ytor att befolka med grönska.';
+          return;
+        }
+        commitStudio(
+          {
+            ...currentStudio,
+            trees: [...currentStudio.trees, ...added.trees],
+            lines: [...currentStudio.lines, ...added.lines],
+          },
+          true,
+          true,
+        );
+        statusHintText.textContent = `Lade till ${added.trees.length} träd och ${added.lines.length} häckar/stråk.`;
+      });
+
+      const clearStudioBtn = document.createElement('button');
+      clearStudioBtn.type = 'button';
+      clearStudioBtn.className = 'pv-btn pv-btn-sm';
+      clearStudioBtn.setAttribute('data-testid', 'ill-clear-studio-btn');
+      clearStudioBtn.append(makeIcon(Eraser), document.createTextNode(sv.clearStudioBtn));
+      clearStudioBtn.addEventListener('click', () => {
+        selectedIllItem = null;
+        draftPoints = [];
+        hoverWorld = null;
+        closeInlineTextBox();
+        commitStudio(
+          { ...currentStudio, trees: [], areas: [], lines: [], texts: [], details: [] },
+          true,
+          true,
+        );
+      });
+
+      const exportSvgBtn = document.createElement('button');
+      exportSvgBtn.type = 'button';
+      exportSvgBtn.className = 'pv-btn pv-btn-sm';
+      exportSvgBtn.setAttribute('data-testid', 'export-illustration-svg-btn');
+      exportSvgBtn.append(makeIcon(FileCode2), document.createTextNode(I18N_SV.step4.exportSvgBtn));
+      exportSvgBtn.addEventListener('click', async () => {
+        const latest = buildPlanProjectForSheet(state.planDoc);
+        const svgStr = exportIllustrationsplanSvgString(
+          latest.project,
+          gkItems,
+          currentConfig,
+          currentStudio.studioStyleId,
+          currentDisplay,
+          currentStudio,
+        );
+        const fname = `${baseName}_illustrationsplan_${currentStudio.studioStyleId}.svg`;
+        await saveBinaryFile(new TextEncoder().encode(svgStr), fname, 'SVG-vektorgrafik', '.svg');
+        statusHintText.textContent = `${I18N_SV.step4.illSvgExportedPrefix}${fname}`;
       });
 
       const exportPngBtn = document.createElement('button');
       exportPngBtn.type = 'button';
-      exportPngBtn.className = 'pv-btn';
+      exportPngBtn.className = 'pv-btn pv-btn-sm';
       exportPngBtn.setAttribute('data-testid', 'export-illustration-png-btn');
       exportPngBtn.append(makeIcon(ImageIcon), document.createTextNode(I18N_SV.step4.exportPngBtn));
       exportPngBtn.addEventListener('click', async () => {
@@ -1028,21 +2692,19 @@ export function renderStep4Blad(
           latest.project,
           gkItems,
           currentConfig,
-          currentIllStyle,
+          currentStudio.studioStyleId,
           4.0,
           currentDisplay,
+          currentStudio,
         );
-        const fname = `${baseName}_illustrationsplan_${currentIllStyle}.png`;
+        const fname = `${baseName}_illustrationsplan_${currentStudio.studioStyleId}.png`;
         await saveBinaryFile(png.pngBytes, fname, 'PNG-bild', '.png');
-        callbacks.onFeedback({
-          kind: 'ok',
-          message: `${I18N_SV.step4.illPngExportedPrefix}${fname}`,
-        });
+        statusHintText.textContent = `${I18N_SV.step4.illPngExportedPrefix}${fname}`;
       });
 
       const exportPdfBtn = document.createElement('button');
       exportPdfBtn.type = 'button';
-      exportPdfBtn.className = 'pv-btn pv-btn-primary';
+      exportPdfBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
       exportPdfBtn.setAttribute('data-testid', 'export-illustration-pdf-btn');
       exportPdfBtn.append(
         makeIcon(FileDown),
@@ -1056,63 +2718,96 @@ export function renderStep4Blad(
             latest.project,
             gkItems,
             currentConfig,
-            currentIllStyle,
+            currentStudio.studioStyleId,
             currentDisplay,
+            currentStudio,
           );
-          const fname = `${baseName}_illustrationsplan_${currentIllStyle}.pdf`;
+          const fname = `${baseName}_illustrationsplan_${currentStudio.studioStyleId}.pdf`;
           await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
-          callbacks.onFeedback({
-            kind: 'ok',
-            message: `${I18N_SV.step4.illPdfExportedPrefix}${fname}`,
-          });
+          statusHintText.textContent = `${I18N_SV.step4.illPdfExportedPrefix}${fname}`;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          callbacks.onFeedback({ kind: 'err', message: `${I18N_SV.step4.pdfErrorPrefix}${msg}` });
+          statusHintText.textContent = `${I18N_SV.step4.pdfErrorPrefix}${msg}`;
         } finally {
           exportPdfBtn.disabled = false;
         }
       });
+      railPdfBtn.addEventListener('click', () => exportPdfBtn.click());
 
-      const railIllPdf = document.createElement('button');
-      railIllPdf.type = 'button';
-      railIllPdf.className = 'pv-rail-badge';
-      setElementTooltip(railIllPdf, { title: I18N_SV.step4.exportIllPdfBtn, side: 'right' });
-      railIllPdf.setAttribute('aria-label', I18N_SV.step4.exportIllPdfBtn);
-      railIllPdf.appendChild(makeIcon(FileDown));
-      railIllPdf.addEventListener('click', () => exportPdfBtn.click());
-      railEl.replaceChildren(railIllPdf);
+      const saveJsonBtn = document.createElement('button');
+      saveJsonBtn.type = 'button';
+      saveJsonBtn.className = 'pv-btn pv-btn-sm';
+      saveJsonBtn.setAttribute('data-testid', 'save-illustration-json-btn');
+      saveJsonBtn.append(makeIcon(Save), document.createTextNode(sv.saveJsonBtn));
+      saveJsonBtn.addEventListener('click', async () => {
+        const json = serializeStudioDocument(currentStudio);
+        const fname = `${baseName}_illustration.json`;
+        await saveBinaryFile(new TextEncoder().encode(json), fname, 'Illustrationsplan (.json)', '.json');
+        statusHintText.textContent = `${I18N_SV.step4.illJsonSavedPrefix}${fname}`;
+      });
+
+      const loadJsonBtn = document.createElement('button');
+      loadJsonBtn.type = 'button';
+      loadJsonBtn.className = 'pv-btn pv-btn-sm';
+      loadJsonBtn.setAttribute('data-testid', 'load-illustration-json-btn');
+      loadJsonBtn.append(makeIcon(FolderOpen), document.createTextNode(sv.loadJsonBtn));
+      loadJsonBtn.addEventListener('click', async () => {
+        const opened = await openBinaryFile(['.json'], 'Illustrationsplan (.json)');
+        if (!opened) return;
+        try {
+          const raw = new TextDecoder().decode(opened.bytes);
+          const parsed = parseStudioDocument(raw);
+          selectedIllItem = null;
+          draftPoints = [];
+          hoverWorld = null;
+          commitStudio(parsed, true, true);
+          statusHintText.textContent = `${I18N_SV.step4.illJsonLoadedPrefix}${opened.name}`;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          statusHintText.textContent = `${I18N_SV.step4.illJsonErrorPrefix}${msg}`;
+        }
+      });
+
+      const layoutGroup = document.createElement('div');
+      layoutGroup.className = 'pv-ill-layout-group';
+      layoutGroup.append(layoutFramelessBtn, layoutClassicBtn);
 
       const card = document.createElement('section');
       card.className = 'pv-card pv-map-card';
       const toolbar = document.createElement('div');
-      toolbar.className = 'pv-map-toolbar';
+      toolbar.className = 'pv-map-toolbar pv-ill-toolbar';
 
       const leftGrp = document.createElement('div');
       leftGrp.className = 'pv-map-toolbar-group';
-      const heading = document.createElement('strong');
-      heading.textContent = I18N_SV.step4.illustrationTitle;
       const styleLbl = document.createElement('label');
       styleLbl.className = 'pv-toolbar-field';
       styleLbl.textContent = `${I18N_SV.step4.illustrationStyleLabel}: `;
       styleLbl.appendChild(styleSel);
-      leftGrp.append(heading, styleLbl);
+      leftGrp.append(styleLbl, layoutGroup, undoBtn, redoBtn, autoPopulateBtn, clearStudioBtn);
 
       const rightGrp = document.createElement('div');
       rightGrp.className = 'pv-map-toolbar-group';
-      rightGrp.append(exportPngBtn, exportPdfBtn);
+      rightGrp.append(saveJsonBtn, loadJsonBtn, exportSvgBtn, exportPngBtn, exportPdfBtn);
 
       toolbar.append(leftGrp, rightGrp);
       const attrib = document.createElement('p');
       attrib.className = 'pv-attrib';
       attrib.textContent = `${NON_BINDING_BANNER} · ${I18N_SV.step4.catalogAttribution}`;
 
-      card.append(toolbar, viewport, attrib);
+      card.append(toolbar, viewport, statusHintEl, attrib);
       stageNodes.push(card);
       stageEl.replaceChildren(...stageNodes);
 
+      resizeHandler = () => {
+        if (!disposed && activeTab === 'illustrationsplan') {
+          redrawIllustration(false);
+        }
+      };
+      window.addEventListener('resize', resizeHandler);
+
       rafId = requestAnimationFrame(() => {
         rafId = null;
-        redrawIllustration();
+        redrawIllustration(true);
       });
       return;
     }
