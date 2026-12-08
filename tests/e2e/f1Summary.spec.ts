@@ -36,7 +36,7 @@ test('F1 offline Edge E2E: engine summary card shows 671 provisions, Stockholm p
 
   const [fileChooser] = await Promise.all([
     page.waitForEvent('filechooser'),
-    page.getByTestId('open-gpkg-btn').click(),
+    page.getByTestId('start-open-gpkg-btn').click(),
   ]);
   await fileChooser.setFiles(DEMO_GPKG_PATH);
 

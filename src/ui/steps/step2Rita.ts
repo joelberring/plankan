@@ -215,7 +215,7 @@ function makeExtraBoundarySwatchSvg(kind: 'administrativ_grans' | 'illustration_
     line.setAttribute('stroke-width', '2.0');
     line.setAttribute('stroke-dasharray', '9 2.2 1.4 2.2 1.4 2.2');
   } else {
-    line.setAttribute('stroke', '#64748b');
+    line.setAttribute('stroke', '#525C65');
     line.setAttribute('stroke-width', '1.4');
     line.setAttribute('stroke-dasharray', '5 3');
   }
@@ -1356,7 +1356,7 @@ export function renderStep2Rita(
   fitBtn.setAttribute('data-testid', 'cad-fit-btn');
   setElementTooltip(fitBtn, { title: I18N_SV.step1.fitToPlan, side: 'bottom' });
   fitBtn.setAttribute('aria-label', I18N_SV.step1.fitToPlan);
-  fitBtn.append(makeIcon(Maximize2), document.createTextNode('Anpassa'));
+  fitBtn.appendChild(makeIcon(Maximize2));
 
   const newPlanBtn = document.createElement('button');
   newPlanBtn.type = 'button';
@@ -1371,7 +1371,9 @@ export function renderStep2Rita(
   savePlanBtn.type = 'button';
   savePlanBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
   savePlanBtn.setAttribute('data-testid', 'save-gpkg-btn');
-  savePlanBtn.append(makeIcon(Save), document.createTextNode(I18N_SV.step1.savePlanBtn));
+  savePlanBtn.setAttribute('aria-label', I18N_SV.step1.savePlanBtn);
+  setElementTooltip(savePlanBtn, { title: I18N_SV.step1.savePlanBtn, kbd: isMacPlatform ? '⌘S' : 'Ctrl+S', side: 'bottom' });
+  savePlanBtn.append(makeIcon(Save), document.createTextNode('Spara'));
   savePlanBtn.addEventListener('click', () => {
     void callbacks.onSavePlan();
   });
@@ -1892,12 +1894,19 @@ export function renderStep2Rita(
   // Draft quick bar (Finish / Cancel / Explicit Gap Bridge)
   const statusBar = document.createElement('div');
   statusBar.className = 'pv-cad-status-bar';
+  statusBar.style.flexWrap = 'nowrap';
   const statusTextEl = document.createElement('span');
   statusTextEl.className = 'pv-muted';
+  statusTextEl.style.flex = '1 1 auto';
+  statusTextEl.style.minWidth = '0';
+  statusTextEl.style.overflow = 'hidden';
+  statusTextEl.style.textOverflow = 'ellipsis';
+  statusTextEl.style.whiteSpace = 'nowrap';
   statusTextEl.setAttribute('data-testid', 'cad-status-text');
 
   const draftActionsEl = document.createElement('div');
   draftActionsEl.className = 'pv-cad-draft-actions';
+  draftActionsEl.style.flexShrink = '0';
 
   const finishDraftBtn = document.createElement('button');
   finishDraftBtn.type = 'button';
@@ -1988,7 +1997,11 @@ export function renderStep2Rita(
   );
   statusBar.append(statusTextEl, draftActionsEl);
 
-  mapCard.append(toolbar, toolOptionsBar, activeLegendBanner, viewportEl, statusBar, numBar.element);
+  const bottomStack = document.createElement('div');
+  bottomStack.className = 'pv-cad-bottom-stack';
+  bottomStack.append(toolOptionsBar, activeLegendBanner, statusBar, numBar.element);
+
+  mapCard.append(toolbar, viewportEl, bottomStack);
   stageEl.appendChild(mapCard);
 
   // Pan/zoom + drawing coordinate helpers
@@ -2079,10 +2092,11 @@ export function renderStep2Rita(
     wrap.style.zIndex = '40';
     wrap.style.display = 'flex';
     wrap.style.gap = '4px';
-    wrap.style.padding = '4px';
-    wrap.style.background = '#ffffff';
-    wrap.style.border = '2px solid #0f172a';
-    wrap.style.borderRadius = '0px';
+    wrap.style.padding = '6px';
+    wrap.style.background = 'var(--glass-bg-strong)';
+    wrap.style.border = 'var(--glass-border)';
+    wrap.style.borderRadius = 'var(--radius-control)';
+    wrap.style.boxShadow = 'var(--glass-shadow)';
 
     const inp = document.createElement('input');
     inp.type = 'text';
@@ -2212,7 +2226,7 @@ export function renderStep2Rita(
     const effectiveGkLayers = getEffectiveGkLayers();
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = '#F8F9FA';
     ctx.fillRect(0, 0, targetW, targetH);
     ctx.restore();
 
@@ -2310,7 +2324,7 @@ export function renderStep2Rita(
         const ry = (lbl.box.minY - pad) * pxPerMmCur;
         const rw = (lbl.box.maxX - lbl.box.minX + pad * 2) * pxPerMmCur;
         const rh = (lbl.box.maxY - lbl.box.minY + pad * 2) * pxPerMmCur;
-        ctx.strokeStyle = isActive ? '#9a4a2c' : lbl.isCustom ? '#d9924a' : '#684231';
+        ctx.strokeStyle = isActive ? '#1F2933' : lbl.isCustom ? '#2E6B55' : '#525C65';
         ctx.lineWidth = (isActive ? 2 : 1.2) * dpr;
         ctx.setLineDash(isActive ? [] : [4 * dpr, 3 * dpr]);
         ctx.strokeRect(rx, ry, rw, rh);
@@ -2377,7 +2391,12 @@ export function renderStep2Rita(
     const sw = renderLegendSwatchSvg(item, state.profileId ?? NEUTRAL_PROFILE_ID);
     const txtWrap = document.createElement('div');
     txtWrap.className = 'pv-active-legend-text';
+    txtWrap.style.whiteSpace = 'nowrap';
+    txtWrap.style.overflow = 'hidden';
+    txtWrap.style.textOverflow = 'ellipsis';
+    txtWrap.style.maxWidth = '240px';
     const title = legendItemDisplayTitle(item);
+    txtWrap.title = `${title ? `${title} — ` : ''}${item.formulering}`;
     const strong = document.createElement('strong');
     strong.textContent = title ? `${title} — ` : '';
     const desc = document.createElement('span');
@@ -3184,17 +3203,7 @@ export function renderStep2Rita(
                 `Objektfokus (${itemTitle}): ${res.matched.length} ${res.matched.length === 1 ? 'objekt markerat' : 'objekt markerade'}.`,
               );
               if (res.bbox) {
-                const [minE, minN, maxE, maxN] = res.bbox;
-                const spanE = Math.max(12, (maxE - minE) * 1.25);
-                const spanN = Math.max(12, (maxN - minN) * 1.25);
-                isZooming = false;
-                gkCache.invalidate();
-                localCenterE = 0.5 * (minE + maxE);
-                localCenterN = 0.5 * (minN + maxN);
-                const vp = currentViewport();
-                localScale = chooseMapFitScale(spanE, spanN, vp.boxMm[2], vp.boxMm[3]);
-                syncScaleSelect(scaleSelect, localScale);
-                callbacks.onViewChanged(localCenterE, localCenterN, localScale);
+                fitBoundsInSafeViewport(res.bbox, 1.25);
               }
               syncActiveLegendBanner();
               syncPanel();
@@ -3643,9 +3652,74 @@ export function renderStep2Rita(
       }
     }
 
+    statusTextEl.title = statusTextEl.textContent ?? '';
     viewportEl.dataset.tool = tool;
     syncActiveLegendBanner();
     numBar.syncFromController();
+  };
+
+  const fitBoundsInSafeViewport = (
+    bounds: readonly [number, number, number, number],
+    padFactor = 1.0,
+  ): void => {
+    const vpRect = viewportEl.getBoundingClientRect();
+    const cssW = Math.max(320, vpRect.width || 1440);
+    const cssH = Math.max(240, vpRect.height || 900);
+
+    const railRect = railEl.getBoundingClientRect();
+    const padLeft =
+      railRect.width > 0 && railRect.height > 0
+        ? Math.max(16, railRect.right - vpRect.left + 12)
+        : 16;
+
+    const panelRect = panelEl.getBoundingClientRect();
+    const padRight =
+      panelRect.width > 0 && panelRect.height > 0
+        ? Math.max(16, vpRect.right - panelRect.left + 12)
+        : 16;
+
+    const tbRect = toolbar.getBoundingClientRect();
+    const padTop =
+      tbRect.height > 0 ? Math.max(72, tbRect.bottom - vpRect.top + 12) : 132;
+
+    const stackRect = bottomStack.getBoundingClientRect();
+    const sbEl = document.querySelector<HTMLElement>('.pv-statusbar');
+    const sbRect = sbEl?.getBoundingClientRect();
+    let measuredBottom = 56;
+    if (stackRect.height > 0) {
+      measuredBottom = Math.max(measuredBottom, vpRect.bottom - stackRect.top + 14);
+    }
+    if (sbRect && sbRect.height > 0) {
+      measuredBottom = Math.max(measuredBottom, vpRect.bottom - sbRect.top + 12);
+    }
+    const padBottom = Math.max(210, measuredBottom);
+
+    const safeW = Math.max(200, cssW - padLeft - padRight);
+    const safeH = Math.max(180, cssH - padTop - padBottom);
+    const spanE = Math.max(10, (bounds[2] - bounds[0]) * padFactor);
+    const spanN = Math.max(10, (bounds[3] - bounds[1]) * padFactor);
+
+    isZooming = false;
+    gkCache.invalidate();
+    localScale = chooseMapFitScale(
+      spanE,
+      spanN,
+      safeW / CSS_PX_PER_MM,
+      safeH / CSS_PX_PER_MM,
+    );
+
+    const bCenterE = 0.5 * (bounds[0] + bounds[2]);
+    const bCenterN = 0.5 * (bounds[1] + bounds[3]);
+    const safeCenterXPx = padLeft + safeW * 0.5;
+    const safeCenterYPx = padTop + safeH * 0.5;
+    const offsetXMm = (safeCenterXPx - cssW * 0.5) / CSS_PX_PER_MM;
+    const offsetYMm = (safeCenterYPx - cssH * 0.5) / CSS_PX_PER_MM;
+    const mmPerM = 1000.0 / localScale;
+    localCenterE = bCenterE - offsetXMm / mmPerM;
+    localCenterN = bCenterN + offsetYMm / mmPerM;
+
+    syncScaleSelect(scaleSelect, localScale);
+    callbacks.onViewChanged(localCenterE, localCenterN, localScale);
   };
 
   syncPanel();
@@ -3741,19 +3815,7 @@ export function renderStep2Rita(
       }
     }
     if (bounds) {
-      isZooming = false;
-      gkCache.invalidate();
-      localCenterE = 0.5 * (bounds[0] + bounds[2]);
-      localCenterN = 0.5 * (bounds[1] + bounds[3]);
-      const vp = currentViewport();
-      localScale = chooseMapFitScale(
-        Math.max(10, bounds[2] - bounds[0]),
-        Math.max(10, bounds[3] - bounds[1]),
-        vp.boxMm[2],
-        vp.boxMm[3],
-      );
-      syncScaleSelect(scaleSelect, localScale);
-      callbacks.onViewChanged(localCenterE, localCenterN, localScale);
+      fitBoundsInSafeViewport(bounds);
       scheduleDraw();
     }
   });

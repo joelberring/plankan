@@ -53,10 +53,13 @@ test('F5 offline Edge E2E: import test_stockholm.dxf via Blob Web Worker -> laye
   await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
   await page.evaluate(() => document.fonts.ready);
 
-  // 1. Import fixtures/demo/test_stockholm.dxf in Step 1 via Blob Web Worker
-  const dxfInput = page.locator('[data-testid="open-grundkarta-dxf-input"]');
-  await expect(dxfInput).toBeVisible();
-  await dxfInput.setInputFiles(FIXTURE_DXF_PATH);
+  // 1. Import fixtures/demo/test_stockholm.dxf from Startvy via Blob Web Worker
+  const [gkChooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.locator('[data-testid="start-open-grundkarta-btn"]').click(),
+  ]);
+  await gkChooser.setFiles(FIXTURE_DXF_PATH);
+  await expect(page.locator('[data-testid="open-grundkarta-dxf-input"]')).toBeVisible();
 
   // Verify grouped Grundkarta layers table & layerPanel render
   const gkTable = page.locator('[data-testid="grundkarta-layers-table"]');
@@ -241,7 +244,11 @@ test('F5 offline Edge E2E: import test_stockholm.dxf via Blob Web Worker -> laye
     win.__f5StopRaf = () => freeze();
   });
 
-  await page.locator('[data-testid="open-grundkarta-dxf-input"]').setInputFiles(dxf20MbPath);
+  const [dxf20Chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.locator('[data-testid="start-open-grundkarta-btn"]').click(),
+  ]);
+  await dxf20Chooser.setFiles(dxf20MbPath);
 
   // Wait for 20 MB import completion (> 50,000 features rendered into grundkarta-layers-table)
   const gkTableAfter20Mb = page.locator('[data-testid="grundkarta-layers-table"]');

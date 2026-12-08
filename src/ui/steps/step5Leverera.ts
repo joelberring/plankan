@@ -23,6 +23,7 @@ import {
   build3dEnvelope,
   buildDeliveryManifest,
   CATALOG_ATTRIBUTION,
+  chooseBestScale,
   classifySectionsOffline,
   computePlanKeyFigures,
   computeSectionProfile,
@@ -50,6 +51,7 @@ import {
   type NgpReadinessReport,
   type PageFormat,
   type PlanKeyFiguresReport,
+  type PlanLayersMap,
   type PlanMetadata,
   type PlanProject,
   type PlanSection,
@@ -83,10 +85,15 @@ import {
   type AIClassifierConfig,
 } from '../../io/planbeskrivningAi';
 import { buildSamradsvyHtml } from '../../io/samradsvyExport';
+import { CanvasBackend } from '../../render/canvasBackend';
 import {
+  computePlanBounds,
+  computeRobustGrundkartaBounds,
   getFilteredGkSublayerFeatures,
+  renderMapToPainter,
   type GrundkartaLayerRenderItem,
   type LabelPositionOverrides,
+  type MapViewport,
 } from '../../render/mapView';
 import {
   exportIllustrationsplanPdfBytes,
@@ -674,6 +681,151 @@ function provisionDisplayLabel(prov: ActivePlanProvision): string {
   return `${code} — ${shortForm}`;
 }
 
+function mountStep6Backdrop(
+  stageEl: HTMLElement,
+  planLayers: PlanLayersMap | null,
+  gkItems: readonly GrundkartaLayerRenderItem[],
+  profileId: string,
+): () => void {
+  if (!planLayers && gkItems.length === 0) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'pv-step6-backdrop');
+    svg.setAttribute('viewBox', '0 0 1440 900');
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
+    svg.setAttribute('aria-hidden', 'true');
+    const paths: Array<{ d: string; fill?: string; stroke?: string; sw?: string }> = [
+      { d: 'M0 0h1440v900H0z', fill: '#F8F9FA' },
+      { d: 'M120 140l380-40 240 220-340 160z', fill: '#F1F3F5', stroke: '#CBD5E1', sw: '1.2' },
+      { d: 'M520 100l420-30 180 280-360 120z', fill: '#ECEFF2', stroke: '#CBD5E1', sw: '1.2' },
+      { d: 'M400 480l360-140 310 240-390 190z', fill: '#E8ECEF', stroke: '#CBD5E1', sw: '1.2' },
+      { d: 'M40 420l340-120M780 60l190 780M240 820l980-340', stroke: '#CBD5E1', sw: '1' },
+    ];
+    for (const p of paths) {
+      const el = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      el.setAttribute('d', p.d);
+      if (p.fill) el.setAttribute('fill', p.fill);
+      else el.setAttribute('fill', 'none');
+      if (p.stroke) el.setAttribute('stroke', p.stroke);
+      if (p.sw) el.setAttribute('stroke-width', p.sw);
+      svg.appendChild(el);
+    }
+    stageEl.appendChild(svg);
+    return () => {};
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.className = 'pv-step6-backdrop';
+  canvas.setAttribute('aria-hidden', 'true');
+  stageEl.appendChild(canvas);
+
+  let rafId = 0;
+  let destroyed = false;
+  const CSS_PX_PER_MM = 96.0 / 25.4;
+
+  const draw = (): void => {
+    if (destroyed) return;
+    const rect = stageEl.getBoundingClientRect();
+    const cssW = Math.max(320, Math.round(rect.width || window.innerWidth || 1200));
+    const cssH = Math.max(240, Math.round(rect.height || window.innerHeight || 800));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const targetW = Math.round(cssW * dpr);
+    const targetH = Math.round(cssH * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#F8F9FA';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.restore();
+
+    const wMm = cssW / CSS_PX_PER_MM;
+    const hMm = cssH / CSS_PX_PER_MM;
+    const emptyLayers: PlanLayersMap = {
+      planomrade: [],
+      anvandningsomrade: [],
+      egenskapsomrade: [],
+      egenskapslinje: [],
+      egenskapspunkt: [],
+      administrativ_bestammelse: [],
+      planbestammelser: [],
+      illustration_yta: [],
+      illustration_linje: [],
+      illustration_punkt: [],
+      byggratt_3d: [],
+    };
+    const effectivePlan = planLayers ?? emptyLayers;
+    const planBounds = computePlanBounds(effectivePlan);
+    const gkBounds =
+      !planBounds && gkItems.length > 0
+        ? computeRobustGrundkartaBounds(gkItems)?.bounds ?? null
+        : null;
+    const bounds = planBounds ?? gkBounds;
+
+    let centerE = 142400;
+    let centerN = 6582400;
+    let scale = 1000;
+    if (bounds) {
+      centerE = 0.5 * (bounds[0] + bounds[2]);
+      centerN = 0.5 * (bounds[1] + bounds[3]);
+      scale = chooseBestScale(
+        Math.max(20, bounds[2] - bounds[0]),
+        Math.max(20, bounds[3] - bounds[1]),
+        wMm * 0.52,
+        hMm * 0.62,
+      );
+    }
+
+    const vp: MapViewport = {
+      boxMm: [0, 0, wMm, hMm],
+      centerE,
+      centerN,
+      scale,
+      originE: centerE,
+      originN: centerN,
+      fs: 0.9,
+    };
+
+    const painter = new CanvasBackend(ctx, CSS_PX_PER_MM * dpr);
+    renderMapToPainter(
+      painter,
+      {
+        planLayers: effectivePlan,
+        grundkartaLayers: gkItems,
+        profileId,
+        showGrid: false,
+        showGridLabels: false,
+        showPlanLabels: true,
+        showGrundkartaLabels: false,
+        skipBackground: true,
+      },
+      vp,
+    );
+  };
+
+  const scheduleDraw = (): void => {
+    if (rafId !== 0) return;
+    rafId = window.requestAnimationFrame(() => {
+      rafId = 0;
+      draw();
+    });
+  };
+
+  const ro = new ResizeObserver(() => scheduleDraw());
+  ro.observe(stageEl);
+  scheduleDraw();
+
+  return () => {
+    destroyed = true;
+    if (rafId !== 0) window.cancelAnimationFrame(rafId);
+    ro.disconnect();
+  };
+}
+
 export function renderStep5Leverera(
   railEl: HTMLElement,
   stageEl: HTMLElement,
@@ -682,70 +834,76 @@ export function renderStep5Leverera(
   callbacks: Step5Callbacks,
 ): () => void {
   railEl.replaceChildren();
+  railEl.classList.remove('pv-tool-rail-wide');
   stageEl.replaceChildren();
   panelEl.replaceChildren();
 
   let disposed = false;
-  railEl.classList.add('pv-tool-rail-wide');
 
-  // Rail summary badges
-  const railTitle = document.createElement('div');
-  railTitle.className = 'pv-rail-heading';
-  railTitle.textContent = 'Leveransformat';
-  railEl.appendChild(railTitle);
-
-  const railHints = [
-    { icon: Database, label: 'GeoPackage (.gpkg)' },
-    { icon: FileCode2, label: 'NGP v4.1 GeoJSON' },
-    { icon: FileDown, label: 'Plankarta PDF/PNG' },
-    { icon: Layers, label: 'Illustration & 3D' },
-    { icon: Sun, label: 'Solstudie PDF' },
-    { icon: FileText, label: 'Planbeskrivning 2.0' },
-    { icon: Compass, label: 'DXF & Samrådsvy' },
-    { icon: Archive, label: 'Leveranspaket .zip' },
-  ];
-  for (const h of railHints) {
-    const item = document.createElement('div');
-    item.className = 'pv-rail-badge';
-    item.append(makeIcon(h.icon), document.createTextNode(h.label));
-    railEl.appendChild(item);
-  }
-
-  const stageWrap = document.createElement('div');
-  stageWrap.className = 'pv-step5-stage';
-
-  if (state.feedback) {
-    const banner = document.createElement('div');
-    banner.className =
-      state.feedback.kind === 'ok' ? 'pv-banner pv-banner-ok' : 'pv-banner pv-banner-err';
-    banner.setAttribute('data-testid', 'step5-feedback');
-    banner.textContent = state.feedback.message;
-    stageWrap.appendChild(banner);
-  }
+  const gkItems = buildGrundkartaItemsForSheet(
+    state.grundkartaDoc ?? null,
+    state.grundkartaLayers,
+  );
 
   if (!state.planDoc) {
-    const card = document.createElement('section');
-    card.className = 'pv-card';
+    const cleanupBackdrop = mountStep6Backdrop(stageEl, null, gkItems, state.sheetConfig.profileId);
+    const dualGrid = document.createElement('div');
+    dualGrid.className = 'pv-dual-grid';
+
+    const leftCard = document.createElement('section');
+    leftCard.className = 'pv-glass-card pv-step5-card';
+    leftCard.style.overflowY = 'auto';
+    if (state.feedback) {
+      const banner = document.createElement('div');
+      banner.className =
+        state.feedback.kind === 'ok' ? 'pv-banner pv-banner-ok' : 'pv-banner pv-banner-err';
+      banner.setAttribute('data-testid', 'step5-feedback');
+      banner.textContent = state.feedback.message;
+      leftCard.appendChild(banner);
+    }
     const title = document.createElement('h2');
     title.className = 'pv-card-title';
     title.textContent = I18N_SV.step5.title;
     const msg = document.createElement('p');
     msg.className = 'pv-muted';
     msg.textContent = I18N_SV.step5.noProjectWarning;
-    card.append(title, msg);
-    stageWrap.appendChild(card);
-    stageEl.appendChild(stageWrap);
+    leftCard.append(title, msg);
+
+    const pbEmpty = document.createElement('section');
+    pbEmpty.className = 'pv-glass-card pv-pb-panel';
+    pbEmpty.setAttribute('data-testid', 'pb-panel');
+    const pbTitle = document.createElement('h2');
+    pbTitle.className = 'pv-card-title';
+    pbTitle.textContent = I18N_SV.step5.planbeskrivning.heading;
+    const pbMsg = document.createElement('p');
+    pbMsg.className = 'pv-muted';
+    pbMsg.textContent = I18N_SV.step5.noProjectWarning;
+    pbEmpty.append(pbTitle, pbMsg);
+
+    dualGrid.append(leftCard, pbEmpty);
+    stageEl.appendChild(dualGrid);
     return () => {
       disposed = true;
-      railEl.classList.remove('pv-tool-rail-wide');
+      cleanupBackdrop();
     };
   }
 
   const { project, metadata } = buildPlanProjectForSheet(state.planDoc);
-  const gkItems = buildGrundkartaItemsForSheet(
-    state.grundkartaDoc ?? null,
-    state.grundkartaLayers,
+  const cleanupBackdrop = mountStep6Backdrop(
+    stageEl,
+    project.layers,
+    gkItems,
+    state.sheetConfig.profileId,
   );
+
+  const dualGrid = document.createElement('div');
+  dualGrid.className = 'pv-dual-grid';
+
+  // Left Card: Leveranspaket & Exporter
+  const leftCard = document.createElement('section');
+  leftCard.className = 'pv-glass-card pv-step5-card';
+  leftCard.style.overflowY = 'auto';
+
   const effectiveCrs = state.crs ?? project.crs;
   const report = validateDetaljplan(
     project.layers,
@@ -807,13 +965,23 @@ export function renderStep5Leverera(
     });
   };
 
-  // 1. Readiness card
-  const readinessCard = document.createElement('section');
-  readinessCard.className = 'pv-card';
+  // Left Card Header + Readiness
+  const readinessCard = document.createElement('div');
+  readinessCard.className = 'pv-step5-actions';
   readinessCard.setAttribute('data-testid', 'step5-readiness-card');
 
   const readyHeader = document.createElement('div');
   readyHeader.className = 'pv-step5-ready-header';
+
+  const headerTitleGroup = document.createElement('div');
+  headerTitleGroup.className = 'pv-map-toolbar-group';
+  const headerTitle = document.createElement('h2');
+  headerTitle.className = 'pv-card-title';
+  headerTitle.textContent = 'Leveranspaket & Exporter';
+  const zipTag = document.createElement('span');
+  zipTag.className = 'pv-pb-badge';
+  zipTag.textContent = 'leveranspaket.zip';
+  headerTitleGroup.append(headerTitle, zipTag);
 
   const statusPill = document.createElement('div');
   statusPill.className =
@@ -828,12 +996,17 @@ export function renderStep5Leverera(
     ),
   );
 
-  const headerTitle = document.createElement('h2');
-  headerTitle.className = 'pv-card-title';
-  headerTitle.textContent = `${I18N_SV.step5.readinessHeading} — ${metadata?.plannamn ?? 'Detaljplan'}`;
-
-  readyHeader.append(headerTitle, statusPill);
+  readyHeader.append(headerTitleGroup, statusPill);
   readinessCard.appendChild(readyHeader);
+
+  if (state.feedback) {
+    const banner = document.createElement('div');
+    banner.className =
+      state.feedback.kind === 'ok' ? 'pv-banner pv-banner-ok' : 'pv-banner pv-banner-err';
+    banner.setAttribute('data-testid', 'step5-feedback');
+    banner.textContent = state.feedback.message;
+    readinessCard.appendChild(banner);
+  }
 
   const checksGrid = document.createElement('div');
   checksGrid.className = 'pv-step5-checks';
@@ -883,7 +1056,7 @@ export function renderStep5Leverera(
     fixBtn.addEventListener('click', () => callbacks.onGoToGranska());
     readinessCard.appendChild(fixBtn);
   }
-  stageWrap.appendChild(readinessCard);
+  leftCard.appendChild(readinessCard);
 
   const runExport = async (
     btn: HTMLButtonElement,
@@ -918,10 +1091,17 @@ export function renderStep5Leverera(
     primary: boolean,
     iconNode: Parameters<typeof createElement>[0],
     onClick: (btn: HTMLButtonElement) => Promise<string>,
+    small = false,
   ): HTMLButtonElement => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = primary ? 'pv-btn pv-btn-primary' : 'pv-btn';
+    btn.className = primary
+      ? small
+        ? 'pv-btn pv-btn-sm pv-btn-primary'
+        : 'pv-btn pv-btn-primary'
+      : small
+        ? 'pv-btn pv-btn-sm'
+        : 'pv-btn';
     btn.setAttribute('data-testid', testId);
     btn.append(makeIcon(iconNode), document.createTextNode(label));
     btn.addEventListener('click', () => {
@@ -930,22 +1110,18 @@ export function renderStep5Leverera(
     return btn;
   };
 
-  // 2. Export cards grid
-  const cardsGrid = document.createElement('div');
-  cardsGrid.className = 'pv-step5-grid';
-
   // Group A: GeoPackage & NGP v4.1 + DXF + Selectable ZIP Attachments
-  const cardData = document.createElement('section');
-  cardData.className = 'pv-card';
+  const groupData = document.createElement('div');
+  groupData.className = 'pv-step5-actions';
   const titleData = document.createElement('h3');
-  titleData.className = 'pv-card-title';
+  titleData.className = 'pv-panel-subheading';
   titleData.textContent = I18N_SV.step5.groupDataHeading;
   const descData = document.createElement('p');
   descData.className = 'pv-muted';
   descData.textContent =
     'Detaljplan (.gpkg) och NGP v4.1 GeoJSON exkluderar strikt illustration_*, byggratt_3d och gk_*.';
   const actionsData = document.createElement('div');
-  actionsData.className = 'pv-step5-actions';
+  actionsData.className = 'pv-export-group';
 
   const exportPlanBtn = makeActionBtn(
     'Spara detaljplan (.gpkg)',
@@ -961,6 +1137,7 @@ export function renderStep5Leverera(
       if (saved) callbacks.onPlanSaved?.(fname, bytes);
       return saved ? withDownloadNote(`Detaljplan sparad: ${fname}`) : 'Sparande avbröts.';
     },
+    true,
   );
 
   const exportGkBtn = makeActionBtn(
@@ -977,6 +1154,7 @@ export function renderStep5Leverera(
       const saved = await saveBinaryFile(bytes, fname, 'GeoPackage (.gpkg)', '.gpkg');
       return saved ? withDownloadNote(`Grundkarta sparad: ${fname}`) : 'Sparande avbröts.';
     },
+    true,
   );
   if (!state.grundkartaDoc) exportGkBtn.disabled = true;
 
@@ -994,6 +1172,7 @@ export function renderStep5Leverera(
         ? withDownloadNote(`NGP v4.1 GeoJSON exporterad (${ngp.features.length} objekt): ${fname}`)
         : 'Export avbröts.';
     },
+    true,
   );
 
   const exportDxfBtn = makeActionBtn(
@@ -1012,6 +1191,7 @@ export function renderStep5Leverera(
       const saved = await saveBinaryFile(bytes, fname, 'AutoCAD DXF (.dxf)', '.dxf');
       return saved ? withDownloadNote(`AutoCAD DXF exporterad: ${fname}`) : 'Export avbröts.';
     },
+    true,
   );
 
   const exportZipBtn = makeActionBtn(
@@ -1030,16 +1210,20 @@ export function renderStep5Leverera(
       return saved ? withDownloadNote(`Leveranspaket skapat: ${fname}`) : 'Export avbröts.';
     },
   );
+  exportZipBtn.classList.add('pv-btn-full');
 
-  actionsData.append(exportZipBtn, exportPlanBtn, exportNgpBtn, exportDxfBtn, exportGkBtn);
+  actionsData.append(exportPlanBtn, exportNgpBtn, exportDxfBtn, exportGkBtn);
 
   // Selectable ZIP attachments checklist (unchecked by default)
   const attachHeading = document.createElement('h4');
-  attachHeading.className = 'pv-panel-subheading pv-mt-md';
+  attachHeading.className = 'pv-panel-subheading';
   attachHeading.textContent = I18N_SV.step5.attachmentsHeading;
 
   const attachList = document.createElement('div');
   attachList.className = 'pv-attachment-list';
+  attachList.style.display = 'grid';
+  attachList.style.gridTemplateColumns = 'repeat(auto-fit, minmax(220px, 1fr))';
+  attachList.style.gap = '6px';
   attachList.setAttribute('data-testid', 'zip-attachments-list');
 
   const attachDefs: ReadonlyArray<{
@@ -1078,13 +1262,13 @@ export function renderStep5Leverera(
     attachList.appendChild(lbl);
   }
 
-  cardData.append(titleData, descData, actionsData, attachHeading, attachList);
+  groupData.append(exportZipBtn, attachHeading, attachList, titleData, descData, actionsData);
 
   // Group B: Plankarta, Illustrationsplan-studio (kantfri) & Sektioner
-  const cardSheets = document.createElement('section');
-  cardSheets.className = 'pv-card';
+  const groupSheets = document.createElement('div');
+  groupSheets.className = 'pv-step5-actions';
   const titleSheets = document.createElement('h3');
-  titleSheets.className = 'pv-card-title';
+  titleSheets.className = 'pv-panel-subheading';
   titleSheets.textContent = I18N_SV.step5.groupSheetsHeading;
   const descSheets = document.createElement('p');
   descSheets.className = 'pv-muted';
@@ -1092,10 +1276,10 @@ export function renderStep5Leverera(
   const illStyleLabel = getIllustrationStyle(state.illustrationStyleId).label;
   descSheets.textContent = `Bladformat: ${state.sheetConfig.pageFormat} · Kartstil: ${profileName} · Illustrationsstil: ${illStyleLabel}.`;
   const actionsSheets = document.createElement('div');
-  actionsSheets.className = 'pv-step5-actions';
+  actionsSheets.className = 'pv-export-group';
 
   const exportPlankartaPdfBtn = makeActionBtn(
-    'Exportera Plankarta (PDF)',
+    'Plankarta (PDF)',
     'export-plankarta-pdf-btn',
     false,
     FileDown,
@@ -1108,6 +1292,7 @@ export function renderStep5Leverera(
       const saved = await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
       return saved ? withDownloadNote(`Plankarta PDF exporterad: ${fname}`) : 'Export avbröts.';
     },
+    true,
   );
 
   const exportPlankartaPngBtn = makeActionBtn(
@@ -1130,10 +1315,11 @@ export function renderStep5Leverera(
       const saved = await saveBinaryFile(bytes, fname, 'PNG-bild', '.png');
       return saved ? withDownloadNote(`Plankarta PNG exporterad: ${fname}`) : 'Export avbröts.';
     },
+    true,
   );
 
   const exportIllPdfBtn = makeActionBtn(
-    'Exportera Illustrationsplan (PDF)',
+    'Illustrationsplan (PDF)',
     'export-illustration-pdf-btn',
     false,
     FileDown,
@@ -1149,6 +1335,7 @@ export function renderStep5Leverera(
       const saved = await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
       return saved ? withDownloadNote(`Illustrationsplan PDF exporterad: ${fname}`) : 'Export avbröts.';
     },
+    true,
   );
 
   const exportIllPngBtn = makeActionBtn(
@@ -1170,6 +1357,7 @@ export function renderStep5Leverera(
       const saved = await saveBinaryFile(bytes, fname, 'PNG-bild', '.png');
       return saved ? withDownloadNote(`Illustrationsplan PNG exporterad: ${fname}`) : 'Export avbröts.';
     },
+    true,
   );
 
   const exportIllStudioPdfBtn = makeActionBtn(
@@ -1193,6 +1381,7 @@ export function renderStep5Leverera(
         ? withDownloadNote(`Illustrationsplan-studio (kantfri PDF) exporterad: ${fname}`)
         : 'Export avbröts.';
     },
+    true,
   );
 
   const exportIllStudioSvgBtn = makeActionBtn(
@@ -1217,6 +1406,7 @@ export function renderStep5Leverera(
         ? withDownloadNote(`Illustrationsplan-studio (kantfri SVG) exporterad: ${fname}`)
         : 'Export avbröts.';
     },
+    true,
   );
 
   const exportIllStudioPngBtn = makeActionBtn(
@@ -1242,6 +1432,7 @@ export function renderStep5Leverera(
         ? withDownloadNote(`Illustrationsplan-studio (kantfri PNG) exporterad: ${fname}`)
         : 'Export avbröts.';
     },
+    true,
   );
 
   const getActiveSectionProfile = (): SectionProfile | null => {
@@ -1279,6 +1470,7 @@ export function renderStep5Leverera(
       const saved = await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
       return saved ? withDownloadNote(`Sektion PDF exporterad: ${fname}`) : 'Export avbröts.';
     },
+    true,
   );
 
   const exportSectionsSvgBtn = makeActionBtn(
@@ -1307,6 +1499,7 @@ export function renderStep5Leverera(
       const saved = await saveBinaryFile(new TextEncoder().encode(svg), fname, 'SVG-vektorbild', '.svg');
       return saved ? withDownloadNote(`Sektion SVG exporterad: ${fname}`) : 'Export avbröts.';
     },
+    true,
   );
 
   actionsSheets.append(
@@ -1320,23 +1513,23 @@ export function renderStep5Leverera(
     exportSectionsPdfBtn,
     exportSectionsSvgBtn,
   );
-  cardSheets.append(titleSheets, descSheets, actionsSheets);
+  groupSheets.append(titleSheets, descSheets, actionsSheets);
 
   // Group C: 3D Volymstudie, Solstudie, Nyckeltal & Samrådsvy
-  const cardStudies = document.createElement('section');
-  cardStudies.className = 'pv-card';
+  const groupStudies = document.createElement('div');
+  groupStudies.className = 'pv-step5-actions';
   const titleStudies = document.createElement('h3');
-  titleStudies.className = 'pv-card-title';
+  titleStudies.className = 'pv-panel-subheading';
   titleStudies.textContent = I18N_SV.step5.groupStudiesHeading;
   const descStudies = document.createElement('p');
   descStudies.className = 'pv-muted';
   const volStyleLabel = getVolumeStyle(state.volumeStyleId).label;
   descStudies.textContent = `Volymstil: ${volStyleLabel} · Solstudie: ${state.solstudieDates.length} datum × ${state.solstudieHours.length} klockslag.`;
   const actionsStudies = document.createElement('div');
-  actionsStudies.className = 'pv-step5-actions';
+  actionsStudies.className = 'pv-export-group';
 
   const exportVolPdfBtn = makeActionBtn(
-    'Exportera Volymstudie (PDF)',
+    'Volymstudie (PDF)',
     'export-volume-pdf-btn',
     false,
     FileDown,
@@ -1351,6 +1544,7 @@ export function renderStep5Leverera(
       const saved = await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
       return saved ? withDownloadNote(`Volymstudie PDF exporterad: ${fname}`) : 'Export avbröts.';
     },
+    true,
   );
 
   const exportVolPngBtn = makeActionBtn(
@@ -1369,6 +1563,7 @@ export function renderStep5Leverera(
       const saved = await saveBinaryFile(snap.pngBytes, fname, 'PNG-bild', '.png');
       return saved ? withDownloadNote(`Volymstudie 3D PNG exporterad: ${fname}`) : 'Export avbröts.';
     },
+    true,
   );
 
   const exportObjBtn = makeActionBtn(
@@ -1392,6 +1587,7 @@ export function renderStep5Leverera(
         ? withDownloadNote('Exporterade volymer.obj och volymer.mtl.')
         : 'Export avbröts.';
     },
+    true,
   );
 
   const exportGeo3dBtn = makeActionBtn(
@@ -1414,10 +1610,11 @@ export function renderStep5Leverera(
       const saved = await saveBinaryFile(bytes, fname, 'GeoJSON', '.geojson');
       return saved ? withDownloadNote(`3D GeoJSON exporterad: ${fname}`) : 'Export avbröts.';
     },
+    true,
   );
 
   const exportSolPdfBtn = makeActionBtn(
-    'Exportera Solstudie (PDF)',
+    'Solstudie (PDF)',
     'export-solstudie-pdf-btn',
     false,
     Sun,
@@ -1436,6 +1633,7 @@ export function renderStep5Leverera(
       const saved = await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
       return saved ? withDownloadNote(`Solstudie PDF exporterad: ${fname}`) : 'Export avbröts.';
     },
+    true,
   );
 
   const exportKfCsvBtn = makeActionBtn(
@@ -1450,6 +1648,7 @@ export function renderStep5Leverera(
       const saved = await saveBinaryFile(bytes, fname, 'CSV-tabell (.csv)', '.csv');
       return saved ? withDownloadNote(`Nyckeltal CSV exporterad: ${fname}`) : 'Export avbröts.';
     },
+    true,
   );
 
   const exportKfJsonBtn = makeActionBtn(
@@ -1464,6 +1663,7 @@ export function renderStep5Leverera(
       const saved = await saveBinaryFile(bytes, fname, 'JSON-data (.json)', '.json');
       return saved ? withDownloadNote(`Nyckeltal JSON exporterad: ${fname}`) : 'Export avbröts.';
     },
+    true,
   );
 
   const exportSamradBtn = makeActionBtn(
@@ -1493,6 +1693,7 @@ export function renderStep5Leverera(
       const saved = await saveBinaryFile(bytes, fname, 'HTML-dokument (.html)', '.html');
       return saved ? withDownloadNote(`Samrådsvy exporterad: ${fname}`) : 'Export avbröts.';
     },
+    true,
   );
 
   actionsStudies.append(
@@ -1505,32 +1706,83 @@ export function renderStep5Leverera(
     exportKfJsonBtn,
     exportSamradBtn,
   );
-  cardStudies.append(titleStudies, descStudies, actionsStudies);
+  groupStudies.append(titleStudies, descStudies, actionsStudies);
 
-  cardsGrid.append(cardData, cardSheets, cardStudies);
-  stageWrap.appendChild(cardsGrid);
+  // Leveranssammanfattning footer inside Left Card
+  const summaryFooter = document.createElement('div');
+  summaryFooter.className = 'pv-step5-actions';
+  summaryFooter.style.borderTop = 'var(--border-subtle)';
+  summaryFooter.style.paddingTop = '12px';
 
-  // 3. Planbeskrivning (BFS 2020:8 & NGP 2.0) Panel
+  const infoHead = document.createElement('h3');
+  infoHead.className = 'pv-panel-subheading';
+  infoHead.style.margin = '0';
+  infoHead.textContent = 'Leveranssammanfattning';
+  summaryFooter.appendChild(infoHead);
+
+  const metaKv = document.createElement('div');
+  metaKv.className = 'pv-kv-grid';
+  const metaPairs: ReadonlyArray<readonly [string, string]> = [
+    ['Plannamn', metadata?.plannamn ?? '—'],
+    ['Kommun / Kod', `${metadata?.kommunnamn ?? '—'} (${metadata?.kommunkod ?? '—'})`],
+    ['Diarienummer', metadata?.diarienummer ?? '—'],
+    ['Koordinatsystem', `${project.crs} / ${metadata?.crs_hojd ?? 'RH 2000'}`],
+    ['NGP-format', 'application/vnd.lm.detaljplan.v4+json'],
+    ['Katalog', metadata?.katalog_release ?? '7 (20251201)'],
+  ];
+  for (const [k, v] of metaPairs) {
+    const kEl = document.createElement('div');
+    kEl.className = 'pv-kv-key';
+    kEl.textContent = k;
+    const vEl = document.createElement('div');
+    vEl.className = 'pv-kv-val';
+    vEl.textContent = v;
+    metaKv.append(kEl, vEl);
+  }
+  summaryFooter.appendChild(metaKv);
+
+  const zipNote = document.createElement('p');
+  zipNote.className = 'pv-muted';
+  zipNote.textContent =
+    'Standardpaketet (.zip) innehåller detaljplan.gpkg, detaljplan_ngp_v4.geojson, plankarta.pdf och manifest.json (SHA-256). Valfria bilagor läggs till när du markerar dem.';
+
+  const attrEl = document.createElement('p');
+  attrEl.className = 'pv-attrib';
+  attrEl.textContent = CATALOG_ATTRIBUTION;
+  summaryFooter.append(zipNote, attrEl);
+
+  if (usesDownloadFallback()) {
+    const dlNote = document.createElement('p');
+    dlNote.className = 'pv-muted';
+    dlNote.textContent =
+      'Direkt filväljare saknas i den här webbläsaren — sparade filer sparas i mappen Hämtade filer.';
+    summaryFooter.appendChild(dlNote);
+  }
+
+  leftCard.append(groupData, groupSheets, groupStudies, summaryFooter);
+
+  // Right Card: Planbeskrivning (BFS 2020:8 & NGP 2.0)
   const pbPanel = document.createElement('section');
-  pbPanel.className = 'pv-pb-panel';
+  pbPanel.className = 'pv-glass-card pv-pb-panel';
+  pbPanel.style.overflowY = 'auto';
   pbPanel.setAttribute('data-testid', 'pb-panel');
 
   const pbSv = I18N_SV.step5.planbeskrivning;
   const pbHeader = document.createElement('div');
-  const pbTitle = document.createElement('h3');
+  const pbTitle = document.createElement('h2');
   pbTitle.className = 'pv-card-title';
-  pbTitle.textContent = pbSv.heading;
+  pbTitle.textContent = 'Digital Planbeskrivning (BFS 2020:8)';
   const pbIntro = document.createElement('p');
   pbIntro.className = 'pv-muted';
   pbIntro.textContent = pbSv.intro;
   pbHeader.append(pbTitle, pbIntro);
 
-  // Top action row: upload .docx, create draft, offline autotag
+  // Top action row: create draft, upload .docx, offline autotag
   const pbActions = document.createElement('div');
-  pbActions.className = 'pv-controls-inline';
+  pbActions.className = 'pv-export-group';
 
   const uploadLabel = document.createElement('label');
-  uploadLabel.className = 'pv-btn';
+  uploadLabel.className = 'pv-btn pv-btn-sm';
   uploadLabel.append(makeIcon(Upload), document.createTextNode(pbSv.uploadDocxBtn));
   const uploadInput = document.createElement('input');
   uploadInput.type = 'file';
@@ -1546,24 +1798,28 @@ export function renderStep5Leverera(
 
   const createDraftBtn = document.createElement('button');
   createDraftBtn.type = 'button';
-  createDraftBtn.className = 'pv-btn pv-btn-primary';
+  createDraftBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
   createDraftBtn.setAttribute('data-testid', 'pb-create-draft-btn');
   createDraftBtn.append(makeIcon(FileText), document.createTextNode(pbSv.createDraftBtn));
 
   const offlineTagBtn = document.createElement('button');
   offlineTagBtn.type = 'button';
-  offlineTagBtn.className = 'pv-btn';
+  offlineTagBtn.className = 'pv-btn pv-btn-sm';
   offlineTagBtn.setAttribute('data-testid', 'pb-offline-tag-btn');
   offlineTagBtn.append(makeIcon(CheckCircle2), document.createTextNode(pbSv.runOfflineTaggingBtn));
 
-  pbActions.append(uploadLabel, createDraftBtn, offlineTagBtn);
+  pbActions.append(createDraftBtn, uploadLabel, offlineTagBtn);
 
-  // Optional session-only AI box
-  const aiBox = document.createElement('div');
+  // Optional session-only AI box (collapsible <details open> so inputs are immediately accessible)
+  const aiBox = document.createElement('details');
   aiBox.className = 'pv-pb-ai-box';
-  const aiTitle = document.createElement('strong');
+  aiBox.open = true;
+  const aiTitle = document.createElement('summary');
+  aiTitle.style.cursor = 'pointer';
+  aiTitle.style.fontWeight = '700';
   aiTitle.textContent = pbSv.aiHeading;
   const aiNotice = document.createElement('p');
+  aiNotice.style.margin = '6px 0 0';
   aiNotice.textContent = pbSv.aiSessionNotice;
 
   const aiFields = document.createElement('div');
@@ -1613,7 +1869,7 @@ export function renderStep5Leverera(
 
   const aiTagBtn = document.createElement('button');
   aiTagBtn.type = 'button';
-  aiTagBtn.className = 'pv-btn';
+  aiTagBtn.className = 'pv-btn pv-btn-sm';
   aiTagBtn.setAttribute('data-testid', 'pb-ai-tag-btn');
   aiTagBtn.append(makeIcon(Sparkles), document.createTextNode(pbSv.runAiTaggingBtn));
 
@@ -1621,10 +1877,12 @@ export function renderStep5Leverera(
   aiBox.append(aiTitle, aiNotice, aiFields);
 
   // Dynamic body container inside pbPanel
+  const pbReadinessHost = document.createElement('div');
   const pbDynamic = document.createElement('div');
   pbDynamic.className = 'pv-step5-actions';
 
   const renderPbDynamic = (): void => {
+    pbReadinessHost.replaceChildren();
     pbDynamic.replaceChildren();
     const pb = currentPbState;
     offlineTagBtn.disabled = !pb || pb.sections.length === 0;
@@ -1699,7 +1957,7 @@ export function renderStep5Leverera(
         readyBox.appendChild(pMeta);
       }
     }
-    pbDynamic.appendChild(readyBox);
+    pbReadinessHost.appendChild(readyBox);
 
     // Sections list
     if (pb && pb.sections.length > 0) {
@@ -1929,12 +2187,12 @@ export function renderStep5Leverera(
 
     // Export buttons for Planbeskrivning & NGP 2.0
     const pbExportsRow = document.createElement('div');
-    pbExportsRow.className = 'pv-controls-inline';
+    pbExportsRow.className = 'pv-export-group';
 
     const expTaggedDocxBtn = makeActionBtn(
       pbSv.exportTaggedDocxBtn,
       'pb-export-tagged-docx-btn',
-      false,
+      true,
       FileDown,
       async () => {
         if (!currentPbState || currentPbState.sections.length === 0) {
@@ -1954,6 +2212,7 @@ export function renderStep5Leverera(
         );
         return saved ? withDownloadNote(`Taggad planbeskrivning exporterad: ${fname}`) : 'Export avbröts.';
       },
+      true,
     );
 
     const expNgpV2Btn = makeActionBtn(
@@ -1975,6 +2234,7 @@ export function renderStep5Leverera(
         const saved = await saveBinaryFile(bytes, fname, 'NGP Planbeskrivning 2.0 (.json)', '.json');
         return saved ? withDownloadNote(`Exporterade ${fname}`) : 'Export avbröts.';
       },
+      true,
     );
 
     const expCrossMdBtn = makeActionBtn(
@@ -2002,6 +2262,7 @@ export function renderStep5Leverera(
         );
         return saved ? withDownloadNote(`Exporterade ${fname}`) : 'Export avbröts.';
       },
+      true,
     );
 
     const expCrossJsonBtn = makeActionBtn(
@@ -2028,6 +2289,7 @@ export function renderStep5Leverera(
         );
         return saved ? withDownloadNote(`Exporterade ${fname}`) : 'Export avbröts.';
       },
+      true,
     );
 
     const expNgpManifestBtn = makeActionBtn(
@@ -2089,6 +2351,7 @@ export function renderStep5Leverera(
         );
         return saved ? withDownloadNote(`Exporterade ${fname}`) : 'Export avbröts.';
       },
+      true,
     );
 
     if (!pb || pb.sections.length === 0) {
@@ -2244,65 +2507,14 @@ export function renderStep5Leverera(
   });
 
   renderPbDynamic();
-  pbPanel.append(pbHeader, pbActions, aiBox, pbDynamic);
-  stageWrap.appendChild(pbPanel);
+  pbPanel.append(pbHeader, pbReadinessHost, pbActions, pbDynamic, aiBox);
 
-  if (usesDownloadFallback()) {
-    const dlNote = document.createElement('p');
-    dlNote.className = 'pv-muted';
-    dlNote.textContent =
-      'Direkt filväljare saknas i den här webbläsaren — sparade filer sparas i mappen Hämtade filer.';
-    stageWrap.appendChild(dlNote);
-  }
-  stageEl.appendChild(stageWrap);
-
-  // Right Panel: Plan metadata & delivery checklist
-  const infoSec = document.createElement('section');
-  infoSec.className = 'pv-panel-section';
-  const infoHead = document.createElement('h3');
-  infoHead.className = 'pv-panel-heading';
-  infoHead.textContent = 'Leveranssammanfattning';
-  infoSec.appendChild(infoHead);
-
-  const metaTbl = document.createElement('table');
-  metaTbl.className = 'pv-table';
-  const metaBody = document.createElement('tbody');
-  const metaPairs: ReadonlyArray<readonly [string, string]> = [
-    ['Plannamn', metadata?.plannamn ?? '—'],
-    ['Kommunkod', metadata?.kommunkod ?? '—'],
-    ['Kommun', metadata?.kommunnamn ?? '—'],
-    ['Diarienummer', metadata?.diarienummer ?? '—'],
-    ['Koordinatsystem', `${project.crs} / ${metadata?.crs_hojd ?? 'RH 2000'}`],
-    ['NGP-format', 'application/vnd.lm.detaljplan.v4+json'],
-    ['Katalog', metadata?.katalog_release ?? '7 (20251201)'],
-  ];
-  for (const [k, v] of metaPairs) {
-    const tr = document.createElement('tr');
-    const tdK = document.createElement('th');
-    tdK.scope = 'row';
-    tdK.textContent = k;
-    const tdV = document.createElement('td');
-    tdV.textContent = v;
-    tr.append(tdK, tdV);
-    metaBody.appendChild(tr);
-  }
-  metaTbl.appendChild(metaBody);
-  infoSec.appendChild(metaTbl);
-
-  const zipNote = document.createElement('p');
-  zipNote.className = 'pv-muted';
-  zipNote.textContent =
-    'Standardpaketet (.zip) innehåller detaljplan.gpkg, detaljplan_ngp_v4.geojson, plankarta.pdf och manifest.json (SHA-256). Valfria bilagor läggs till när du markerar dem.';
-
-  const attrEl = document.createElement('p');
-  attrEl.className = 'pv-muted';
-  attrEl.textContent = CATALOG_ATTRIBUTION;
-
-  infoSec.append(zipNote, attrEl);
-  panelEl.append(infoSec);
+  dualGrid.append(leftCard, pbPanel);
+  stageEl.appendChild(dualGrid);
 
   return () => {
     disposed = true;
+    cleanupBackdrop();
     railEl.classList.remove('pv-tool-rail-wide');
   };
 }

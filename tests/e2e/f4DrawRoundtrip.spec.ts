@@ -199,12 +199,12 @@ test('F4 offline Edge E2E: new plan -> draw plangräns -> Fyll yta B & GATA -> h
     testInfo.annotations.push({ type: 'skip-qgis', description: 'QGIS Python saknas' });
   }
 
-  // 11. Reload dist/plankan.html offline, reopen the saved .gpkg, and assert everything remains intact
+  // 11. Reload dist/plankan.html offline, reopen the saved .gpkg via Startvy, and assert everything remains intact
   await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
   await page.evaluate(() => document.fonts.ready);
 
   const fileChooserPromise = page.waitForEvent('filechooser');
-  await page.locator('[data-testid="open-gpkg-btn"]').click();
+  await page.locator('[data-testid="start-open-gpkg-btn"]').click();
   const fileChooser = await fileChooserPromise;
   await fileChooser.setFiles(savedGpkgPath);
 

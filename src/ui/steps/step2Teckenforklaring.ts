@@ -1,14 +1,9 @@
 import {
   ArrowRight,
-  CheckSquare,
   createElement,
   FilePlus2,
-  Layers,
-  ListChecks,
-  Pencil,
   Plus,
   Search,
-  ShieldAlert,
   X,
 } from 'lucide';
 import {
@@ -43,6 +38,7 @@ import {
 } from '../legend/planLegend';
 import { isAdminCatalogEntry } from '../panels/provisionPanel';
 import { setElementTooltip } from '../tooltip';
+import { createArchitecturalGroundBackdropSvg } from './step1Underlag';
 
 /**
  * Katalogens formuleringar kan innehålla platshållare som «[användning:text]».
@@ -56,7 +52,8 @@ function displayFormulering(f: string): string {
   return trimmed.replace(/\[([^:\]]+):[^\]]*\]/g, '‹$1›');
 }
 
-export type CatalogFilterKind = 'all' | 'anvandning' | 'egenskap' | 'admin';
+export type CatalogFilterKind = 'all' | 'anvandning' | 'egenskap' | 'linje' | 'punkt' | 'admin';
+type ProvisionGroupKind = 'anvandning' | 'egenskap' | 'admin';
 
 export interface Step2LegendBrowserUiState {
   filterKind: CatalogFilterKind;
@@ -148,25 +145,15 @@ function makeIcon(iconNode: Parameters<typeof createElement>[0], size = 16): SVG
   return el;
 }
 
-function classifyFilterKind(entry: ProvisionEntry): Exclude<CatalogFilterKind, 'all'> {
+function classifyFilterKind(entry: ProvisionEntry): ProvisionGroupKind {
   if (isAdminCatalogEntry(entry)) return 'admin';
   if (entry.bestammelsetyp === 'Användningsbestämmelse') return 'anvandning';
   return 'egenskap';
 }
 
-function geometryBadgeLabel(entry: ProvisionEntry): string {
-  const layer = classifyEntryTargetLayer(entry);
-  if (layer === 'administrativ_bestammelse') {
-    return (entry.geometrityp ?? '').toLowerCase().includes('yta') ? 'Admin (yta)' : 'Hela planen';
-  }
-  if (layer === 'egenskapslinje') return 'Linje';
-  if (layer === 'egenskapspunkt') return 'Punkt';
-  return 'Yta';
-}
-
 function sortCategories(
   cats: string[],
-  kind: Exclude<CatalogFilterKind, 'all'>,
+  kind: ProvisionGroupKind,
 ): string[] {
   if (kind === 'anvandning') {
     const order = ['Kvartersmark', 'Allmän plats', 'Vattenområde'];
@@ -206,9 +193,19 @@ const CANONICAL_BEGRANSNING_CODE_ORDER: Readonly<Record<string, number>> = {
   DP_KM_Eg_BegransningAvMarkensUtnyttjande_EjByggnadsverk_EjByggnadsverkPrickmark: 3,
 };
 
+function geometryBadgeLabel(entry: ProvisionEntry): string {
+  const layer = classifyEntryTargetLayer(entry);
+  if (layer === 'administrativ_bestammelse') {
+    return (entry.geometrityp ?? '').toLowerCase().includes('yta') ? 'Admin (yta)' : 'Hela planen';
+  }
+  if (layer === 'egenskapslinje') return 'Linje';
+  if (layer === 'egenskapspunkt') return 'Punkt';
+  return 'Yta';
+}
+
 function sortEntriesInGroup(
   entries: ProvisionEntry[],
-  kind: Exclude<CatalogFilterKind, 'all'>,
+  kind: ProvisionGroupKind,
   catalog: BoverketCatalog,
 ): ProvisionEntry[] {
   const paramRank = (e: ProvisionEntry): number => {
@@ -271,27 +268,17 @@ export function renderStep2Teckenforklaring(
     : createDefaultExtraLayerToggles();
   let destroyed = false;
 
-  // Left tool rail: quick filter shortcuts & "Rita på kartan" button
+  // Leave railEl and panelEl empty so Steg 2 renders two balanced pearl-glass cards in .pv-dual-grid
   railEl.replaceChildren();
-  const makeRailBtn = (
-    label: string,
-    iconNode: Parameters<typeof createElement>[0],
-    onClick: () => void,
-    isActive = false,
-  ): HTMLButtonElement => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = isActive ? 'pv-rail-badge is-active' : 'pv-rail-badge';
-    setElementTooltip(b, { title: label, side: 'right' });
-    b.setAttribute('aria-label', label);
-    b.appendChild(makeIcon(iconNode, 18));
-    b.addEventListener('click', onClick);
-    return b;
-  };
+  panelEl.replaceChildren();
 
-  // Stage container
+  const backdrop = createArchitecturalGroundBackdropSvg('pv-step2-backdrop');
+  const dualGrid = document.createElement('div');
+  dualGrid.className = 'pv-dual-grid';
+
+  // Left floating glass card: Catalog Browser
   const browser = document.createElement('div');
-  browser.className = 'pv-legend-browser';
+  browser.className = 'pv-glass-card pv-legend-browser';
   browser.setAttribute('data-testid', 'legend-catalog-browser');
 
   const toolbar = document.createElement('div');
@@ -303,11 +290,11 @@ export function renderStep2Teckenforklaring(
   const headingWrap = document.createElement('div');
   const h1 = document.createElement('h1');
   h1.className = 'pv-legend-heading';
-  h1.textContent = 'Välj planbestämmelser till teckenförklaringen';
+  h1.textContent = 'Boverkets planbestämmelsekatalog';
   const sub = document.createElement('p');
   sub.className = 'pv-muted';
   sub.textContent =
-    'Välj de användnings-, egenskaps- och administrativa bestämmelser som ska ingå i detaljplanen. Teckenförklaringen byggs till höger och blir din ritpalett i nästa steg.';
+    'Välj bestämmelser till planens teckenförklaring och din ritpalett.';
   headingWrap.append(h1, sub);
 
   const searchWrap = document.createElement('div');
@@ -317,7 +304,7 @@ export function renderStep2Teckenforklaring(
   searchInput.type = 'text';
   searchInput.className = 'pv-input';
   searchInput.value = searchQuery;
-  searchInput.placeholder = 'Sök i alla 671 aktiva bestämmelser (t.ex. bostäder, nockhöjd, buller, prick)…';
+  searchInput.placeholder = 'Sök i alla 671 aktiva bestämmelser (t.ex. bostäder, nockhöjd, prick)…';
   searchInput.setAttribute('data-testid', 'legend-catalog-search');
   searchWrap.appendChild(searchInput);
 
@@ -329,10 +316,12 @@ export function renderStep2Teckenforklaring(
 
   const filterButtons = new Map<CatalogFilterKind, HTMLButtonElement>();
   const FILTER_SPECS: ReadonlyArray<readonly [CatalogFilterKind, string, string]> = [
-    ['all', 'Alla kategorier', 'legend-filter-all'],
+    ['all', 'Alla', 'legend-filter-all'],
     ['anvandning', 'Användning', 'legend-filter-anvandning'],
-    ['egenskap', 'Egenskapsbestämmelser', 'legend-filter-egenskap'],
-    ['admin', 'Administrativa', 'legend-filter-admin'],
+    ['egenskap', 'Egenskap', 'legend-filter-egenskap'],
+    ['linje', 'Linje', 'legend-filter-linje'],
+    ['punkt', 'Punkt', 'legend-filter-punkt'],
+    ['admin', 'Adm.', 'legend-filter-admin'],
   ];
 
   const listWrap = document.createElement('div');
@@ -342,16 +331,6 @@ export function renderStep2Teckenforklaring(
   attrib.className = 'pv-attrib pv-legend-attrib';
   attrib.textContent = CATALOG_ATTRIBUTION;
 
-  const syncRail = (): void => {
-    railEl.replaceChildren(
-      makeRailBtn('Alla kategorier', ListChecks, () => setFilter('all'), filterKind === 'all'),
-      makeRailBtn('Användningsbestämmelser', Layers, () => setFilter('anvandning'), filterKind === 'anvandning'),
-      makeRailBtn('Egenskapsbestämmelser', CheckSquare, () => setFilter('egenskap'), filterKind === 'egenskap'),
-      makeRailBtn('Administrativa bestämmelser', ShieldAlert, () => setFilter('admin'), filterKind === 'admin'),
-      makeRailBtn('Rita på kartan →', Pencil, () => callbacks.onGoToRita()),
-    );
-  };
-
   const setFilter = (kind: CatalogFilterKind): void => {
     filterKind = kind;
     uiState.filterKind = kind;
@@ -360,7 +339,6 @@ export function renderStep2Teckenforklaring(
       btn.classList.toggle('is-active', k === kind);
       btn.setAttribute('aria-selected', String(k === kind));
     }
-    syncRail();
     renderCatalogList();
     listWrap.scrollTop = 0;
   };
@@ -380,7 +358,18 @@ export function renderStep2Teckenforklaring(
 
   toolbar.append(toolTop, filterBar);
   browser.append(toolbar, listWrap, attrib);
-  stageEl.replaceChildren(browser);
+
+  // Right floating glass card: Planens teckenförklaring
+  const rightCard = document.createElement('div');
+  rightCard.className = 'pv-glass-card';
+
+  const legendPanel = document.createElement('div');
+  legendPanel.className = 'pv-legend-preview';
+  legendPanel.setAttribute('data-testid', 'plan-legend-panel');
+  rightCard.appendChild(legendPanel);
+
+  dualGrid.append(browser, rightCard);
+  stageEl.replaceChildren(backdrop, dualGrid);
 
   const renderParamForm = (rowEl: HTMLElement, entry: ProvisionEntry): void => {
     const specs = catalog.extractPlaceholders(entry);
@@ -541,7 +530,24 @@ export function renderStep2Teckenforklaring(
 
     const filtered = allEntries.filter((e) => {
       const kind = classifyFilterKind(e);
-      if (filterKind !== 'all' && kind !== filterKind) return false;
+      const targetLayer = classifyEntryTargetLayer(e);
+      if (filterKind === 'linje') {
+        if (
+          targetLayer !== 'egenskapslinje' &&
+          (e.geometrityp ?? '').toLowerCase() !== 'linje'
+        ) {
+          return false;
+        }
+      } else if (filterKind === 'punkt') {
+        if (
+          targetLayer !== 'egenskapspunkt' &&
+          (e.geometrityp ?? '').toLowerCase() !== 'punkt'
+        ) {
+          return false;
+        }
+      } else if (filterKind !== 'all' && kind !== filterKind) {
+        return false;
+      }
       if (!q) return true;
       return (
         e.beteckning.toLowerCase().includes(q) ||
@@ -561,7 +567,7 @@ export function renderStep2Teckenforklaring(
       return;
     }
 
-    const byKind: Record<Exclude<CatalogFilterKind, 'all'>, Map<string, ProvisionEntry[]>> = {
+    const byKind: Record<ProvisionGroupKind, Map<string, ProvisionEntry[]>> = {
       anvandning: new Map(),
       egenskap: new Map(),
       admin: new Map(),
@@ -578,7 +584,7 @@ export function renderStep2Teckenforklaring(
       else byKind[k].set(groupName, [e]);
     }
 
-    const sectionsOrder: ReadonlyArray<readonly [Exclude<CatalogFilterKind, 'all'>, string]> = [
+    const sectionsOrder: ReadonlyArray<readonly [ProvisionGroupKind, string]> = [
       ['anvandning', 'Användningsbestämmelser'],
       ['egenskap', 'Egenskapsbestämmelser'],
       ['admin', 'Administrativa bestämmelser'],
@@ -725,11 +731,10 @@ export function renderStep2Teckenforklaring(
   listWrap.addEventListener('scroll', onListScroll);
 
   const onPanelScroll = (): void => {
-    uiState.panelScrollTop = panelEl.scrollTop;
+    uiState.panelScrollTop = legendPanel.scrollTop;
   };
-  panelEl.addEventListener('scroll', onPanelScroll);
+  legendPanel.addEventListener('scroll', onPanelScroll);
 
-  syncRail();
   renderCatalogList();
 
   // Right panel: Live "Planens teckenförklaring" with inline click-to-edit
@@ -970,12 +975,8 @@ export function renderStep2Teckenforklaring(
   };
 
   const renderPreviewPanel = (): void => {
-    const savedScroll = panelEl.scrollTop || uiState.panelScrollTop;
-    panelEl.replaceChildren();
-    panelEl.setAttribute('data-testid', 'plan-legend-panel');
-
-    const panelWrap = document.createElement('div');
-    panelWrap.className = 'pv-legend-preview';
+    const savedScroll = legendPanel.scrollTop || uiState.panelScrollTop;
+    legendPanel.replaceChildren();
 
     const topCta = document.createElement('div');
     topCta.className = 'pv-legend-preview-top';
@@ -992,7 +993,7 @@ export function renderStep2Teckenforklaring(
     goDrawBtn.addEventListener('click', () => callbacks.onGoToRita());
 
     topCta.append(panelTitle, goDrawBtn);
-    panelWrap.appendChild(topCta);
+    legendPanel.appendChild(topCta);
 
     if (state.feedback) {
       const banner = document.createElement('div');
@@ -1000,7 +1001,7 @@ export function renderStep2Teckenforklaring(
         state.feedback.kind === 'ok' ? 'pv-banner pv-banner-ok' : 'pv-banner pv-banner-err';
       banner.setAttribute('role', state.feedback.kind === 'err' ? 'alert' : 'status');
       banner.textContent = state.feedback.message;
-      panelWrap.appendChild(banner);
+      legendPanel.appendChild(banner);
     }
 
     if (!state.hasPlan) {
@@ -1016,7 +1017,7 @@ export function renderStep2Teckenforklaring(
       newBtn.append(makeIcon(FilePlus2, 14), document.createTextNode('Ny plan'));
       newBtn.addEventListener('click', () => callbacks.onCreateNewPlan());
       noPlanBox.append(p, newBtn);
-      panelWrap.appendChild(noPlanBox);
+      legendPanel.appendChild(noPlanBox);
     }
 
     if (state.planLegend.length === 0) {
@@ -1033,7 +1034,7 @@ export function renderStep2Teckenforklaring(
       starterBtn.textContent = 'Lägg till vanliga (B, C, GATA, PARK, NATUR, Prickmark, Korsmark)';
       starterBtn.addEventListener('click', () => callbacks.onAddStarterLegend());
       emptyBox.append(p, starterBtn);
-      panelWrap.appendChild(emptyBox);
+      legendPanel.appendChild(emptyBox);
     }
 
     // BFS Section 1: Gränsbeteckningar (always included)
@@ -1055,7 +1056,7 @@ export function renderStep2Teckenforklaring(
       row.append(renderBoundarySwatchSvg(kind), t);
       boundarySec.appendChild(row);
     }
-    panelWrap.appendChild(boundarySec);
+    legendPanel.appendChild(boundarySec);
 
     // Optional extra boundaries & illustration layers (persisted in draftStore & passed to Step 3 / Step 5)
     const extraSec = document.createElement('section');
@@ -1065,6 +1066,9 @@ export function renderStep2Teckenforklaring(
     eh.className = 'pv-panel-subheading';
     eh.textContent = I18N_SV.step2.extraLayersHeading;
     extraSec.appendChild(eh);
+
+    const extraGrid = document.createElement('div');
+    extraGrid.className = 'pv-legend-extra-grid';
 
     const extraSpecs: ReadonlyArray<{
       readonly key: keyof ExtraLayerToggles;
@@ -1114,9 +1118,10 @@ export function renderStep2Teckenforklaring(
       const lblSpan = document.createElement('span');
       lblSpan.textContent = spec.label;
       row.append(cb, renderBoundarySwatchSvg(spec.swatch), lblSpan);
-      extraSec.appendChild(row);
+      extraGrid.appendChild(row);
     }
-    panelWrap.appendChild(extraSec);
+    extraSec.appendChild(extraGrid);
+    legendPanel.appendChild(extraSec);
 
     const addPreviewSection = (heading: string, items: readonly PlanLegendItem[]): void => {
       if (items.length === 0) return;
@@ -1205,15 +1210,15 @@ export function renderStep2Teckenforklaring(
         sec.appendChild(card);
       }
 
-      panelWrap.appendChild(sec);
+      legendPanel.appendChild(sec);
     };
 
     addPreviewSection(
-      'Användning av mark och vatten',
+      'ANVÄNDNING',
       state.planLegend.filter((i) => i.targetLayer === 'anvandningsomrade'),
     );
     addPreviewSection(
-      'Egenskapsbestämmelser',
+      'EGENSKAPER',
       state.planLegend.filter(
         (i) =>
           i.targetLayer === 'egenskapsomrade' ||
@@ -1222,17 +1227,16 @@ export function renderStep2Teckenforklaring(
       ),
     );
     addPreviewSection(
-      'Administrativa bestämmelser',
+      'ADMINISTRATIVA',
       state.planLegend.filter((i) => i.targetLayer === 'administrativ_bestammelse'),
     );
 
     const panelAttrib = document.createElement('p');
     panelAttrib.className = 'pv-attrib pv-mt-md';
     panelAttrib.textContent = CATALOG_ATTRIBUTION;
-    panelWrap.appendChild(panelAttrib);
+    legendPanel.appendChild(panelAttrib);
 
-    panelEl.appendChild(panelWrap);
-    panelEl.scrollTop = savedScroll;
+    legendPanel.scrollTop = savedScroll;
   };
 
   renderPreviewPanel();
@@ -1241,13 +1245,13 @@ export function renderStep2Teckenforklaring(
     window.requestAnimationFrame(() => {
       if (destroyed) return;
       if (uiState.listScrollTop > 0) listWrap.scrollTop = uiState.listScrollTop;
-      if (uiState.panelScrollTop > 0) panelEl.scrollTop = uiState.panelScrollTop;
+      if (uiState.panelScrollTop > 0) legendPanel.scrollTop = uiState.panelScrollTop;
     });
   }
 
   return () => {
     destroyed = true;
     listWrap.removeEventListener('scroll', onListScroll);
-    panelEl.removeEventListener('scroll', onPanelScroll);
+    legendPanel.removeEventListener('scroll', onPanelScroll);
   };
 }

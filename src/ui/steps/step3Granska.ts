@@ -37,6 +37,7 @@ import { getCachedEngineFeaturesForGpkgLayer, type GpkgDocument } from '../../io
 import { CanvasBackend } from '../../render/canvasBackend';
 import {
   computePlanBounds,
+  computeRobustGrundkartaBounds,
   renderMapToPainter,
   type CadOverlayInput,
   type GrundkartaLayerRenderItem,
@@ -250,35 +251,131 @@ export function renderStep3Granska(
     'gk_hojdkurvor',
   );
 
-  // Left quick rail
-  const revalidateBtn = document.createElement('button');
-  revalidateBtn.type = 'button';
-  revalidateBtn.className = 'pv-rail-badge';
-  setElementTooltip(revalidateBtn, { title: 'Kör granskning igen', side: 'right' });
-  revalidateBtn.setAttribute('aria-label', 'Kör granskning igen');
-  revalidateBtn.appendChild(makeIcon(RefreshCw, 18));
-  revalidateBtn.addEventListener('click', () => callbacks.onRevalidate());
+  let rafId = 0;
+  let bgRafId = 0;
+  let destroyed = false;
 
-  const editBtn = document.createElement('button');
-  editBtn.type = 'button';
-  editBtn.className = 'pv-rail-badge';
-  setElementTooltip(editBtn, { title: 'Åtgärda i Rita plan', side: 'right' });
-  editBtn.setAttribute('aria-label', 'Åtgärda i Rita plan');
-  editBtn.appendChild(makeIcon(PenTool, 18));
-  editBtn.addEventListener('click', () => callbacks.onOpenInEditor(localFocused));
+  // 1. Full-bleed background plan canvas (non-interactive, auto-framed shifted right)
+  const bgWrap = document.createElement('div');
+  bgWrap.className = 'pv-granska-bg';
+  bgWrap.setAttribute('aria-hidden', 'true');
+  const bgCanvas = document.createElement('canvas');
+  bgCanvas.className = 'pv-map-canvas';
+  bgCanvas.setAttribute('data-testid', 'granska-bg-map-canvas');
+  bgWrap.appendChild(bgCanvas);
+  stageEl.appendChild(bgWrap);
 
-  railEl.append(revalidateBtn, editBtn);
+  const drawBackgroundMap = (): void => {
+    if (destroyed) return;
+    const rect = bgWrap.getBoundingClientRect();
+    const cssW = Math.max(320, Math.round(rect.width || window.innerWidth || 1200));
+    const cssH = Math.max(240, Math.round(rect.height || window.innerHeight || 800));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const targetW = Math.round(cssW * dpr);
+    const targetH = Math.round(cssH * dpr);
+    if (bgCanvas.width !== targetW || bgCanvas.height !== targetH) {
+      bgCanvas.width = targetW;
+      bgCanvas.height = targetH;
+    }
+    const ctx = bgCanvas.getContext('2d');
+    if (!ctx) return;
 
-  // Center stage: Traffic Light + Issues list
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#F8F9FA';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.restore();
+
+    const wMm = cssW / CSS_PX_PER_MM;
+    const hMm = cssH / CSS_PX_PER_MM;
+    const planBounds = computePlanBounds(activeLayers);
+    const gkBounds =
+      !planBounds && state.grundkartaLayers.length > 0
+        ? computeRobustGrundkartaBounds(state.grundkartaLayers)?.bounds ?? null
+        : null;
+    const bounds = planBounds ?? gkBounds;
+
+    let planCx = state.viewCenter.e;
+    let planCy = state.viewCenter.n;
+    let bgScale = state.scaleDenominator;
+    let shiftRightMm = 0;
+    let shiftUpMm = 0;
+
+    if (bounds) {
+      planCx = 0.5 * (bounds[0] + bounds[2]);
+      planCy = 0.5 * (bounds[1] + bounds[3]);
+      const spanE = Math.max(20, bounds[2] - bounds[0]);
+      const spanN = Math.max(20, bounds[3] - bounds[1]);
+
+      if (cssW >= 900) {
+        // Open region between left review card (left: 16..min(640, 50vw))
+        // and bottom-right Kontrollsammanfattning card (right: 16..306px)
+        const openLeftPx = Math.min(640, cssW * 0.5) + 28;
+        const openRightPx = Math.max(openLeftPx + 180, cssW - 318);
+        const openTopPx = 88;
+        const openBottomPx = Math.max(openTopPx + 180, cssH * 0.64);
+        const openWMm = Math.max(40, (openRightPx - openLeftPx) / CSS_PX_PER_MM);
+        const openHMm = Math.max(40, (openBottomPx - openTopPx) / CSS_PX_PER_MM);
+        const rawScale = Math.max(spanE / (openWMm * 0.84), spanN / (openHMm * 0.84)) * 1000.0;
+        bgScale = Math.max(200, rawScale);
+        const targetCenterX = 0.5 * (openLeftPx + openRightPx);
+        const targetCenterY = 0.5 * (openTopPx + openBottomPx);
+        shiftRightMm = (targetCenterX - cssW * 0.5) / CSS_PX_PER_MM;
+        shiftUpMm = (cssH * 0.5 - targetCenterY) / CSS_PX_PER_MM;
+      } else {
+        bgScale = chooseBestScale(spanE, spanN, wMm * 0.78, hMm * 0.68);
+      }
+    }
+
+    const worldMetersPerMm = Math.max(1, bgScale) / 1000.0;
+
+    const vp: MapViewport = {
+      boxMm: [0, 0, wMm, hMm],
+      centerE: planCx - shiftRightMm * worldMetersPerMm,
+      centerN: planCy - shiftUpMm * worldMetersPerMm,
+      scale: bgScale,
+      originE: state.viewOrigin.e,
+      originN: state.viewOrigin.n,
+      fs: 0.95,
+    };
+
+    const painter = new CanvasBackend(ctx, CSS_PX_PER_MM * dpr);
+    renderMapToPainter(
+      painter,
+      {
+        planLayers: activeLayers,
+        grundkartaLayers: state.grundkartaLayers,
+        profileId: state.profileId ?? NEUTRAL_PROFILE_ID,
+        showGrid: false,
+        showGridLabels: false,
+        showPlanLabels: true,
+        showGrundkartaLabels: false,
+        skipBackground: true,
+        labelPositions: state.labelPositions,
+        cadOverlay: overlayForIssue(activeLayers, localFocused),
+      },
+      vp,
+    );
+  };
+
+  const scheduleBackgroundMap = (): void => {
+    if (bgRafId !== 0) return;
+    bgRafId = window.requestAnimationFrame(() => {
+      bgRafId = 0;
+      drawBackgroundMap();
+    });
+  };
+
+  // 2. Left-center floating pearl-glass card: Review + Key Figures & Affected Properties
   const card = document.createElement('section');
-  card.className = 'pv-card';
+  card.className = 'pv-granska-card pv-glass-card';
 
   const headerRow = document.createElement('div');
   headerRow.className = 'pv-granska-header';
 
   const title = document.createElement('h2');
   title.className = 'pv-card-title';
-  title.textContent = I18N_SV.step3.title;
+  title.textContent = 'Granskning, Nyckeltal & Berörda fastigheter';
 
   const actions = document.createElement('div');
   actions.className = 'pv-btn-row';
@@ -287,7 +384,11 @@ export function renderStep3Granska(
   autoRepairBtn.type = 'button';
   autoRepairBtn.className = 'pv-btn pv-btn-sm';
   autoRepairBtn.setAttribute('data-testid', 'granska-auto-repair-btn');
-  autoRepairBtn.title = I18N_SV.step3.autoRepairTooltip;
+  setElementTooltip(autoRepairBtn, {
+    title: I18N_SV.step3.autoRepairBtn,
+    desc: I18N_SV.step3.autoRepairTooltip,
+    side: 'bottom',
+  });
   autoRepairBtn.disabled =
     activeLayers.planomrade.length === 0 && activeLayers.anvandningsomrade.length === 0;
   autoRepairBtn.append(makeIcon(Wrench, 14), document.createTextNode(I18N_SV.step3.autoRepairBtn));
@@ -302,14 +403,14 @@ export function renderStep3Granska(
   const toBladBtn = document.createElement('button');
   toBladBtn.type = 'button';
   toBladBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
-  toBladBtn.textContent = 'Gå till 5. Blad & PDF →';
+  toBladBtn.textContent = 'Gå till Blad →';
   toBladBtn.addEventListener('click', () => callbacks.onGoToBlad());
 
   actions.append(autoRepairBtn, recheckBtn, toBladBtn);
   headerRow.append(title, actions);
   card.appendChild(headerRow);
 
-  // Repair / step feedback banner inside stage card
+  // Repair / step feedback banner inside card
   const repairSummaryEl = document.createElement('div');
   repairSummaryEl.setAttribute('data-testid', 'granska-repair-summary');
   repairSummaryEl.setAttribute('role', 'status');
@@ -349,10 +450,10 @@ export function renderStep3Granska(
 
     const icon =
       statusKind === 'green'
-        ? makeIcon(CheckCircle2, 22)
+        ? makeIcon(CheckCircle2, 20)
         : statusKind === 'amber'
-          ? makeIcon(AlertTriangle, 22)
-          : makeIcon(XCircle, 22);
+          ? makeIcon(AlertTriangle, 20)
+          : makeIcon(XCircle, 20);
 
     trafficTitle.textContent =
       statusKind === 'green'
@@ -362,9 +463,9 @@ export function renderStep3Granska(
           : `${report.error_count} fel hindrar godkännande (${report.warning_count} varningar)`;
 
     trafficSub.textContent =
-      `Fel: ${report.error_count}  •  Varningar: ${report.warning_count}  •  Info: ${report.info_count}  •  ` +
+      `Fel: ${report.error_count}  ·  Varningar: ${report.warning_count}  ·  Info: ${report.info_count}  ·  ` +
       `1-till-1-tabell: ${report.summary.is_1to1_consistent ? 'Överensstämmer' : 'Avvikelse'} ` +
-      `(${report.summary.map_signatures_count}/${report.summary.table_signatures_count})  •  ${CATALOG_ATTRIBUTION}`;
+      `(${report.summary.map_signatures_count}/${report.summary.table_signatures_count})  ·  ${CATALOG_ATTRIBUTION}`;
 
     traffic.replaceChildren(icon, trafficBody);
   };
@@ -379,13 +480,14 @@ export function renderStep3Granska(
   issueListEl.className = 'pv-issue-list';
   issueListEl.setAttribute('data-testid', 'validation-issues-list');
 
-  // Preview map canvas inside right panel (declare drawPreview so clicks update it cleanly)
-  const previewCard = document.createElement('section');
-  previewCard.className = 'pv-card';
-  const previewTitle = document.createElement('h3');
-  previewTitle.className = 'pv-card-title';
-  previewTitle.textContent = 'Kartläge för vald kontrollpunkt';
-  previewCard.appendChild(previewTitle);
+  // 3. Bottom-right floating pearl-glass Kontrollsammanfattning card (inside panelEl)
+  const summaryCard = document.createElement('section');
+  summaryCard.className = 'pv-granska-summary pv-glass-card';
+
+  const sumTitle = document.createElement('h3');
+  sumTitle.className = 'pv-card-title';
+  sumTitle.textContent = 'Kontrollsammanfattning';
+  summaryCard.appendChild(sumTitle);
 
   const previewViewport = document.createElement('div');
   previewViewport.className = 'pv-granska-map-viewport';
@@ -393,16 +495,13 @@ export function renderStep3Granska(
   previewCanvas.className = 'pv-map-canvas';
   previewCanvas.setAttribute('data-testid', 'granska-map-canvas');
   previewViewport.appendChild(previewCanvas);
-  previewCard.appendChild(previewViewport);
-
-  let rafId = 0;
-  let destroyed = false;
+  summaryCard.appendChild(previewViewport);
 
   const drawPreview = (): void => {
     if (destroyed) return;
     const rect = previewViewport.getBoundingClientRect();
-    const cssW = Math.max(260, Math.round(rect.width || 320));
-    const cssH = Math.max(200, Math.round(rect.height || 240));
+    const cssW = Math.max(240, Math.round(rect.width || 256));
+    const cssH = Math.max(160, Math.round(rect.height || 180));
     const dpr = window.devicePixelRatio || 1;
     previewCanvas.width = Math.round(cssW * dpr);
     previewCanvas.height = Math.round(cssH * dpr);
@@ -508,6 +607,7 @@ export function renderStep3Granska(
         callbacks.onFocusIssue(issue);
         renderIssueRows();
         schedulePreview();
+        scheduleBackgroundMap();
       });
 
       const top = document.createElement('div');
@@ -561,6 +661,7 @@ export function renderStep3Granska(
           callbacks.onFocusIssue(issue);
           renderIssueRows();
           schedulePreview();
+          scheduleBackgroundMap();
         });
         itemActions.appendChild(zoomIssueBtn);
       }
@@ -609,18 +710,20 @@ export function renderStep3Granska(
   renderFilterButtons();
   renderIssueRows();
   card.append(filterRow, issueListEl);
-  stageEl.appendChild(card);
 
-  // Key Figures & Affected Properties Card (flat 0px collapsible panel)
+  // Key Figures & Affected Properties section inside floating review card
   const kfCard = document.createElement('section');
-  kfCard.className = 'pv-card pv-mt-md';
+  kfCard.className = 'pv-mt-sm';
+  kfCard.style.borderTop = 'var(--border-subtle)';
+  kfCard.style.paddingTop = '12px';
   kfCard.setAttribute('data-testid', 'granska-key-figures');
 
   const kfHeader = document.createElement('div');
   kfHeader.className = 'pv-layer-header-row';
 
   const kfTitle = document.createElement('h3');
-  kfTitle.className = 'pv-card-title';
+  kfTitle.className = 'pv-panel-subheading';
+  kfTitle.style.margin = '0';
   kfTitle.textContent = I18N_SV.step3.keyFiguresHeading;
 
   const kfHeaderActions = document.createElement('div');
@@ -758,11 +861,6 @@ export function renderStep3Granska(
         value: `${formatera(r.planAreaM2, 1)} m²`,
         sub: `${formatera(r.planAreaHa, 4)} ha`,
       },
-      { label: 'Kvartersmark', value: `${formatera(r.kvartersmarkM2, 1)} m²` },
-      { label: 'Allmän plats', value: `${formatera(r.allmanPlatsM2, 1)} m²` },
-      { label: 'Byggbar yta', value: `${formatera(r.buildableAreaM2, 1)} m²` },
-      { label: 'Prickmark', value: `${formatera(r.prickmarkM2, 1)} m²` },
-      { label: 'Korsmark', value: `${formatera(r.korsmarkM2, 1)} m²` },
       { label: 'Max BYA', value: `${formatera(r.allowedByaM2, 1)} m²` },
       {
         label: 'Uppskattad BTA',
@@ -778,6 +876,11 @@ export function renderStep3Granska(
         value: `${r.estimatedDwellingCount} st`,
         sub: `à ${formateraHogst(r.apartmentSizeM2, 0)} m²`,
       },
+      { label: 'Kvartersmark', value: `${formatera(r.kvartersmarkM2, 1)} m²` },
+      { label: 'Allmän plats', value: `${formatera(r.allmanPlatsM2, 1)} m²` },
+      { label: 'Byggbar yta', value: `${formatera(r.buildableAreaM2, 1)} m²` },
+      { label: 'Prickmark', value: `${formatera(r.prickmarkM2, 1)} m²` },
+      { label: 'Korsmark', value: `${formatera(r.korsmarkM2, 1)} m²` },
       { label: 'Grönyteandel', value: `${formatera(r.greenSharePct, 1)} %` },
     ];
 
@@ -966,7 +1069,8 @@ export function renderStep3Granska(
   renderKeyFiguresContent();
   kfBody.append(controlsBar, kfFeedbackEl, kpiGridEl, usageWrapEl, affectedWrapEl, kfAttrib);
   kfCard.appendChild(kfBody);
-  stageEl.appendChild(kfCard);
+  card.appendChild(kfCard);
+  stageEl.appendChild(card);
 
   const setKfFeedback = (kind: 'ok' | 'err' | null, message: string | null): void => {
     if (!kind || !message) {
@@ -1036,16 +1140,7 @@ export function renderStep3Granska(
     })();
   });
 
-  // Right panel: Preview map + Layer summary
-  panelEl.appendChild(previewCard);
-
-  const summaryCard = document.createElement('section');
-  summaryCard.className = 'pv-card';
-  const sumTitle = document.createElement('h3');
-  sumTitle.className = 'pv-card-title';
-  sumTitle.textContent = 'Kontrollsammanfattning';
-  summaryCard.appendChild(sumTitle);
-
+  // Populate bottom-right Kontrollsammanfattning card inside panelEl
   const kv = document.createElement('div');
   kv.className = 'pv-kv-grid';
   const renderSummaryKv = (): void => {
@@ -1076,7 +1171,7 @@ export function renderStep3Granska(
   renderSummaryKv();
   summaryCard.appendChild(kv);
   const attrib = document.createElement('p');
-  attrib.className = 'pv-attrib pv-mt-sm';
+  attrib.className = 'pv-attrib';
   attrib.textContent = CATALOG_ATTRIBUTION;
   summaryCard.appendChild(attrib);
   panelEl.appendChild(summaryCard);
@@ -1112,6 +1207,7 @@ export function renderStep3Granska(
     renderSummaryKv();
     renderKeyFiguresContent();
     schedulePreview();
+    scheduleBackgroundMap();
     setRepairBanner('ok', summaryMsg);
 
     if (callbacks.onApplyRepairedProject) {
@@ -1121,13 +1217,19 @@ export function renderStep3Granska(
     }
   });
 
-  const resizeObserver = new ResizeObserver(() => schedulePreview());
+  const resizeObserver = new ResizeObserver(() => {
+    schedulePreview();
+    scheduleBackgroundMap();
+  });
   resizeObserver.observe(previewViewport);
+  resizeObserver.observe(bgWrap);
   schedulePreview();
+  scheduleBackgroundMap();
 
   return () => {
     destroyed = true;
     if (rafId !== 0) window.cancelAnimationFrame(rafId);
+    if (bgRafId !== 0) window.cancelAnimationFrame(bgRafId);
     resizeObserver.disconnect();
   };
 }

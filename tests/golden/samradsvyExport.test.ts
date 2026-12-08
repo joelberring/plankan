@@ -149,7 +149,7 @@ describe('R4B.1 Samrådsvy standalone offline HTML export (samradsvyExport.ts)',
     return { crs: 'EPSG:3011', metadata: meta, layers };
   }
 
-  it('generates zero-external-link offline HTML with GRAFISK_FORM.md tokens, Boverket attribution, and all 4 consultation modules', () => {
+  it('generates zero-external-link offline HTML with Nordisk Arkitektstudio tokens, Boverket attribution, and all 4 consultation modules', () => {
     const project = buildSampleProject();
     const envelope = build3dEnvelope(project.layers);
     const sectionA = computeSectionProfile(
@@ -198,35 +198,75 @@ describe('R4B.1 Samrådsvy standalone offline HTML export (samradsvyExport.ts)',
     expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
     expect(html).toContain('<html lang="sv">');
 
-    // Offline check: zero external network requests / CDNs
+    // Offline check: zero external network requests / CDNs + privacy & console hygiene
     expect(html).not.toMatch(/<link[^>]+href=["']https?:/i);
     expect(html).not.toMatch(/<script[^>]+src=["']https?:/i);
     expect(html).not.toMatch(/<img[^>]+src=["']https?:/i);
     expect(html).not.toMatch(/@import\s+url\(/i);
     expect(html).not.toMatch(/https:\/\//i);
+    expect(html).not.toContain('console.log');
+    expect(html).not.toMatch(/solberga|älvsjö|alvsjo/i);
 
-    // GRAFISK_FORM.md styling invariants
-    expect(html).toContain('border-radius: 0px;');
-    expect(html).not.toContain('box-shadow');
-    expect(html).not.toContain('linear-gradient');
-    expect(html).not.toContain('radial-gradient');
-    expect(html).toContain('#2b1a12');
-    expect(html).toContain('#9a4a2c');
-    expect(html).toContain('#d9924a');
-    expect(html).toContain('#fff8ee');
-    expect(html).toContain('#f9e9d2');
+    // Nordisk Arkitektstudio — Alternativ 2 styling invariants
+    expect(html).not.toContain('border-radius: 0px');
+    expect(html).not.toContain('#2b1a12');
+    expect(html).not.toContain('#fff8ee');
+    expect(html).not.toContain('#f9e9d2');
+    expect(html).toContain('--radius-card: 12px;');
+    expect(html).toContain('--radius-control: 8px;');
+    expect(html).toContain('--radius-pill: 9999px;');
+    expect(html).toContain('#F8F9FA');
+    expect(html).toContain('#EEF0F2');
+    expect(html).toContain('#181A1C');
+    expect(html).toContain('#525C65');
+    expect(html).toContain('#1F2933');
+    expect(html).toContain('#DCE6DF');
+    expect(html).toContain('#2E6B55');
+    expect(html).toContain('#6B8E78');
+    expect(html).toContain('rgba(20, 24, 26, 0.09)');
+    expect(html).toContain('0 6px 24px rgba(18, 24, 30, 0.06)');
 
     // Attribution & consultation disclaimer
     expect(html).toContain(CATALOG_ATTRIBUTION);
     expect(html).toContain('SAMRÅDSUNDERLAG');
 
-    // All 4 interactive modules present
+    // All 4 interactive modules & canonical element IDs present
     expect(html).toContain('Vad gäller här?');
-    expect(html).toContain('id="compare-slider"');
-    expect(html).toContain('id="btn-3d-iso"');
-    expect(html).toContain('id="panel-sektioner"');
-    expect(html).toContain('id="sun-shadow-svg"');
-    expect(html).toContain('id="sun-hours-svg"');
+    for (const id of [
+      'tab-btn-karta',
+      'tab-btn-sektioner',
+      'tab-btn-sol',
+      'tab-btn-nyckeltal',
+      'panel-karta',
+      'panel-sektioner',
+      'panel-sol',
+      'panel-nyckeltal',
+      'compare-slider',
+      'compare-pct',
+      'btn-cmp-0',
+      'btn-cmp-50',
+      'btn-cmp-100',
+      'btn-3d-iso',
+      'btn-zoom-in',
+      'btn-zoom-out',
+      'btn-zoom-reset',
+      'map-stage',
+      'samrad-map-svg',
+      'compare-divider',
+      'illu-badge',
+      'inspect-panel',
+      'section-controls',
+      'section-svg-host',
+      'sun-date-select',
+      'sun-hour-slider',
+      'sun-time-readout',
+      'sun-info-line',
+      'sun-shadow-svg',
+      'sun-hours-svg',
+      'sun-hours-readout',
+    ]) {
+      expect(html).toContain(`id="${id}"`);
+    }
     expect(html).toContain('Boverket');
 
     // Embedded JSON payload parses cleanly and keeps sectionProfiles & motives distinct

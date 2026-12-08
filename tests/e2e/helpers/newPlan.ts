@@ -8,7 +8,12 @@ export async function createNewPlan(
   page: Page,
   opts: { kommunkod?: string; crs?: string; goToRita?: boolean } = {},
 ): Promise<void> {
-  await page.locator('[data-testid="new-plan-btn"]').first().click();
+  const startNewBtn = page.locator('[data-testid="start-new-plan-btn"]');
+  if (await startNewBtn.isVisible().catch(() => false)) {
+    await startNewBtn.click();
+  } else {
+    await page.locator('[data-testid="new-plan-btn"]').first().click();
+  }
   const dialog = page.locator('[data-testid="kommun-dialog"]');
   await expect(dialog).toBeVisible();
   await expect(page.locator('[data-testid="kommun-confirm-btn"]')).toBeDisabled();

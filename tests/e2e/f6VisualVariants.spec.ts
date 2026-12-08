@@ -83,7 +83,7 @@ test('F6 offline Edge E2E: render & export all 5 Illustrationsplan styles (PNG+P
 
   // 1. Load demo_kvarter.gpkg + grundkarta.gpkg
   const fcPlan = page.waitForEvent('filechooser');
-  await page.locator('[data-testid="open-gpkg-btn"]').click();
+  await page.locator('[data-testid="start-open-gpkg-btn"]').click();
   await (await fcPlan).setFiles(DEMO_PLAN_GPKG);
   await expect(page.locator('[data-testid="plan-layers-table"]')).toBeVisible();
 

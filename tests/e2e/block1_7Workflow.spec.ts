@@ -77,22 +77,33 @@ async function assertGrafiskFormAndLayout(
   const report = await page.evaluate(
     ({ checkHeader }) => {
       const violations: string[] = [];
-      const selectors = 'button, input, select, textarea, .pv-card, .pv-modal, .pv-pb-panel, .pv-zlayer-box, .pv-pb-section-row, .pv-pb-ai-box, .pv-kpi-card, .sv-card, .sv-btn, .sv-tab';
-      const nodes = Array.from(document.querySelectorAll<HTMLElement>(selectors));
-      for (const el of nodes) {
+      const rootStyle = window.getComputedStyle(document.documentElement);
+      const tokenChecks: Array<[string, string]> = [
+        ['--bg-paper', '#f8f9fa'],
+        ['--accent-slate', '#1f2933'],
+        ['--accent-sage-fg', '#2e6b55'],
+        ['--radius-card', '12px'],
+        ['--radius-control', '8px'],
+      ];
+      for (const [token, expected] of tokenChecks) {
+        const val = rootStyle.getPropertyValue(token).trim().toLowerCase();
+        if (val !== expected) {
+          violations.push(`token ${token}=${val || '(empty)'} != ${expected}`);
+        }
+      }
+
+      const cardSelectors = '.pv-card:not(.pv-map-card):not(.pv-cad-card), .pv-modal, .sv-card';
+      for (const el of Array.from(document.querySelectorAll<HTMLElement>(cardSelectors))) {
         const rect = el.getBoundingClientRect();
         if (rect.width === 0 && rect.height === 0) continue;
         const st = window.getComputedStyle(el);
         if (st.display === 'none' || st.visibility === 'hidden') continue;
-
-        if (st.borderRadius && st.borderRadius !== '0px') {
-          violations.push(`border-radius=${st.borderRadius} on ${el.tagName}.${el.className}`);
+        if (!st.borderRadius || st.borderRadius === '0px') {
+          violations.push(`expected rounded Nordisk Studio card radius on ${el.tagName}.${el.className}`);
         }
-        if (st.boxShadow && st.boxShadow !== 'none') {
-          violations.push(`box-shadow=${st.boxShadow} on ${el.tagName}.${el.className}`);
-        }
-        if (st.backgroundImage && st.backgroundImage !== 'none' && !st.backgroundImage.startsWith('url(')) {
-          violations.push(`background-image=${st.backgroundImage} on ${el.tagName}.${el.className}`);
+        const bg = st.backgroundColor.toLowerCase();
+        if (bg === 'rgb(255, 248, 238)' || bg === 'rgb(249, 233, 210)' || bg === 'rgb(43, 26, 18)') {
+          violations.push(`legacy brown/sand backgroundColor=${bg} on ${el.tagName}.${el.className}`);
         }
         if (violations.length >= 10) break;
       }
@@ -114,7 +125,7 @@ async function assertGrafiskFormAndLayout(
     { checkHeader: opts.checkHeader ?? true },
   );
 
-  expect(report.violations, `${contextLabel}: GRAFISK_FORM CSS violations`).toEqual([]);
+  expect(report.violations, `${contextLabel}: Nordisk Arkitektstudio CSS violations`).toEqual([]);
   expect(report.overflowX, `${contextLabel}: horizontal document overflow`).toBe(false);
   expect(report.headerOverflow, `${contextLabel}: header horizontal overflow`).toBe(false);
   expect(report.hasNaN, `${contextLabel}: unexpected NaN in UI`).toBe(false);
@@ -145,7 +156,7 @@ test.describe('Block 1-7 (Fas 1-4) Full End-to-End Workflow', () => {
       // ---------------------------------------------------------------------
       // 1. Planmallar in Ny plan dialog (bostadskvarter_gata -> Step 3 -> Step 4 0 errors)
       // ---------------------------------------------------------------------
-      await page.getByTestId('new-plan-btn').first().click();
+      await page.getByTestId('start-new-plan-btn').click();
       const dialog = page.getByTestId('kommun-dialog');
       await expect(dialog).toBeVisible();
       await expect(page.getByTestId('new-plan-template-grid')).toBeVisible();

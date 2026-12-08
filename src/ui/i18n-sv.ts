@@ -1,6 +1,6 @@
 export const I18N_SV = {
   appName: 'Plankan',
-  appSubtitle: 'detaljplaner och plankartor',
+  appSubtitle: 'Digital detaljplan & plankarta · NGP v4.1',
   steps: [
     { id: 1 as const, num: '1', label: 'Underlag', fullLabel: '1 Underlag' },
     {
@@ -36,7 +36,7 @@ export const I18N_SV = {
     otidLabel: 'samt O-Tid:',
     otidUrl: 'https://github.com/joelberring/otid',
     catalogAttribution: 'Källa: Boverket, Planbestämmelsekatalogen',
-    fontNotice: 'Typsnitt: Arimo (SIL Open Font License 1.1)',
+    fontNotice: 'Typsnitt: Newsreader, Public Sans, IBM Plex Mono & Arimo (SIL OFL / Apache 2.0)',
     close: 'Stäng',
   },
   step1: {
@@ -47,9 +47,9 @@ export const I18N_SV = {
     openPlanBtn: 'Öppna planprojekt (.gpkg)',
     savePlanBtn: 'Spara .gpkg',
     openGrundkartaBtn: 'Öppna grundkarta (.gpkg / .dxf / .dwg)',
-    startTagline: 'Detaljplaner och plankartor, ritade och granskade på din egen dator.',
-    startNote: 'Allt arbete sker i webbläsaren. Filerna läses och sparas bara lokalt.',
-    startImageAlt: 'Målning i umbra, tegel och ockra',
+    startTagline: 'Digital detaljplan & plankarta · NGP v4.1',
+    startNote: '100 % lokal i webbläsaren · SWEREF 99 & RH 2000 · Boverket rel. 7',
+    startImageAlt: 'Arkitektonisk grundkarta i nordiskt studioformat',
     noProjectTitle: 'Inget planprojekt öppnat',
     noProjectHint:
       'Välj «Öppna planprojekt (.gpkg)» för att läsa in en detaljplan i GeoPackage 1.3-format.',

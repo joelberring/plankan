@@ -41,12 +41,12 @@ test('F8 offline Edge E2E: import binary test_grundkarta.dwg via Blob Web Worker
   await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
   await page.evaluate(() => document.fonts.ready);
 
-  // 1. Verify CAD input accepts .dwg and upload fixtures/demo/test_grundkarta.dwg
-  const cadInput = page.locator('[data-testid="open-grundkarta-dxf-input"]');
-  await expect(cadInput).toBeVisible();
-  const acceptAttr = await cadInput.getAttribute('accept');
-  expect(acceptAttr).toContain('.dwg');
-  await cadInput.setInputFiles(FIXTURE_DWG_PATH);
+  // 1. Upload fixtures/demo/test_grundkarta.dwg from Startvy and verify CAD input accepts .dwg in Step 1
+  const [dwgChooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.locator('[data-testid="start-open-grundkarta-btn"]').click(),
+  ]);
+  await dwgChooser.setFiles(FIXTURE_DWG_PATH);
 
   // 2. Verify grouped Grundkarta layers table & layerPanel render
   const gkTable = page.locator('[data-testid="grundkarta-layers-table"]');
@@ -56,6 +56,11 @@ test('F8 offline Edge E2E: import binary test_grundkarta.dwg via Blob Web Worker
   await expect(gkTable).toContainText('gk_hojdkurvor');
   await expect(gkTable).toContainText('gk_vagmittlinjer');
   await expect(gkTable).toContainText('gk_ovrigt');
+
+  const cadInput = page.locator('[data-testid="open-grundkarta-dxf-input"]');
+  await expect(cadInput).toBeVisible();
+  const acceptAttr = await cadInput.getAttribute('accept');
+  expect(acceptAttr).toContain('.dwg');
 
   const layerPanel = page.locator('[data-testid="layer-panel"]');
   await expect(layerPanel).toContainText('Befintliga byggnader');

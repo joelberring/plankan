@@ -245,6 +245,7 @@ export function renderHelpModal(
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className = 'pv-btn pv-btn-primary';
+  closeBtn.setAttribute('data-testid', 'help-modal-close');
   closeBtn.textContent = I18N_SV.aboutModal.close;
   closeBtn.addEventListener('click', onClose);
 

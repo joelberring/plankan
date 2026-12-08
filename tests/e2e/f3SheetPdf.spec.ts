@@ -54,7 +54,7 @@ test('F3 offline Edge E2E: B2 landscape PDF 150 dpi rasterization vs reference (
   // Load demo_kvarter.gpkg + grundkarta.gpkg
   const [planChooser] = await Promise.all([
     page.waitForEvent('filechooser'),
-    page.getByTestId('open-gpkg-btn').click(),
+    page.getByTestId('start-open-gpkg-btn').click(),
   ]);
   await planChooser.setFiles(DEMO_GPKG_PATH);
   await expect(page.getByTestId('plan-layers-table')).toBeVisible();

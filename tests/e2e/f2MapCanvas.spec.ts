@@ -45,10 +45,10 @@ test('F2 offline Edge E2E: Canvas 2D 1:500 render vs reference/provtryck/karta_1
   await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
   await page.evaluate(() => document.fonts.ready);
 
-  // Load demo_kvarter.gpkg
+  // Load demo_kvarter.gpkg from Startvy
   const [planChooser] = await Promise.all([
     page.waitForEvent('filechooser'),
-    page.getByTestId('open-gpkg-btn').click(),
+    page.getByTestId('start-open-gpkg-btn').click(),
   ]);
   await planChooser.setFiles(DEMO_GPKG_PATH);
   await expect(page.getByTestId('plan-layers-table')).toBeVisible();

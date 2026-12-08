@@ -120,7 +120,7 @@ export function renderBoundarySwatchSvg(kind: BoundarySwatchKind): SVGSVGElement
         y1: 11,
         x2: 36,
         y2: 11,
-        stroke: '#6B6257',
+        stroke: '#525C65',
         'stroke-width': 1.2,
         'stroke-dasharray': '4 2.5',
       }),
@@ -135,7 +135,7 @@ export function renderBoundarySwatchSvg(kind: BoundarySwatchKind): SVGSVGElement
       'font-size': '10',
       'font-style': 'italic',
       'font-weight': '600',
-      fill: '#5a3a28',
+      fill: '#525C65',
     });
     txt.textContent = 'Abc';
     svg.appendChild(txt);

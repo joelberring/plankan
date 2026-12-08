@@ -10,17 +10,14 @@ import {
   FolderOpen,
   Image as ImageIcon,
   MapPin,
-  Maximize2,
   MousePointer,
   PenTool,
   Redo2,
   Save,
-  Scissors,
   Sparkles,
   Spline,
   Sprout,
   Square,
-  Sun,
   Trash2,
   TreeDeciduous,
   Trees,
@@ -616,7 +613,7 @@ function renderStudioInspectorPanel(
 ): void {
   const sv = I18N_SV.step4.illStudio;
   const sec = document.createElement('section');
-  sec.className = 'pv-panel-section';
+  sec.className = 'pv-card pv-panel-section';
 
   // 1) Rubrik under illustrationen
   const gCap = document.createElement('div');
@@ -1309,9 +1306,10 @@ function renderVolumeInfoPanel(
       : build3dEnvelope(project.layers).features;
 
   const sec = document.createElement('section');
-  sec.className = 'pv-panel-section';
+  sec.className = 'pv-card pv-panel-section';
 
   const h = document.createElement('h3');
+  h.className = 'pv-card-title';
   h.textContent = `${I18N_SV.step4.tabVolymstudie} \u2014 ${st.label}`;
 
   const desc = document.createElement('p');
@@ -1586,6 +1584,25 @@ export function renderStep4Blad(
   let volController: VolumeSceneController | null = null;
   let resizeHandler: (() => void) | null = null;
   let subViewAbort: AbortController | null = null;
+  let panelCollapseObserver: MutationObserver | null = null;
+
+  const bindCardClearance = (card: HTMLElement, onPanelToggled?: () => void): void => {
+    const workspaceEl = stageEl.parentElement;
+    const apply = (): void => {
+      const collapsed = workspaceEl?.classList.contains('is-panel-collapsed') ?? false;
+      card.style.paddingLeft = railEl.childElementCount > 0 ? '68px' : '0px';
+      card.style.paddingRight =
+        !collapsed && panelEl.childElementCount > 0 ? 'calc(var(--pv-panel-w) + 28px)' : '0px';
+    };
+    apply();
+    if (workspaceEl) {
+      panelCollapseObserver = new MutationObserver(() => {
+        apply();
+        onPanelToggled?.();
+      });
+      panelCollapseObserver.observe(workspaceEl, { attributes: true, attributeFilter: ['class'] });
+    }
+  };
 
   let cached3dInset: {
     signature: string;
@@ -1681,6 +1698,10 @@ export function renderStep4Blad(
     if (resizeHandler) {
       window.removeEventListener('resize', resizeHandler);
       resizeHandler = null;
+    }
+    if (panelCollapseObserver) {
+      panelCollapseObserver.disconnect();
+      panelCollapseObserver = null;
     }
     if (subViewAbort) {
       subViewAbort.abort();
@@ -1859,34 +1880,13 @@ export function renderStep4Blad(
         void triggerPdfExport();
       });
 
-      const railExportBtn = document.createElement('button');
-      railExportBtn.type = 'button';
-      railExportBtn.className = 'pv-rail-badge';
-      setElementTooltip(railExportBtn, { title: I18N_SV.step4.exportPdfBtn, side: 'right' });
-      railExportBtn.setAttribute('aria-label', I18N_SV.step4.exportPdfBtn);
-      railExportBtn.appendChild(makeIcon(FileDown));
-      railExportBtn.addEventListener('click', () => {
-        void triggerPdfExport();
-      });
-
-      const railRedrawBtn = document.createElement('button');
-      railRedrawBtn.type = 'button';
-      railRedrawBtn.className = 'pv-rail-badge';
-      setElementTooltip(railRedrawBtn, { title: I18N_SV.step1.fitToPlan, side: 'right' });
-      railRedrawBtn.setAttribute('aria-label', I18N_SV.step1.fitToPlan);
-      railRedrawBtn.appendChild(makeIcon(Maximize2));
-      railRedrawBtn.addEventListener('click', () => {
-        previewZoomCtl.reset();
-        redrawPreview();
-      });
-
-      railEl.replaceChildren(railExportBtn, railRedrawBtn);
+      railEl.replaceChildren();
 
       const card = document.createElement('section');
       card.className = 'pv-card pv-map-card';
 
       const toolbar = document.createElement('div');
-      toolbar.className = 'pv-map-toolbar';
+      toolbar.className = 'pv-map-toolbar pv-ill-toolbar';
       const leftGrp = document.createElement('div');
       leftGrp.className = 'pv-map-toolbar-group';
       const heading = document.createElement('strong');
@@ -1930,6 +1930,7 @@ export function renderStep4Blad(
           },
         },
       );
+      bindCardClearance(card);
 
       rafId = requestAnimationFrame(() => {
         rafId = null;
@@ -2832,6 +2833,12 @@ export function renderStep4Blad(
       card.append(toolbar, viewport, statusHintEl, attrib);
       stageNodes.push(card);
       stageEl.replaceChildren(...stageNodes);
+      syncPanel();
+      bindCardClearance(card, () => {
+        if (!disposed && activeTab === 'illustrationsplan') {
+          redrawIllustration(false);
+        }
+      });
 
       resizeHandler = () => {
         if (!disposed && activeTab === 'illustrationsplan') {
@@ -2967,20 +2974,13 @@ export function renderStep4Blad(
         });
       });
 
-      const railBoxBtn = document.createElement('button');
-      railBoxBtn.type = 'button';
-      railBoxBtn.className = 'pv-rail-badge';
-      setElementTooltip(railBoxBtn, { title: I18N_SV.step4.exportVolPdfBtn, side: 'right' });
-      railBoxBtn.setAttribute('aria-label', I18N_SV.step4.exportVolPdfBtn);
-      railBoxBtn.appendChild(makeIcon(FileDown));
-      railBoxBtn.addEventListener('click', () => exportPdfBtn.click());
-      railEl.replaceChildren(railBoxBtn);
+      railEl.replaceChildren();
 
       const card = document.createElement('section');
       card.className = 'pv-card pv-map-card';
 
       const toolbar = document.createElement('div');
-      toolbar.className = 'pv-map-toolbar';
+      toolbar.className = 'pv-map-toolbar pv-ill-toolbar';
 
       const leftGrp = document.createElement('div');
       leftGrp.className = 'pv-map-toolbar-group';
@@ -3001,11 +3001,19 @@ export function renderStep4Blad(
       attrib.className = 'pv-attrib';
       attrib.textContent = `${NON_BINDING_BANNER} · ${I18N_SV.step4.catalogAttribution}`;
 
-      card.append(toolbar, viewport3d, attrib);
+      const viewport3dWrap = document.createElement('div');
+      viewport3dWrap.style.flex = '1 1 auto';
+      viewport3dWrap.style.minHeight = '0';
+      viewport3dWrap.style.display = 'flex';
+      viewport3dWrap.style.padding = '12px 16px 4px';
+      viewport3dWrap.appendChild(viewport3d);
+
+      card.append(toolbar, viewport3dWrap, attrib);
       stageNodes.push(card);
       stageEl.replaceChildren(...stageNodes);
 
       renderVolumeInfoPanel(panelEl, project, currentVolStyle, currentConfig.profileId);
+      bindCardClearance(card, () => volController?.resize());
 
       styleSel.addEventListener('change', () => {
         currentVolStyle = styleSel.value;
@@ -3247,18 +3255,7 @@ export function renderStep4Blad(
         }
       });
 
-      const railSun = document.createElement('button');
-      railSun.type = 'button';
-      railSun.className = 'pv-rail-badge is-active';
-      railSun.appendChild(makeIcon(Sun));
-      railSun.addEventListener('click', () => {
-        if (currentSolMode === 'sunhours') {
-          exportSunHoursPdfBtn.click();
-        } else {
-          exportSolPdfBtn.click();
-        }
-      });
-      railEl.replaceChildren(railSun);
+      railEl.replaceChildren();
 
       const matrixControlsEl = document.createElement('div');
       const sunHoursControlsEl = document.createElement('div');
@@ -3274,12 +3271,6 @@ export function renderStep4Blad(
         exportSunHoursPdfBtn.hidden = !isSunHours;
         matrixControlsEl.hidden = isSunHours;
         sunHoursControlsEl.hidden = !isSunHours;
-
-        const railTitle = isSunHours
-          ? I18N_SV.step4.solstudieExportSunHoursPdfBtn
-          : I18N_SV.step4.solstudieExportPdfBtn;
-        setElementTooltip(railSun, { title: railTitle, side: 'right' });
-        railSun.setAttribute('aria-label', railTitle);
       };
 
       const redrawSolstudie = (): void => {
@@ -3340,7 +3331,7 @@ export function renderStep4Blad(
       const card = document.createElement('section');
       card.className = 'pv-card pv-map-card';
       const toolbar = document.createElement('div');
-      toolbar.className = 'pv-map-toolbar';
+      toolbar.className = 'pv-map-toolbar pv-ill-toolbar';
       const leftGrp = document.createElement('div');
       leftGrp.className = 'pv-map-toolbar-group';
       const heading = document.createElement('strong');
@@ -3362,9 +3353,10 @@ export function renderStep4Blad(
 
       // Right panel controls: Matrix (Dates, Hours, Custom Date/Time) + SunHours (Date, KPIs) + Shared Overrides
       const panelSec = document.createElement('section');
-      panelSec.className = 'pv-panel-section';
+      panelSec.className = 'pv-card pv-panel-section';
 
       const dateTitle = document.createElement('h3');
+      dateTitle.className = 'pv-card-title';
       dateTitle.textContent = I18N_SV.step4.solstudieDatesLabel;
       const dateGrid = document.createElement('div');
       dateGrid.className = 'pv-sol-check-grid';
@@ -3480,6 +3472,7 @@ export function renderStep4Blad(
 
       // SunHours controls: Date select + Boverket >= 5 h KPI cards
       const sunHoursTitle = document.createElement('h3');
+      sunHoursTitle.className = 'pv-card-title';
       sunHoursTitle.textContent = I18N_SV.step4.solstudieModeSunHours;
 
       const sunDateField = document.createElement('div');
@@ -3595,6 +3588,7 @@ export function renderStep4Blad(
         bldgList,
       );
       panelEl.replaceChildren(panelSec);
+      bindCardClearance(card);
 
       syncModeUi();
 
@@ -3882,19 +3876,12 @@ export function renderStep4Blad(
       }
     });
 
-    const railSecPdf = document.createElement('button');
-    railSecPdf.type = 'button';
-    railSecPdf.className = 'pv-rail-badge';
-    setElementTooltip(railSecPdf, { title: I18N_SV.step4.sektionExportPdfBtn, side: 'right' });
-    railSecPdf.setAttribute('aria-label', I18N_SV.step4.sektionExportPdfBtn);
-    railSecPdf.appendChild(makeIcon(Scissors));
-    railSecPdf.addEventListener('click', () => exportPdfBtn.click());
-    railEl.replaceChildren(railSecPdf);
+    railEl.replaceChildren();
 
     const card = document.createElement('section');
     card.className = 'pv-card pv-map-card';
     const toolbar = document.createElement('div');
-    toolbar.className = 'pv-map-toolbar';
+    toolbar.className = 'pv-map-toolbar pv-ill-toolbar';
 
     const leftGrp = document.createElement('div');
     leftGrp.className = 'pv-map-toolbar-group';
@@ -3921,7 +3908,7 @@ export function renderStep4Blad(
 
     // Right panel: Interactive Nyckelkarta + Section List
     const panelSec = document.createElement('section');
-    panelSec.className = 'pv-panel-section';
+    panelSec.className = 'pv-card pv-panel-section';
 
     const kmHeading = document.createElement('h3');
     kmHeading.className = 'pv-card-title';
@@ -3967,6 +3954,7 @@ export function renderStep4Blad(
 
     panelSec.append(kmHeading, actionRow, kmWrap, kmHint, listTitle, secListEl);
     panelEl.replaceChildren(panelSec);
+    bindCardClearance(card);
 
     let isDrawingNew = false;
     let drawStartWorld: [number, number] | null = null;
@@ -4067,8 +4055,8 @@ export function renderStep4Blad(
       };
 
       const gkBldgs = extractGkBuildingFeatures(gkItems, proj.layers);
-      ctx.fillStyle = '#EAE6DC';
-      ctx.strokeStyle = '#BDB7AA';
+      ctx.fillStyle = '#EAECEF';
+      ctx.strokeStyle = '#B8C0C8';
       ctx.lineWidth = 0.75;
       for (const bf of gkBldgs) {
         const polys = extractPolygons2D(bf.geometry);
@@ -4089,14 +4077,14 @@ export function renderStep4Blad(
         ctx.globalAlpha = 0.58;
         ctx.fill('evenodd');
         ctx.globalAlpha = 1;
-        ctx.strokeStyle = '#57534E';
+        ctx.strokeStyle = '#525C65';
         ctx.lineWidth = 0.8;
         ctx.stroke();
       }
 
       ctx.save();
       ctx.setLineDash([4, 3]);
-      ctx.strokeStyle = '#5a3a28';
+      ctx.strokeStyle = '#525C65';
       ctx.lineWidth = 0.8;
       for (const ef of proj.layers.egenskapsomrade) {
         const polys = extractPolygons2D(ef.geometry);
@@ -4106,7 +4094,7 @@ export function renderStep4Blad(
       }
       ctx.restore();
 
-      ctx.strokeStyle = '#2b1a12';
+      ctx.strokeStyle = '#181A1C';
       ctx.lineWidth = 1.6;
       for (const pf of proj.layers.planomrade) {
         const polys = extractPolygons2D(pf.geometry);
@@ -4203,14 +4191,14 @@ export function renderStep4Blad(
 
       if (isDrawingNew && drawStartWorld) {
         const [sx, sy] = toPx(drawStartWorld[0], drawStartWorld[1]);
-        ctx.fillStyle = '#9a4a2c';
+        ctx.fillStyle = '#2E6B55';
         ctx.beginPath();
         ctx.arc(sx, sy, 5, 0, Math.PI * 2);
         ctx.fill();
         if (hoverWorld) {
           const [hx, hy] = toPx(hoverWorld[0], hoverWorld[1]);
           ctx.save();
-          ctx.strokeStyle = '#9a4a2c';
+          ctx.strokeStyle = '#2E6B55';
           ctx.lineWidth = 1.8;
           ctx.setLineDash([5, 3]);
           ctx.beginPath();

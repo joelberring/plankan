@@ -82,7 +82,7 @@ test('Illustrationsplan Studio offline Edge E2E: frameless tysk tävlingsstil, v
 
   // 1. Ladda demo_kvarter.gpkg + grundkarta.gpkg och notera baslinjen för NGP-export
   const fcPlan = page.waitForEvent('filechooser');
-  await page.getByTestId('open-gpkg-btn').click();
+  await page.getByTestId('start-open-gpkg-btn').click();
   await (await fcPlan).setFiles(DEMO_PLAN_GPKG);
   await expect(page.getByTestId('plan-layers-table')).toBeVisible();
 

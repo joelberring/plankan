@@ -50,7 +50,38 @@ test('F0 offline single-file HTML in Edge: 0 network calls, Swedish 5-step UI, A
 
   await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
 
-  // Verify all 6 Swedish steps render
+  // Verify Arimo font is active
+  const fontCheck = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const bodyFont = getComputedStyle(document.body).fontFamily;
+    const arimoLoaded = document.fonts.check('14px Arimo');
+    return { bodyFont, arimoLoaded };
+  });
+  expect(fontCheck.bodyFont.toLowerCase()).toContain('arimo');
+  expect(fontCheck.arimoLoaded).toBe(true);
+
+  // Open Om-dialog from Startvy footer and verify GPL-3.0 + Boverket attribution
+  const omButton = page.getByTestId('start-view').getByTestId('om-planverktyget-btn');
+  await omButton.click();
+  const dialog = page.locator('[role="dialog"]');
+  await expect(dialog).toBeVisible();
+  const dialogText = await dialog.innerText();
+  expect(dialogText).toMatch(/GPL-3\.0|GNU General Public License/i);
+  expect(dialogText).toContain('Källa: Boverket, Planbestämmelsekatalogen');
+
+  // Close Om-dialog
+  await dialog.getByRole('button', { name: 'Stäng' }).last().click();
+  await expect(dialog).toBeHidden();
+
+  // Upload demo_kvarter.gpkg via Startvy open button -> filechooser
+  const openBtn = page.getByTestId('start-open-gpkg-btn');
+  const [fileChooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    openBtn.click(),
+  ]);
+  await fileChooser.setFiles(DEMO_GPKG_PATH);
+
+  // Verify all 6 Swedish steps render once inside the workspace
   for (const [id, label] of [
     ['1', /1\s*Underlag/],
     ['2', /2\s*Teckenförklaring/],
@@ -63,37 +94,6 @@ test('F0 offline single-file HTML in Edge: 0 network calls, Swedish 5-step UI, A
     await expect(stepBtn).toBeVisible();
     await expect(stepBtn).toHaveText(label);
   }
-
-  // Verify Arimo font is active
-  const fontCheck = await page.evaluate(async () => {
-    await document.fonts.ready;
-    const bodyFont = getComputedStyle(document.body).fontFamily;
-    const arimoLoaded = document.fonts.check('14px Arimo');
-    return { bodyFont, arimoLoaded };
-  });
-  expect(fontCheck.bodyFont.toLowerCase()).toContain('arimo');
-  expect(fontCheck.arimoLoaded).toBe(true);
-
-  // Open Om-dialog and verify GPL-3.0 + Boverket attribution
-  const omButton = page.getByTestId('om-planverktyget-btn');
-  await omButton.click();
-  const dialog = page.locator('[role="dialog"]');
-  await expect(dialog).toBeVisible();
-  const dialogText = await dialog.innerText();
-  expect(dialogText).toMatch(/GPL-3\.0|GNU General Public License/i);
-  expect(dialogText).toContain('Källa: Boverket, Planbestämmelsekatalogen');
-
-  // Close Om-dialog
-  await dialog.getByRole('button', { name: 'Stäng' }).last().click();
-  await expect(dialog).toBeHidden();
-
-  // Upload demo_kvarter.gpkg via Step 1 open button -> filechooser
-  const openBtn = page.getByTestId('open-gpkg-btn');
-  const [fileChooser] = await Promise.all([
-    page.waitForEvent('filechooser'),
-    openBtn.click(),
-  ]);
-  await fileChooser.setFiles(DEMO_GPKG_PATH);
 
   // Verify all 11 layers and exact counts are rendered in the UI table
   const layersTable = page.getByTestId('plan-layers-table');

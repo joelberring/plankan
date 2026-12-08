@@ -1,4 +1,4 @@
-import { createElement, FileJson, FilePlus2, FolderOpen, Layers, Maximize2, Save, Timer, ZoomIn, ZoomOut } from 'lucide';
+import { createElement, FileJson, FilePlus2, FolderOpen, Layers, Maximize2, Plus, Save, Timer, ZoomIn, ZoomOut } from 'lucide';
 import {
   NEUTRAL_PROFILE_ID,
   BoverketCatalog,
@@ -12,6 +12,7 @@ import {
   SWEREF99_ZONER,
   validateDetaljplan,
   type PlanLayersMap,
+  type PlanTemplateId,
 } from '../../engine';
 import {
   DEFAULT_ARC_MAX_SAGITTA_M,
@@ -47,7 +48,6 @@ import {
   type GrundkartaLayerRenderItem,
   type MapViewport,
 } from '../../render/mapView';
-import startImageUrl from '../../assets/plankan-start.webp';
 import { getSwedishLayerLabel, I18N_SV } from '../i18n-sv';
 import { makeCollapsibleCard } from '../panels/collapsible';
 import {
@@ -86,7 +86,8 @@ export interface Step1State {
 export interface Step1Callbacks {
   onAutoFitApplied?: () => void;
   onToggleDetailCollapsed?: (collapsed: boolean) => void;
-  onCreateNewPlan: () => void;
+  onCreateNewPlan: (templateId?: PlanTemplateId) => void;
+  onOpenAbout?: () => void;
   onPlanLoaded: (doc: GpkgDocument, fileName: string, rawBytes: Uint8Array) => void;
   onPlanSaved: (fileName: string, savedBytes: Uint8Array) => void;
   onGrundkartaLoaded: (doc: GpkgDocument, fileName: string, rawBytes: Uint8Array) => void;
@@ -102,12 +103,208 @@ export interface Step1Callbacks {
 
 const CSS_PX_PER_MM = 96.0 / 25.4;
 
-function makeIcon(iconNode: Parameters<typeof createElement>[0]): SVGElement {
+function makeIcon(iconNode: Parameters<typeof createElement>[0], size = 16): SVGElement {
   const el = createElement(iconNode);
-  el.setAttribute('width', '16');
-  el.setAttribute('height', '16');
+  el.setAttribute('width', String(size));
+  el.setAttribute('height', String(size));
   el.setAttribute('aria-hidden', 'true');
   return el;
+}
+
+export function createArchitecturalGroundBackdropSvg(className: string): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', className);
+  svg.setAttribute('viewBox', '0 0 1440 900');
+  svg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const el = <K extends keyof SVGElementTagNameMap>(
+    tag: K,
+    attrs: Record<string, string | number>,
+  ): SVGElementTagNameMap[K] => {
+    const node = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    return node;
+  };
+
+  // Light drawing paper ground
+  svg.appendChild(el('rect', { x: 0, y: 0, width: 1440, height: 900, fill: '#F8F9FA' }));
+
+  const mapGroup = el('g', { transform: 'rotate(-16 720 450)' });
+
+  // Soft muted amber/sage/slate lot fills behind the centered card
+  mapGroup.append(
+    el('polygon', {
+      points: '520,255 685,255 685,485 520,485',
+      fill: '#F7EAC4',
+      'fill-opacity': '0.58',
+    }),
+    el('polygon', {
+      points: '685,255 880,255 880,435 685,435',
+      fill: '#DCE6DF',
+      'fill-opacity': '0.68',
+    }),
+    el('polygon', {
+      points: '685,435 880,435 880,585 685,585',
+      fill: '#F2D6CB',
+      'fill-opacity': '0.50',
+    }),
+    el('polygon', {
+      points: '520,485 685,485 685,585 520,585',
+      fill: '#E5E9ED',
+      'fill-opacity': '0.62',
+    }),
+  );
+
+  // Subtle topographic contour arcs
+  for (const d of [
+    'M -120 180 Q 180 120 420 220 T 940 160 T 1520 210',
+    'M -120 220 Q 190 165 430 260 T 950 195 T 1520 245',
+    'M -120 680 Q 240 620 510 700 T 1060 640 T 1560 700',
+    'M -120 725 Q 260 665 530 740 T 1080 680 T 1560 745',
+    'M 940 110 C 1030 160, 1080 260, 1010 340 C 950 400, 1080 490, 1210 470',
+    'M 975 135 C 1045 180, 1085 260, 1030 325 C 980 378, 1080 455, 1190 440',
+  ]) {
+    mapGroup.appendChild(
+      el('path', {
+        d,
+        fill: 'none',
+        stroke: '#D3D9DF',
+        'stroke-width': '1',
+      }),
+    );
+  }
+
+  // Street grid corridors (primary + dashed centerlines)
+  const streetLines = [
+    [470, -120, 470, 1020],
+    [520, -120, 520, 1020],
+    [880, -120, 880, 1020],
+    [930, -120, 930, 1020],
+    [-120, 205, 1560, 205],
+    [-120, 255, 1560, 255],
+    [-120, 585, 1560, 585],
+    [-120, 635, 1560, 635],
+  ];
+  for (const [x1, y1, x2, y2] of streetLines) {
+    mapGroup.appendChild(
+      el('line', { x1, y1, x2, y2, stroke: '#CBD2D9', 'stroke-width': '1.2' }),
+    );
+  }
+
+  // Dashed street centerlines
+  for (const [x1, y1, x2, y2] of [
+    [495, -120, 495, 1020],
+    [905, -120, 905, 1020],
+    [-120, 230, 1560, 230],
+    [-120, 610, 1560, 610],
+  ]) {
+    mapGroup.appendChild(
+      el('line', {
+        x1,
+        y1,
+        x2,
+        y2,
+        stroke: '#D5DCE2',
+        'stroke-width': '1',
+        'stroke-dasharray': '8 6',
+      }),
+    );
+  }
+
+  // Property parcel boundaries
+  for (const [x1, y1, x2, y2] of [
+    [160, -80, 160, 205],
+    [320, 255, 320, 585],
+    [220, 415, 470, 415],
+    [685, 255, 685, 585],
+    [520, 435, 880, 435],
+    [1110, 255, 1110, 585],
+    [930, 410, 1460, 410],
+    [660, 635, 660, 960],
+    [1080, 635, 1080, 960],
+  ]) {
+    mapGroup.appendChild(
+      el('line', { x1, y1, x2, y2, stroke: '#C6CED6', 'stroke-width': '1' }),
+    );
+  }
+
+  // Outer plan boundary emphasis around central quarter
+  mapGroup.appendChild(
+    el('rect', {
+      x: 520,
+      y: 255,
+      width: 360,
+      height: 330,
+      fill: 'none',
+      stroke: '#9AA5B1',
+      'stroke-width': '1.6',
+      'stroke-dasharray': '10 4 2 4',
+    }),
+  );
+
+  // Architectural building footprints with subtle ridge diagonals
+  const buildings: ReadonlyArray<readonly [number, number, number, number]> = [
+    [190, 65, 110, 64],
+    [335, 95, 95, 72],
+    [555, 75, 145, 78],
+    [735, 95, 105, 58],
+    [1010, 75, 130, 68],
+    [235, 295, 175, 80],
+    [260, 445, 140, 92],
+    [555, 295, 100, 110],
+    [715, 290, 125, 78],
+    [710, 465, 130, 82],
+    [975, 295, 95, 80],
+    [1145, 285, 145, 76],
+    [985, 445, 110, 95],
+    [1165, 455, 105, 80],
+    [535, 675, 95, 125],
+    [715, 680, 135, 86],
+    [965, 680, 88, 115],
+  ];
+  for (const [bx, by, bw, bh] of buildings) {
+    mapGroup.appendChild(
+      el('rect', {
+        x: bx,
+        y: by,
+        width: bw,
+        height: bh,
+        fill: '#EDF1F5',
+        stroke: '#BDC6D0',
+        'stroke-width': '1',
+      }),
+    );
+    mapGroup.appendChild(
+      el('line', {
+        x1: bx + 8,
+        y1: by + bh * 0.5,
+        x2: bx + bw - 8,
+        y2: by + bh * 0.5,
+        stroke: '#D2DAE2',
+        'stroke-width': '0.8',
+      }),
+    );
+  }
+
+  // Subtle SWEREF coordinate crosses
+  for (const [cx, cy] of [
+    [240, 170],
+    [600, 170],
+    [1020, 170],
+    [240, 520],
+    [1020, 520],
+    [600, 760],
+  ]) {
+    mapGroup.append(
+      el('line', { x1: cx - 7, y1: cy, x2: cx + 7, y2: cy, stroke: '#B8C2CC', 'stroke-width': '1' }),
+      el('line', { x1: cx, y1: cy - 7, x2: cx, y2: cy + 7, stroke: '#B8C2CC', 'stroke-width': '1' }),
+    );
+  }
+
+  svg.appendChild(mapGroup);
+  return svg;
 }
 
 function formatMetaValue(val: string | number | null | undefined): string {
@@ -482,60 +679,11 @@ export function renderStep1Underlag(
   };
   const cachedGkRenderItems = buildGkRenderItems();
 
-  // Left rail quick buttons
-  const railNewBtn = document.createElement('button');
-  railNewBtn.type = 'button';
-  railNewBtn.className = 'pv-rail-badge';
-  setElementTooltip(railNewBtn, { title: I18N_SV.step2.newPlanBtn, side: 'right' });
-  railNewBtn.setAttribute('aria-label', I18N_SV.step2.newPlanBtn);
-  railNewBtn.appendChild(makeIcon(FilePlus2));
-  railNewBtn.addEventListener('click', () => callbacks.onCreateNewPlan());
+  // Left rail kept empty in Steg 1 (full-bleed map + floating right inspector + bottom-left drawer)
 
-  const railOpenBtn = document.createElement('button');
-  railOpenBtn.type = 'button';
-  railOpenBtn.className = 'pv-rail-badge';
-  setElementTooltip(railOpenBtn, { title: I18N_SV.step1.openPlanBtn, side: 'right' });
-  railOpenBtn.setAttribute('aria-label', I18N_SV.step1.openPlanBtn);
-  railOpenBtn.appendChild(makeIcon(FolderOpen));
-  railOpenBtn.addEventListener('click', () => void handleOpenPlan());
-
-  const railSaveBtn = document.createElement('button');
-  railSaveBtn.type = 'button';
-  railSaveBtn.className = 'pv-rail-badge';
-  setElementTooltip(railSaveBtn, { title: I18N_SV.step1.savePlanBtn, side: 'right' });
-  railSaveBtn.setAttribute('aria-label', I18N_SV.step1.savePlanBtn);
-  railSaveBtn.disabled = !state.planDoc;
-  railSaveBtn.appendChild(makeIcon(Save));
-  railSaveBtn.addEventListener('click', () => void handleSavePlan());
-
-  const railGkBtn = document.createElement('button');
-  railGkBtn.type = 'button';
-  railGkBtn.className = 'pv-rail-badge';
-  setElementTooltip(railGkBtn, { title: I18N_SV.step1.openGrundkartaBtn, side: 'right' });
-  railGkBtn.setAttribute('aria-label', I18N_SV.step1.openGrundkartaBtn);
-  railGkBtn.appendChild(makeIcon(Layers));
-  railGkBtn.addEventListener('click', () => void handleOpenGrundkarta());
-
-  railEl.append(railNewBtn, railOpenBtn, railSaveBtn, railGkBtn);
-
-  // Center stage: Interactive Map Canvas Card
+  // Center stage: Full-bleed interactive map viewport + floating bottom-right zoom pill
   const mapCard = document.createElement('section');
   mapCard.className = 'pv-card pv-map-card';
-
-  const toolbar = document.createElement('div');
-  toolbar.className = 'pv-map-toolbar';
-
-  const leftTools = document.createElement('div');
-  leftTools.className = 'pv-map-toolbar-group';
-
-  const mapTitle = document.createElement('strong');
-  mapTitle.textContent = I18N_SV.step1.mapHeading;
-  leftTools.appendChild(mapTitle);
-
-  const scaleLabel = document.createElement('label');
-  scaleLabel.htmlFor = 'pv-scale-select';
-  scaleLabel.className = 'pv-muted';
-  scaleLabel.textContent = I18N_SV.step1.scaleLabel;
 
   const scaleSelect = document.createElement('select');
   scaleSelect.id = 'pv-scale-select';
@@ -551,11 +699,6 @@ export function renderStep1Underlag(
     if (s === Math.round(state.scaleDenominator)) opt.selected = true;
     scaleSelect.appendChild(opt);
   }
-
-  const crsLabel = document.createElement('label');
-  crsLabel.htmlFor = 'pv-crs-select';
-  crsLabel.className = 'pv-muted';
-  crsLabel.textContent = I18N_SV.step1.crsLabel;
 
   const crsSelect = document.createElement('select');
   crsSelect.id = 'pv-crs-select';
@@ -573,16 +716,11 @@ export function renderStep1Underlag(
     callbacks.onCrsChanged(crsSelect.value);
   });
 
-  leftTools.append(scaleLabel, scaleSelect, crsLabel, crsSelect);
-
-  const rightTools = document.createElement('div');
-  rightTools.className = 'pv-map-toolbar-group';
-
   const zoomInBtn = document.createElement('button');
   zoomInBtn.type = 'button';
   zoomInBtn.className = 'pv-btn pv-btn-sm';
   zoomInBtn.setAttribute('aria-label', I18N_SV.step1.zoomIn);
-  setElementTooltip(zoomInBtn, { title: I18N_SV.step1.zoomIn, side: 'bottom' });
+  setElementTooltip(zoomInBtn, { title: I18N_SV.step1.zoomIn, side: 'top' });
   zoomInBtn.setAttribute('data-testid', 'zoom-in-btn');
   zoomInBtn.appendChild(makeIcon(ZoomIn));
 
@@ -590,7 +728,7 @@ export function renderStep1Underlag(
   zoomOutBtn.type = 'button';
   zoomOutBtn.className = 'pv-btn pv-btn-sm';
   zoomOutBtn.setAttribute('aria-label', I18N_SV.step1.zoomOut);
-  setElementTooltip(zoomOutBtn, { title: I18N_SV.step1.zoomOut, side: 'bottom' });
+  setElementTooltip(zoomOutBtn, { title: I18N_SV.step1.zoomOut, side: 'top' });
   zoomOutBtn.setAttribute('data-testid', 'zoom-out-btn');
   zoomOutBtn.appendChild(makeIcon(ZoomOut));
 
@@ -598,10 +736,13 @@ export function renderStep1Underlag(
   fitBtn.type = 'button';
   fitBtn.className = 'pv-btn pv-btn-sm';
   fitBtn.setAttribute('data-testid', 'fit-plan-btn');
-  fitBtn.append(makeIcon(Maximize2), document.createTextNode(I18N_SV.step1.fitToPlan));
+  fitBtn.setAttribute('aria-label', I18N_SV.step1.fitToPlan);
+  setElementTooltip(fitBtn, { title: I18N_SV.step1.fitToPlan, side: 'top' });
+  fitBtn.append(makeIcon(Maximize2), document.createTextNode('Anpassa'));
 
-  rightTools.append(zoomInBtn, zoomOutBtn, fitBtn);
-  toolbar.append(leftTools, rightTools);
+  const zoomPill = document.createElement('div');
+  zoomPill.className = 'pv-zoom-pill';
+  zoomPill.append(zoomOutBtn, scaleSelect, zoomInBtn, fitBtn);
 
   const viewportEl = document.createElement('div');
   viewportEl.className = 'pv-map-viewport';
@@ -611,7 +752,7 @@ export function renderStep1Underlag(
   canvas.setAttribute('data-testid', 'map-canvas');
   viewportEl.appendChild(canvas);
 
-  mapCard.append(toolbar, viewportEl);
+  mapCard.append(viewportEl, zoomPill);
   stageEl.appendChild(mapCard);
 
   // Interactive pan/zoom state (kept local for 60 fps redraws without DOM rebuilds)
@@ -642,6 +783,65 @@ export function renderStep1Underlag(
     };
   };
 
+  const fitBoundsInSafeViewport = (
+    bounds: readonly [number, number, number, number],
+  ): void => {
+    const vpRect = viewportEl.getBoundingClientRect();
+    const cssW = Math.max(320, vpRect.width || 1440);
+    const cssH = Math.max(240, vpRect.height || 900);
+
+    const panelRect = panelEl.getBoundingClientRect();
+    const padRight =
+      panelRect.width > 0 && panelRect.height > 0
+        ? Math.max(16, vpRect.right - panelRect.left + 12)
+        : 16;
+
+    const headerEl = document.querySelector<HTMLElement>('.pv-header');
+    const headerRect = headerEl?.getBoundingClientRect();
+    const padTop =
+      headerRect && headerRect.height > 0
+        ? Math.max(72, headerRect.bottom - vpRect.top + 12)
+        : 76;
+
+    const drawerEl = stageEl.querySelector<HTMLElement>('[data-testid="underlag-detail-drawer"]');
+    const drawerRect = drawerEl?.getBoundingClientRect();
+    const sbEl = document.querySelector<HTMLElement>('.pv-statusbar');
+    const sbRect = sbEl?.getBoundingClientRect();
+    let padBottom = 64;
+    if (sbRect && sbRect.height > 0) {
+      padBottom = Math.max(padBottom, vpRect.bottom - sbRect.top + 12);
+    }
+    if (drawerRect && drawerRect.height > 0 && !drawerEl?.classList.contains('is-collapsed')) {
+      padBottom = Math.max(padBottom, Math.min(280, vpRect.bottom - drawerRect.top + 12));
+    }
+
+    const padLeft = 16;
+    const safeW = Math.max(200, cssW - padLeft - padRight);
+    const safeH = Math.max(180, cssH - padTop - padBottom);
+
+    isZooming = false;
+    gkCache.invalidate();
+    localScale = chooseMapFitScale(
+      Math.max(10, bounds[2] - bounds[0]),
+      Math.max(10, bounds[3] - bounds[1]),
+      safeW / CSS_PX_PER_MM,
+      safeH / CSS_PX_PER_MM,
+    );
+
+    const bCenterE = 0.5 * (bounds[0] + bounds[2]);
+    const bCenterN = 0.5 * (bounds[1] + bounds[3]);
+    const safeCenterXPx = padLeft + safeW * 0.5;
+    const safeCenterYPx = padTop + safeH * 0.5;
+    const offsetXMm = (safeCenterXPx - cssW * 0.5) / CSS_PX_PER_MM;
+    const offsetYMm = (safeCenterYPx - cssH * 0.5) / CSS_PX_PER_MM;
+    const mmPerM = 1000.0 / localScale;
+    localCenterE = bCenterE - offsetXMm / mmPerM;
+    localCenterN = bCenterN + offsetYMm / mmPerM;
+
+    syncScaleSelect(scaleSelect, localScale);
+    callbacks.onViewChanged(localCenterE, localCenterN, localScale);
+  };
+
   const drawNow = (): void => {
     if (destroyed) return;
     const rect = viewportEl.getBoundingClientRect();
@@ -664,17 +864,7 @@ export function renderStep1Underlag(
       if (!computePlanBounds(planLayers) && cachedGkRenderItems.length > 0) {
         const robust = computeRobustGrundkartaBounds(cachedGkRenderItems);
         if (robust) {
-          const [minX, minY, maxX, maxY] = robust.bounds;
-          localCenterE = 0.5 * (minX + maxX);
-          localCenterN = 0.5 * (minY + maxY);
-          localScale = chooseMapFitScale(
-            maxX - minX,
-            maxY - minY,
-            cssW / CSS_PX_PER_MM,
-            cssH / CSS_PX_PER_MM,
-          );
-          syncScaleSelect(scaleSelect, localScale);
-          callbacks.onViewChanged(localCenterE, localCenterN, localScale);
+          fitBoundsInSafeViewport(robust.bounds);
         }
       }
     }
@@ -687,7 +877,7 @@ export function renderStep1Underlag(
 
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = '#F8F9FA';
     ctx.fillRect(0, 0, targetW, targetH);
     ctx.restore();
 
@@ -761,19 +951,7 @@ export function renderStep1Underlag(
       bounds = computeRobustGrundkartaBounds(cachedGkRenderItems)?.bounds ?? null;
     }
     if (bounds) {
-      isZooming = false;
-      gkCache.invalidate();
-      localCenterE = 0.5 * (bounds[0] + bounds[2]);
-      localCenterN = 0.5 * (bounds[1] + bounds[3]);
-      const vp = currentViewport();
-      localScale = chooseMapFitScale(
-        bounds[2] - bounds[0],
-        bounds[3] - bounds[1],
-        vp.boxMm[2],
-        vp.boxMm[3],
-      );
-      syncScaleSelect(scaleSelect, localScale);
-      callbacks.onViewChanged(localCenterE, localCenterN, localScale);
+      fitBoundsInSafeViewport(bounds);
       scheduleDraw();
     }
   });
@@ -884,8 +1062,8 @@ export function renderStep1Underlag(
 
   const detailDrawer = document.createElement('div');
   detailDrawer.className = isDetailCollapsed
-    ? 'pv-detail-drawer is-collapsed'
-    : 'pv-detail-drawer';
+    ? 'pv-detail-drawer pv-underlag-drawer is-collapsed'
+    : 'pv-detail-drawer pv-underlag-drawer';
   detailDrawer.setAttribute('data-testid', 'underlag-detail-drawer');
 
   const detailBar = document.createElement('div');
@@ -1130,15 +1308,22 @@ export function renderStep1Underlag(
   // Right inspector panel
   const title = document.createElement('h2');
   title.className = 'pv-card-title';
-  title.textContent = I18N_SV.step1.title;
+  title.textContent = 'Underlag & Koordinatsystem';
   const { card: actionCard, body: actionBody } = makeCollapsibleCard(
     title,
     'step1:actions',
     state.collapsedPanelSections,
   );
 
+  const crsField = document.createElement('div');
+  crsField.className = 'pv-field';
+  const crsFieldLbl = document.createElement('label');
+  crsFieldLbl.htmlFor = 'pv-crs-select';
+  crsFieldLbl.textContent = I18N_SV.step1.crsLabel;
+  crsField.append(crsFieldLbl, crsSelect);
+
   const intro = document.createElement('p');
-  intro.className = 'pv-muted';
+  intro.className = 'pv-muted pv-mt-sm';
   intro.textContent = I18N_SV.step1.intro;
 
   const btnRow = document.createElement('div');
@@ -1286,7 +1471,7 @@ export function renderStep1Underlag(
 
   dxfBox.append(dxfCrsField, dxfInputField, dxfProgressBar, dxfProgressText);
 
-  actionBody.append(intro, btnRow, dxfBox);
+  actionBody.append(crsField, intro, btnRow, dxfBox);
   panelEl.appendChild(actionCard);
 
   // Start view: shown over the empty map until a plan, grundkarta, or CAD underlay is open
@@ -1295,74 +1480,163 @@ export function renderStep1Underlag(
     start.className = 'pv-start';
     start.setAttribute('data-testid', 'start-view');
 
-    const fig = document.createElement('div');
-    fig.className = 'pv-start-bild';
-    const img = document.createElement('img');
-    img.src = startImageUrl;
-    img.alt = I18N_SV.step1.startImageAlt;
-    fig.appendChild(img);
+    const backdrop = createArchitecturalGroundBackdropSvg('pv-start-backdrop');
 
-    const body = document.createElement('div');
-    body.className = 'pv-start-text';
+    const card = document.createElement('div');
+    card.className = 'pv-start-card';
+
+    const logoRow = document.createElement('div');
+    logoRow.className = 'pv-start-logo-row';
+    const ns = 'http://www.w3.org/2000/svg';
+    const logoSvg = document.createElementNS(ns, 'svg');
+    logoSvg.setAttribute('viewBox', '0 0 28 28');
+    logoSvg.setAttribute('width', '28');
+    logoSvg.setAttribute('height', '28');
+    logoSvg.setAttribute('aria-hidden', 'true');
+    const lr1 = document.createElementNS(ns, 'rect');
+    lr1.setAttribute('x', '3.5');
+    lr1.setAttribute('y', '4.5');
+    lr1.setAttribute('width', '12');
+    lr1.setAttribute('height', '18');
+    lr1.setAttribute('rx', '2');
+    lr1.setAttribute('fill', '#DCE6DF');
+    lr1.setAttribute('stroke', '#1F2933');
+    lr1.setAttribute('stroke-width', '1.6');
+    const lr2 = document.createElementNS(ns, 'rect');
+    lr2.setAttribute('x', '12.5');
+    lr2.setAttribute('y', '10.5');
+    lr2.setAttribute('width', '12');
+    lr2.setAttribute('height', '12');
+    lr2.setAttribute('rx', '2');
+    lr2.setAttribute('fill', '#FFFFFF');
+    lr2.setAttribute('stroke', '#1F2933');
+    lr2.setAttribute('stroke-width', '1.6');
+    const lp1 = document.createElementNS(ns, 'path');
+    lp1.setAttribute('d', 'M7 10h5M7 14.5h3.5');
+    lp1.setAttribute('stroke', '#2E6B55');
+    lp1.setAttribute('stroke-width', '1.6');
+    lp1.setAttribute('stroke-linecap', 'round');
+    logoSvg.append(lr1, lr2, lp1);
+
     const h = document.createElement('h1');
     h.className = 'pv-start-titel';
     h.textContent = I18N_SV.appName;
+    logoRow.append(logoSvg, h);
+
     const tag = document.createElement('p');
     tag.className = 'pv-start-ingress';
     tag.textContent = I18N_SV.step1.startTagline;
 
     const actions = document.createElement('div');
     actions.className = 'pv-start-val';
-    const proxy = (
-      label: string,
-      icon: Parameters<typeof makeIcon>[0],
-      target: HTMLButtonElement,
-      testId: string,
-      primary = false,
-    ): HTMLButtonElement => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = primary ? 'pv-btn pv-btn-primary' : 'pv-btn';
-      b.setAttribute('data-testid', testId);
-      b.append(makeIcon(icon), document.createTextNode(label));
-      b.addEventListener('click', () => target.click());
-      return b;
-    };
-    actions.append(
-      proxy(I18N_SV.step2.newPlanBtn, FilePlus2, newBtn, 'start-new-plan-btn', true),
-      proxy(I18N_SV.step1.openPlanBtn, FolderOpen, openBtn, 'start-open-gpkg-btn'),
-      proxy(I18N_SV.step1.openGrundkartaBtn, Layers, gkBtn, 'start-open-grundkarta-btn'),
-    );
 
-    const taraWrap = document.createElement('div');
-    taraWrap.className = 'pv-start-tara-wrap';
-    const taraBtn = document.createElement('button');
-    taraBtn.type = 'button';
-    taraBtn.className = 'pv-btn pv-start-tara-btn';
-    taraBtn.setAttribute('data-testid', 'start-tara-challenge-btn');
-    taraBtn.append(makeIcon(Timer), document.createTextNode('Öva på tid — Taras utmaning'));
-    setElementTooltip(taraBtn, {
-      title: 'Taras utmaning (ca 2 min)',
-      desc: 'Lär dig plankarteflödet på ett övningskvarter och försök slå Taras rekord.',
-      side: 'right',
-    });
-    taraBtn.addEventListener('click', () => {
-      callbacks.onStartTaraChallenge?.();
-    });
-    taraWrap.appendChild(taraBtn);
+    const newPlanPrimary = document.createElement('button');
+    newPlanPrimary.type = 'button';
+    newPlanPrimary.className = 'pv-btn pv-btn-primary pv-start-primary-btn';
+    newPlanPrimary.setAttribute('data-testid', 'start-new-plan-btn');
+    newPlanPrimary.append(makeIcon(Plus, 16), document.createTextNode('Ny detaljplan'));
+    newPlanPrimary.addEventListener('click', () => callbacks.onCreateNewPlan());
+
+    const chipsWrap = document.createElement('div');
+    chipsWrap.className = 'pv-start-chips-wrap';
+    const chipsLabel = document.createElement('span');
+    chipsLabel.className = 'pv-start-chips-label';
+    chipsLabel.textContent = 'Snabbstart från planmall:';
+
+    const chipsRow = document.createElement('div');
+    chipsRow.className = 'pv-start-chips';
+    const QUICK_TEMPLATES: ReadonlyArray<{
+      readonly id: PlanTemplateId;
+      readonly label: string;
+      readonly swatch: string;
+    }> = [
+      { id: 'bostadskvarter_gata', label: 'Bostadskvarter', swatch: '#F5E6A3' },
+      { id: 'blandstad_bc', label: 'Blandstad B+C', swatch: 'linear-gradient(135deg, #F5E6A3 50%, #EAB8A8 50%)' },
+      { id: 'skola_park', label: 'Skola/Park', swatch: '#CBE2CC' },
+    ];
+    for (const tpl of QUICK_TEMPLATES) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'pv-template-chip';
+      chip.setAttribute('data-testid', `start-template-chip-${tpl.id}`);
+      const sw = document.createElement('span');
+      sw.className = 'pv-template-swatch';
+      sw.style.background = tpl.swatch;
+      sw.setAttribute('aria-hidden', 'true');
+      chip.append(sw, document.createTextNode(tpl.label));
+      chip.addEventListener('click', () => callbacks.onCreateNewPlan(tpl.id));
+      chipsRow.appendChild(chip);
+    }
+    chipsWrap.append(chipsLabel, chipsRow);
+    actions.append(newPlanPrimary, chipsWrap);
+
+    const divider = document.createElement('div');
+    divider.className = 'pv-start-divider';
+    divider.setAttribute('aria-hidden', 'true');
+
+    const secondary = document.createElement('div');
+    secondary.className = 'pv-start-secondary';
+    const openPlanStartBtn = document.createElement('button');
+    openPlanStartBtn.type = 'button';
+    openPlanStartBtn.className = 'pv-btn';
+    openPlanStartBtn.setAttribute('data-testid', 'start-open-gpkg-btn');
+    openPlanStartBtn.append(makeIcon(FolderOpen, 15), document.createTextNode('Öppna plan (.gpkg / NGP)'));
+    openPlanStartBtn.addEventListener('click', () => openBtn.click());
+
+    const openGkStartBtn = document.createElement('button');
+    openGkStartBtn.type = 'button';
+    openGkStartBtn.className = 'pv-btn';
+    openGkStartBtn.setAttribute('data-testid', 'start-open-grundkarta-btn');
+    openGkStartBtn.append(makeIcon(Layers, 15), document.createTextNode('Öppna grundkarta'));
+    openGkStartBtn.addEventListener('click', () => gkBtn.click());
+
+    secondary.append(openPlanStartBtn, openGkStartBtn);
 
     const note = document.createElement('p');
     note.className = 'pv-start-not';
     note.textContent = I18N_SV.step1.startNote;
 
+    const footer = document.createElement('div');
+    footer.className = 'pv-start-footer';
+
+    const taraBtn = document.createElement('button');
+    taraBtn.type = 'button';
+    taraBtn.className = 'pv-btn pv-start-tara-btn';
+    taraBtn.setAttribute('data-testid', 'start-tara-challenge-btn');
+    taraBtn.append(makeIcon(Timer, 14), document.createTextNode('Öva på tid — Taras utmaning'));
+    setElementTooltip(taraBtn, {
+      title: 'Taras utmaning (ca 2 min)',
+      desc: 'Lär dig plankarteflödet på ett övningskvarter och försök slå Taras rekord.',
+      side: 'top',
+    });
+    taraBtn.addEventListener('click', () => {
+      callbacks.onStartTaraChallenge?.();
+    });
+
+    const aboutBtn = document.createElement('button');
+    aboutBtn.type = 'button';
+    aboutBtn.className = 'pv-btn pv-btn-sm pv-btn-ghost';
+    aboutBtn.setAttribute('data-testid', 'om-planverktyget-btn');
+    aboutBtn.textContent = I18N_SV.status.aboutButton;
+    aboutBtn.addEventListener('click', () => {
+      if (callbacks.onOpenAbout) {
+        callbacks.onOpenAbout();
+      } else {
+        const statusbarOm = document.querySelector<HTMLButtonElement>('.pv-statusbar .pv-status-right > button:last-of-type');
+        statusbarOm?.click();
+      }
+    });
+
+    footer.append(taraBtn, aboutBtn);
+
     const credit = document.createElement('p');
     credit.className = 'pv-start-kredit';
     credit.setAttribute('data-testid', 'start-painting-credit');
     credit.textContent = I18N_SV.step1.startPaintingCredit;
-    credit.hidden = !I18N_SV.step1.startPaintingCredit;
+    credit.hidden = true;
 
-    body.append(h, tag, actions, taraWrap, note, credit);
-    start.append(fig, body);
+    card.append(logoRow, tag, actions, divider, secondary, note, footer, credit);
+    start.append(backdrop, card);
     stageEl.appendChild(start);
   }
 

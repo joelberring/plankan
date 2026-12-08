@@ -70,12 +70,48 @@ export function openToolWheel(opts: ToolWheelOptions): () => void {
   ringSvg.setAttribute('width', String(SIZE_PX));
   ringSvg.setAttribute('height', String(SIZE_PX));
   ringSvg.setAttribute('aria-hidden', 'true');
-  const circle = document.createElementNS(svgNs, 'circle');
-  circle.setAttribute('cx', String(half));
-  circle.setAttribute('cy', String(half));
-  circle.setAttribute('r', String(RADIUS_PX));
-  circle.setAttribute('stroke-width', String(BAND_PX));
-  ringSvg.appendChild(circle);
+
+  const rInner = RADIUS_PX - BAND_PX / 2;
+  const rOuter = RADIUS_PX + BAND_PX / 2;
+  const sectorStep = (Math.PI * 2) / WHEEL_TOOLS.length;
+
+  WHEEL_TOOLS.forEach((toolId, idx) => {
+    const a0 = -Math.PI / 2 + (idx - 0.5) * sectorStep;
+    const a1 = -Math.PI / 2 + (idx + 0.5) * sectorStep;
+    const x0o = half + Math.cos(a0) * rOuter;
+    const y0o = half + Math.sin(a0) * rOuter;
+    const x1o = half + Math.cos(a1) * rOuter;
+    const y1o = half + Math.sin(a1) * rOuter;
+    const x1i = half + Math.cos(a1) * rInner;
+    const y1i = half + Math.sin(a1) * rInner;
+    const x0i = half + Math.cos(a0) * rInner;
+    const y0i = half + Math.sin(a0) * rInner;
+    const isActive = opts.activeTool === toolId;
+    const sector = document.createElementNS(svgNs, 'path');
+    sector.setAttribute(
+      'd',
+      `M ${x0o.toFixed(2)} ${y0o.toFixed(2)} A ${rOuter} ${rOuter} 0 0 1 ${x1o.toFixed(2)} ${y1o.toFixed(2)} L ${x1i.toFixed(2)} ${y1i.toFixed(2)} A ${rInner} ${rInner} 0 0 0 ${x0i.toFixed(2)} ${y0i.toFixed(2)} Z`,
+    );
+    sector.setAttribute('fill', isActive ? '#DCE6DF' : '#FFFFFF');
+    sector.setAttribute('stroke', isActive ? '#2E6B55' : '#1F2933');
+    sector.setAttribute('stroke-opacity', isActive ? '1' : '0.14');
+    sector.setAttribute('stroke-width', isActive ? '1.4' : '1');
+    ringSvg.appendChild(sector);
+  });
+
+  const hubCircle = document.createElementNS(svgNs, 'circle');
+  hubCircle.setAttribute('cx', String(half));
+  hubCircle.setAttribute('cy', String(half));
+  hubCircle.setAttribute('r', '10');
+  hubCircle.setAttribute('fill', '#FFFFFF');
+  hubCircle.setAttribute('stroke', '#1F2933');
+  hubCircle.setAttribute('stroke-width', '1.4');
+  const hubDot = document.createElementNS(svgNs, 'circle');
+  hubDot.setAttribute('cx', String(half));
+  hubDot.setAttribute('cy', String(half));
+  hubDot.setAttribute('r', '3');
+  hubDot.setAttribute('fill', '#2E6B55');
+  ringSvg.append(hubCircle, hubDot);
   root.appendChild(ringSvg);
 
   let closed = false;

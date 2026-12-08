@@ -1,4 +1,18 @@
-import { createElement, HelpCircle, PanelRightClose, PanelRightOpen, X } from 'lucide';
+import {
+  ArrowRight,
+  CheckCircle2,
+  ChevronRight,
+  createElement,
+  Download,
+  FolderOpen,
+  HelpCircle,
+  PanelRightClose,
+  PanelRightOpen,
+  RefreshCw,
+  Save,
+  TriangleAlert,
+  X,
+} from 'lucide';
 import {
   NEUTRAL_PROFILE_ID,
   KOMMUNER,
@@ -242,7 +256,7 @@ export interface AppState {
   focusedIssue: ValidationIssue | null;
   savedAt: string | null;
   isOmModalOpen: boolean;
-  kommunDialog: { readonly mode: 'new' | 'complete' } | null;
+  kommunDialog: { readonly mode: 'new' | 'complete'; readonly templateId?: PlanTemplateId } | null;
   isHelpModalOpen: boolean;
   isPanelCollapsed: boolean;
   isUnderlagDetailCollapsed: boolean;
@@ -1955,7 +1969,10 @@ export class PlanverktygetApp {
    * Dialog där användaren väljer kommun (och för en ny plan även koordinatsystem och kartstil).
    * Inget är förvalt: planen får ingen kommun förrän användaren valt en.
    */
-  private renderKommunDialog(mode: 'new' | 'complete'): HTMLElement {
+  private renderKommunDialog(
+    mode: 'new' | 'complete',
+    preselectedTemplateId?: PlanTemplateId,
+  ): HTMLElement {
     const isNew = mode === 'new';
     const backdrop = document.createElement('div');
     backdrop.className = 'pv-modal-backdrop';
@@ -2023,7 +2040,7 @@ export class PlanverktygetApp {
 
     let crsSel: HTMLSelectElement | null = null;
     let nameInp: HTMLInputElement | null = null;
-    let selectedTemplateId: PlanTemplateId = 'tom';
+    let selectedTemplateId: PlanTemplateId = preselectedTemplateId ?? 'tom';
     if (isNew) {
       nameInp = document.createElement('input');
       nameInp.type = 'text';
@@ -2268,6 +2285,7 @@ export class PlanverktygetApp {
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'pv-btn pv-btn-primary';
+    closeBtn.setAttribute('data-testid', 'om-planverktyget-close');
     closeBtn.textContent = I18N_SV.aboutModal.close;
     closeBtn.addEventListener('click', () => {
       this.state.isOmModalOpen = false;
@@ -2513,28 +2531,95 @@ export class PlanverktygetApp {
       this.evaluateTaraChallengeProgress();
     }
 
+    const isStartView =
+      this.state.activeStep === 1 &&
+      this.state.planDoc === null &&
+      this.state.grundkartaDoc === null &&
+      this.state.cadUnderlays.length === 0;
+    const draftBanner = this.state.pendingDraft
+      ? this.renderDraftRecoveryBanner(this.state.pendingDraft)
+      : null;
+
     const shell = document.createElement('div');
     shell.className = 'pv-shell';
+    if (isStartView) shell.classList.add('is-start-view');
+    if (this.state.activeStep === 5) shell.classList.add('is-step-blad');
+    if (this.state.isPanelCollapsed) shell.classList.add('is-panel-collapsed');
+    if (this.taraSession) shell.classList.add('has-tara-hud');
+    if (draftBanner) shell.classList.add('has-draft-banner');
 
-    // Top 5-step header bar
+    // Top 3-capsule floating header bar
     const header = document.createElement('header');
     header.className = 'pv-header';
 
-    const brand = document.createElement('div');
-    brand.className = 'pv-brand';
+    const brandCapsule = document.createElement('div');
+    brandCapsule.className = 'pv-capsule pv-brand-capsule';
+    const brandSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    brandSvg.setAttribute('viewBox', '0 0 24 24');
+    brandSvg.setAttribute('width', '18');
+    brandSvg.setAttribute('height', '18');
+    brandSvg.setAttribute('aria-hidden', 'true');
+    brandSvg.setAttribute('class', 'pv-brand-icon');
+    const r1 = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    r1.setAttribute('x', '3');
+    r1.setAttribute('y', '4');
+    r1.setAttribute('width', '10');
+    r1.setAttribute('height', '15');
+    r1.setAttribute('rx', '1.5');
+    r1.setAttribute('fill', '#DCE6DF');
+    r1.setAttribute('stroke', '#1F2933');
+    r1.setAttribute('stroke-width', '1.5');
+    const r2 = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    r2.setAttribute('x', '11');
+    r2.setAttribute('y', '9');
+    r2.setAttribute('width', '10');
+    r2.setAttribute('height', '10');
+    r2.setAttribute('rx', '1.5');
+    r2.setAttribute('fill', '#FFFFFF');
+    r2.setAttribute('stroke', '#1F2933');
+    r2.setAttribute('stroke-width', '1.5');
+    const p1 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p1.setAttribute('d', 'M6 9h4M6 13h3');
+    p1.setAttribute('stroke', '#2E6B55');
+    p1.setAttribute('stroke-width', '1.5');
+    p1.setAttribute('stroke-linecap', 'round');
+    brandSvg.append(r1, r2, p1);
+
     const brandTitle = document.createElement('h1');
     brandTitle.className = 'pv-brand-title';
     brandTitle.textContent = I18N_SV.appName;
-    const brandSub = document.createElement('span');
-    brandSub.className = 'pv-brand-sub';
-    brandSub.textContent = I18N_SV.appSubtitle;
-    brand.append(brandTitle, brandSub);
+
+    const brandSep = document.createElement('span');
+    brandSep.className = 'pv-brand-sep';
+    brandSep.setAttribute('aria-hidden', 'true');
+    brandSep.textContent = '·';
+
+    const brandProject = document.createElement('span');
+    brandProject.className = 'pv-brand-project';
+    const activeProjectName = this.state.planDoc
+      ? (this.state.planMetadata.plannamn?.trim() || 'Ny detaljplan')
+      : 'Nytt projekt';
+    brandProject.textContent = activeProjectName;
+    brandProject.title = activeProjectName;
+
+    brandCapsule.append(brandSvg, brandTitle, brandSep, brandProject);
 
     const nav = document.createElement('nav');
-    nav.className = 'pv-steps';
+    nav.className = 'pv-steps pv-capsule';
     nav.setAttribute('aria-label', 'Arbetssteg');
 
-    for (const step of I18N_SV.steps) {
+    I18N_SV.steps.forEach((step, idx) => {
+      if (idx > 0) {
+        const chev = document.createElement('span');
+        chev.className = 'pv-step-chevron';
+        chev.setAttribute('aria-hidden', 'true');
+        const chevIcon = createElement(ChevronRight);
+        chevIcon.setAttribute('width', '13');
+        chevIcon.setAttribute('height', '13');
+        chev.appendChild(chevIcon);
+        nav.appendChild(chev);
+      }
+
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className =
@@ -2545,8 +2630,8 @@ export class PlanverktygetApp {
       btn.setAttribute('data-step', String(step.id));
 
       const numSpan = document.createElement('span');
-      numSpan.className = 'pv-step-num';
-      numSpan.textContent = step.num;
+      numSpan.className = 'pv-sr-inline';
+      numSpan.textContent = `${step.num} `;
 
       const labelSpan = document.createElement('span');
       labelSpan.textContent = step.label;
@@ -2557,14 +2642,14 @@ export class PlanverktygetApp {
         this.render();
       });
       nav.appendChild(btn);
-    }
+    });
 
     const headerActions = document.createElement('div');
-    headerActions.className = 'pv-header-actions';
+    headerActions.className = 'pv-capsule pv-header-actions';
 
     const panelToggleBtn = document.createElement('button');
     panelToggleBtn.type = 'button';
-    panelToggleBtn.className = 'pv-btn pv-btn-sm pv-panel-toggle-btn';
+    panelToggleBtn.className = 'pv-btn pv-btn-sm pv-btn-ghost pv-panel-toggle-btn';
     panelToggleBtn.setAttribute('data-testid', 'panel-toggle-btn');
     const syncPanelToggleButton = (): void => {
       panelToggleBtn.setAttribute('aria-expanded', String(!this.state.isPanelCollapsed));
@@ -2582,26 +2667,24 @@ export class PlanverktygetApp {
       );
     };
     syncPanelToggleButton();
-    panelToggleBtn.addEventListener('click', () => {
-      this.state.isPanelCollapsed = !this.state.isPanelCollapsed;
-      workspace.classList.toggle('is-panel-collapsed', this.state.isPanelCollapsed);
-      syncPanelToggleButton();
-    });
 
     const headerHelpBtn = document.createElement('button');
     headerHelpBtn.type = 'button';
-    headerHelpBtn.className = 'pv-btn pv-btn-sm';
+    headerHelpBtn.className = 'pv-btn pv-btn-sm pv-btn-ghost pv-help-trigger-btn';
     headerHelpBtn.setAttribute('data-testid', 'help-btn');
     headerHelpBtn.setAttribute('aria-label', I18N_SV.status.helpButtonAria);
-    headerHelpBtn.append(makeIcon(HelpCircle), document.createTextNode('?'));
+    headerHelpBtn.append(makeIcon(HelpCircle));
+    setElementTooltip(headerHelpBtn, {
+      title: 'Hjälp & snabbtangenter',
+      side: 'bottom',
+    });
     headerHelpBtn.addEventListener('click', () => {
       this.state.isHelpModalOpen = true;
       this.state.isOmModalOpen = false;
       this.render();
     });
-    headerActions.append(panelToggleBtn, headerHelpBtn);
 
-    header.append(brand, nav, headerActions);
+    header.append(brandCapsule, nav, headerActions);
 
     // Main workspace
     const workspace = document.createElement('main');
@@ -2609,6 +2692,13 @@ export class PlanverktygetApp {
       ? 'pv-workspace is-panel-collapsed'
       : 'pv-workspace';
     workspace.dataset.step = String(this.state.activeStep);
+
+    panelToggleBtn.addEventListener('click', () => {
+      this.state.isPanelCollapsed = !this.state.isPanelCollapsed;
+      shell.classList.toggle('is-panel-collapsed', this.state.isPanelCollapsed);
+      workspace.classList.toggle('is-panel-collapsed', this.state.isPanelCollapsed);
+      syncPanelToggleButton();
+    });
 
     const railEl = document.createElement('aside');
     railEl.className = 'pv-tool-rail';
@@ -2623,6 +2713,176 @@ export class PlanverktygetApp {
     panelEl.setAttribute('aria-label', 'Egenskaper');
 
     if (this.state.activeStep === 1) {
+      const step1Callbacks: Parameters<typeof renderStep1Underlag>[4] & {
+        onOpenAbout?: () => void;
+      } = {
+        onAutoFitApplied: () => {
+          this.pendingAutoFitGrundkarta = false;
+        },
+        onToggleDetailCollapsed: (collapsed) => {
+          this.state.isUnderlagDetailCollapsed = collapsed;
+        },
+        onCreateNewPlan: (templateId?: PlanTemplateId) => {
+          this.state.kommunDialog = { mode: 'new', templateId };
+          this.render();
+        },
+        onPlanLoaded: (doc, fileName, rawBytes) => {
+          this.state.planDoc = doc;
+          this.state.planFileName = fileName;
+          this.state.focusedIssue = null;
+          this.state.pendingDraft = null;
+          const crs = getDocumentCrsString(doc);
+          if (crs) this.state.crs = crs;
+
+          const bounds = computePlanBounds(gpkgLayersToEngineLayers(doc.layers));
+          if (bounds) {
+            const cx = 0.5 * (bounds[0] + bounds[2]);
+            const cy = 0.5 * (bounds[1] + bounds[3]);
+            this.state.viewCenter = { e: cx, n: cy };
+            this.state.viewOrigin = { e: cx, n: cy };
+            this.state.cursorCoord = { n: cy, e: cx };
+          }
+          this.rebuildControllerFromPlanDoc(doc);
+          this.state.planLegend = derivePlanLegendFromLayers(
+            gpkgLayersToEngineLayers(doc.layers),
+            BoverketCatalog.load(),
+          );
+          this.state.extraLayerToggles = createDefaultExtraLayerToggles();
+          this.state.legendBrowserUi = createDefaultLegendBrowserUiState();
+          this.state.activeLegendItemId = null;
+          this.state.labelPositions = {};
+          this.state.sectionLines = [];
+          this.state.activeSectionId = null;
+          this.state.planbeskrivningState = null;
+          this.state.solstudieMode = 'matrix';
+          this.state.solstudieSunHoursDate = '2027-06-21';
+          this.state.illustrationStudio = createDefaultStudioDocument(
+            this.state.planMetadata.plannamn,
+          );
+          this.state.illustrationStyleId = this.state.illustrationStudio.studioStyleId;
+          this.autosaveFileHandle = null;
+          const loadedKod = this.state.planMetadata?.kommunkod ?? null;
+          this.state.sheetConfig = {
+            ...this.state.sheetConfig,
+            profileId: defaultProfileForKommun(loadedKod),
+          };
+          this.state.kommunDialog = findKommun(loadedKod) ? null : { mode: 'complete' };
+
+          const now = formatTimeHHMM(new Date());
+          this.state.savedAt = now;
+          this.state.feedback = {
+            kind: 'ok',
+            message: `${I18N_SV.step1.projectLoaded}: ${fileName}`,
+            step: 1,
+          };
+          void savePlanDraft(this.buildDraftRecord(rawBytes, fileName));
+          this.render();
+        },
+        onPlanSaved: (fileName, savedBytes) => {
+          this.state.planFileName = fileName;
+          this.state.savedAt = formatTimeHHMM(new Date());
+          void savePlanDraft(this.buildDraftRecord(savedBytes, fileName));
+          this.render();
+        },
+        onGrundkartaLoaded: (doc, fileName, rawBytes) => {
+          this.state.grundkartaDoc = doc;
+          this.state.grundkartaFileName = fileName;
+          const existingUnderlayStates = this.state.grundkartaLayers.filter((l) => l.isCadUnderlay);
+          this.state.grundkartaLayers = [
+            ...existingUnderlayStates,
+            ...this.buildGrundkartaLayerStates(doc),
+          ];
+          this.gkSnapDirty = true;
+          this.cadController.setGrundkartaFeatures(this.collectGrundkartaFeatures());
+
+          if (
+            this.state.grundkartaLayers.filter((l) => !l.isCadUnderlay && l.tableName === 'gk_ovrigt')
+              .length > 8
+          ) {
+            this.state.collapsedGkGroups.add('ovrigt');
+          }
+
+          const hasPlanGeometry =
+            this.state.planDoc !== null &&
+            computePlanBounds(gpkgLayersToEngineLayers(this.state.planDoc.layers)) !== null;
+
+          if (!hasPlanGeometry) {
+            const gkItems = buildGrundkartaItemsForSheet(doc, this.state.grundkartaLayers);
+            const robust = computeRobustGrundkartaBounds(gkItems);
+            if (robust) {
+              const [minX, minY, maxX, maxY] = robust.bounds;
+              const cx = 0.5 * (minX + maxX);
+              const cy = 0.5 * (minY + maxY);
+              this.state.viewCenter = { e: cx, n: cy };
+              this.state.viewOrigin = { e: cx, n: cy };
+              this.state.cursorCoord = { n: cy, e: cx };
+              this.state.scaleDenominator = chooseMapFitScale(maxX - minX, maxY - minY, 230, 140);
+              this.pendingAutoFitGrundkarta = true;
+            }
+          }
+
+          this.state.feedback = {
+            kind: 'ok',
+            message: `${I18N_SV.step1.grundkartaLoaded}: ${fileName}`,
+            step: 1,
+          };
+          void saveGrundkartaCache({
+            grundkartaGpkgBytes: rawBytes,
+            fileName,
+            layerVisibility: Object.fromEntries(
+              this.state.grundkartaLayers
+                .filter((l) => !l.isCadUnderlay)
+                .map((l) => [
+                  l.sourceDxfLayer !== undefined
+                    ? `${l.tableName}:${l.sourceDxfLayer}`
+                    : l.tableName,
+                  l.visible,
+                ]),
+            ),
+            savedAt: new Date().toISOString(),
+          });
+          this.render();
+        },
+        onCadUnderlayAdded: (doc, fileName) => {
+          this.addCadUnderlayDoc(doc, fileName);
+        },
+        onRemoveCadUnderlay: (fileName) => {
+          this.removeCadUnderlay(fileName);
+        },
+        onFeedback: (feedback) => {
+          this.state.feedback = feedback ? { ...feedback, step: 1 } : null;
+          this.render();
+        },
+        onViewChanged: (centerE, centerN, scaleDenominator) => {
+          this.state.viewCenter = { e: centerE, n: centerN };
+          this.state.scaleDenominator = scaleDenominator;
+          this.updateStatusScale(scaleDenominator);
+        },
+        onCrsChanged: (crs) => {
+          this.state.crs = crs;
+          this.applyMetadataPatch({ crs_plan: crs });
+          this.scheduleDraftSave();
+          this.render();
+        },
+        onCursorMoved: (n, e) => {
+          this.updateStatusCoords(n, e);
+        },
+        onGrundkartaLayersChanged: () => {
+          this.gkSnapDirty = true;
+          this.cadController.setGrundkartaFeatures(this.collectGrundkartaFeatures());
+          if (this.state.cadUnderlays.length > 0) {
+            void this.persistCadUnderlaysCache();
+          }
+        },
+        onStartTaraChallenge: () => {
+          this.openTaraIntro();
+        },
+        onOpenAbout: () => {
+          this.state.isOmModalOpen = true;
+          this.state.isHelpModalOpen = false;
+          this.render();
+        },
+      };
       this.cleanupActiveStep = renderStep1Underlag(
         railEl,
         stageEl,
@@ -2646,169 +2906,7 @@ export class PlanverktygetApp {
           collapsedPanelSections: this.state.collapsedPanelSections,
           feedback: this.feedbackForStep(1),
         },
-        {
-          onAutoFitApplied: () => {
-            this.pendingAutoFitGrundkarta = false;
-          },
-          onToggleDetailCollapsed: (collapsed) => {
-            this.state.isUnderlagDetailCollapsed = collapsed;
-          },
-          onCreateNewPlan: () => {
-            this.state.kommunDialog = { mode: 'new' };
-            this.render();
-          },
-          onPlanLoaded: (doc, fileName, rawBytes) => {
-            this.state.planDoc = doc;
-            this.state.planFileName = fileName;
-            this.state.focusedIssue = null;
-            this.state.pendingDraft = null;
-            const crs = getDocumentCrsString(doc);
-            if (crs) this.state.crs = crs;
-
-            const bounds = computePlanBounds(gpkgLayersToEngineLayers(doc.layers));
-            if (bounds) {
-              const cx = 0.5 * (bounds[0] + bounds[2]);
-              const cy = 0.5 * (bounds[1] + bounds[3]);
-              this.state.viewCenter = { e: cx, n: cy };
-              this.state.viewOrigin = { e: cx, n: cy };
-              this.state.cursorCoord = { n: cy, e: cx };
-            }
-            this.rebuildControllerFromPlanDoc(doc);
-            this.state.planLegend = derivePlanLegendFromLayers(
-              gpkgLayersToEngineLayers(doc.layers),
-              BoverketCatalog.load(),
-            );
-            this.state.extraLayerToggles = createDefaultExtraLayerToggles();
-            this.state.legendBrowserUi = createDefaultLegendBrowserUiState();
-            this.state.activeLegendItemId = null;
-            this.state.labelPositions = {};
-            this.state.sectionLines = [];
-            this.state.activeSectionId = null;
-            this.state.planbeskrivningState = null;
-            this.state.solstudieMode = 'matrix';
-            this.state.solstudieSunHoursDate = '2027-06-21';
-            this.state.illustrationStudio = createDefaultStudioDocument(
-              this.state.planMetadata.plannamn,
-            );
-            this.state.illustrationStyleId = this.state.illustrationStudio.studioStyleId;
-            this.autosaveFileHandle = null;
-            const loadedKod = this.state.planMetadata?.kommunkod ?? null;
-            this.state.sheetConfig = {
-              ...this.state.sheetConfig,
-              profileId: defaultProfileForKommun(loadedKod),
-            };
-            this.state.kommunDialog = findKommun(loadedKod) ? null : { mode: 'complete' };
-
-            const now = formatTimeHHMM(new Date());
-            this.state.savedAt = now;
-            this.state.feedback = {
-              kind: 'ok',
-              message: `${I18N_SV.step1.projectLoaded}: ${fileName}`,
-              step: 1,
-            };
-            void savePlanDraft(this.buildDraftRecord(rawBytes, fileName));
-            this.render();
-          },
-          onPlanSaved: (fileName, savedBytes) => {
-            this.state.planFileName = fileName;
-            this.state.savedAt = formatTimeHHMM(new Date());
-            void savePlanDraft(this.buildDraftRecord(savedBytes, fileName));
-            this.render();
-          },
-          onGrundkartaLoaded: (doc, fileName, rawBytes) => {
-            this.state.grundkartaDoc = doc;
-            this.state.grundkartaFileName = fileName;
-            const existingUnderlayStates = this.state.grundkartaLayers.filter((l) => l.isCadUnderlay);
-            this.state.grundkartaLayers = [
-              ...existingUnderlayStates,
-              ...this.buildGrundkartaLayerStates(doc),
-            ];
-            this.gkSnapDirty = true;
-            this.cadController.setGrundkartaFeatures(this.collectGrundkartaFeatures());
-
-            if (
-              this.state.grundkartaLayers.filter((l) => !l.isCadUnderlay && l.tableName === 'gk_ovrigt')
-                .length > 8
-            ) {
-              this.state.collapsedGkGroups.add('ovrigt');
-            }
-
-            const hasPlanGeometry =
-              this.state.planDoc !== null &&
-              computePlanBounds(gpkgLayersToEngineLayers(this.state.planDoc.layers)) !== null;
-
-            if (!hasPlanGeometry) {
-              const gkItems = buildGrundkartaItemsForSheet(doc, this.state.grundkartaLayers);
-              const robust = computeRobustGrundkartaBounds(gkItems);
-              if (robust) {
-                const [minX, minY, maxX, maxY] = robust.bounds;
-                const cx = 0.5 * (minX + maxX);
-                const cy = 0.5 * (minY + maxY);
-                this.state.viewCenter = { e: cx, n: cy };
-                this.state.viewOrigin = { e: cx, n: cy };
-                this.state.cursorCoord = { n: cy, e: cx };
-                this.state.scaleDenominator = chooseMapFitScale(maxX - minX, maxY - minY, 230, 140);
-                this.pendingAutoFitGrundkarta = true;
-              }
-            }
-
-            this.state.feedback = {
-              kind: 'ok',
-              message: `${I18N_SV.step1.grundkartaLoaded}: ${fileName}`,
-              step: 1,
-            };
-            void saveGrundkartaCache({
-              grundkartaGpkgBytes: rawBytes,
-              fileName,
-              layerVisibility: Object.fromEntries(
-                this.state.grundkartaLayers
-                  .filter((l) => !l.isCadUnderlay)
-                  .map((l) => [
-                    l.sourceDxfLayer !== undefined
-                      ? `${l.tableName}:${l.sourceDxfLayer}`
-                      : l.tableName,
-                    l.visible,
-                  ]),
-              ),
-              savedAt: new Date().toISOString(),
-            });
-            this.render();
-          },
-          onCadUnderlayAdded: (doc, fileName) => {
-            this.addCadUnderlayDoc(doc, fileName);
-          },
-          onRemoveCadUnderlay: (fileName) => {
-            this.removeCadUnderlay(fileName);
-          },
-          onFeedback: (feedback) => {
-            this.state.feedback = feedback ? { ...feedback, step: 1 } : null;
-            this.render();
-          },
-          onViewChanged: (centerE, centerN, scaleDenominator) => {
-            this.state.viewCenter = { e: centerE, n: centerN };
-            this.state.scaleDenominator = scaleDenominator;
-            this.updateStatusScale(scaleDenominator);
-          },
-          onCrsChanged: (crs) => {
-            this.state.crs = crs;
-            this.applyMetadataPatch({ crs_plan: crs });
-            this.scheduleDraftSave();
-            this.render();
-          },
-          onCursorMoved: (n, e) => {
-            this.updateStatusCoords(n, e);
-          },
-          onGrundkartaLayersChanged: () => {
-            this.gkSnapDirty = true;
-            this.cadController.setGrundkartaFeatures(this.collectGrundkartaFeatures());
-            if (this.state.cadUnderlays.length > 0) {
-              void this.persistCadUnderlaysCache();
-            }
-          },
-          onStartTaraChallenge: () => {
-            this.openTaraIntro();
-          },
-        },
+        step1Callbacks,
       );
     } else if (this.state.activeStep === 2) {
       const planLayers = this.state.planDoc
@@ -2883,8 +2981,8 @@ export class PlanverktygetApp {
             this.state.activeStep = 3;
             this.render();
           },
-          onCreateNewPlan: () => {
-            this.state.kommunDialog = { mode: 'new' };
+          onCreateNewPlan: (templateId?: PlanTemplateId) => {
+            this.state.kommunDialog = { mode: 'new', templateId };
             this.render();
           },
         },
@@ -3253,12 +3351,105 @@ export class PlanverktygetApp {
 
     workspace.append(railEl, stageEl, panelEl);
 
-    // Bottom status bar
+    // Populate contextual right header capsule after step mounts (zero duplicate data-testids)
+    headerActions.replaceChildren();
+    if (this.state.activeStep === 1) {
+      const openPlanTrigger = document.createElement('button');
+      openPlanTrigger.type = 'button';
+      openPlanTrigger.className = 'pv-btn pv-btn-sm pv-btn-ghost';
+      openPlanTrigger.append(makeIcon(FolderOpen), document.createTextNode('Öppna plan'));
+      openPlanTrigger.addEventListener('click', () => {
+        workspace.querySelector<HTMLButtonElement>('[data-testid="open-gpkg-btn"]')?.click();
+      });
+
+      const openGkTrigger = document.createElement('button');
+      openGkTrigger.type = 'button';
+      openGkTrigger.className = 'pv-btn pv-btn-sm pv-btn-ghost';
+      openGkTrigger.append(makeIcon(Download), document.createTextNode('Grundkarta'));
+      openGkTrigger.addEventListener('click', () => {
+        workspace.querySelector<HTMLButtonElement>('[data-testid="open-grundkarta-btn"]')?.click();
+      });
+      headerActions.append(openPlanTrigger, openGkTrigger);
+    } else if (this.state.activeStep === 2 || this.state.activeStep === 3) {
+      const quickSaveBtn = document.createElement('button');
+      quickSaveBtn.type = 'button';
+      quickSaveBtn.className = 'pv-btn pv-btn-sm pv-btn-ghost';
+      quickSaveBtn.disabled = !this.state.planDoc;
+      quickSaveBtn.append(makeIcon(Save), document.createTextNode('Spara .gpkg'));
+      quickSaveBtn.addEventListener('click', () => {
+        void this.saveCurrentPlan();
+      });
+      headerActions.append(quickSaveBtn);
+    } else if (this.state.activeStep === 4) {
+      const recheckBtn = document.createElement('button');
+      recheckBtn.type = 'button';
+      recheckBtn.className = 'pv-btn pv-btn-sm pv-btn-ghost';
+      recheckBtn.append(makeIcon(RefreshCw), document.createTextNode('Granska igen'));
+      recheckBtn.addEventListener('click', () => {
+        this.render();
+      });
+
+      const goBladBtn = document.createElement('button');
+      goBladBtn.type = 'button';
+      goBladBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
+      goBladBtn.append(document.createTextNode('Gå till Blad'), makeIcon(ArrowRight));
+      goBladBtn.addEventListener('click', () => {
+        this.state.activeStep = 5;
+        this.render();
+      });
+      headerActions.append(recheckBtn, goBladBtn);
+    } else if (this.state.activeStep === 5) {
+      const exportTrigger = document.createElement('button');
+      exportTrigger.type = 'button';
+      exportTrigger.className = 'pv-btn pv-btn-sm pv-btn-ghost';
+      exportTrigger.disabled = !this.state.planDoc;
+      exportTrigger.append(makeIcon(Download), document.createTextNode('Exportera PDF'));
+      exportTrigger.addEventListener('click', () => {
+        const selectorByTab: Record<Step4TabId, string> = {
+          plankarta: '[data-testid="export-sheet-pdf-btn"]',
+          illustrationsplan: '[data-testid="export-illustration-pdf-btn"]',
+          volymstudie: '[data-testid="export-volume-pdf-btn"]',
+          solstudie: '[data-testid="export-solstudie-pdf-btn"]',
+          sektioner: '[data-testid="export-sektion-pdf-btn"]',
+        };
+        const btn =
+          workspace.querySelector<HTMLButtonElement>(selectorByTab[this.state.step4Tab]) ??
+          workspace.querySelector<HTMLButtonElement>('[data-testid="export-sheet-pdf-btn"]');
+        btn?.click();
+      });
+      headerActions.append(exportTrigger);
+    } else if (this.state.activeStep === 6) {
+      const badgeEl = stageEl.querySelector<HTMLElement>('[data-testid="step5-readiness-badge"]');
+      const isOk = badgeEl ? badgeEl.classList.contains('pv-pill-ok') : false;
+      const readinessPill = document.createElement('span');
+      readinessPill.className = isOk
+        ? 'pv-header-readiness-pill is-ok'
+        : 'pv-header-readiness-pill is-warn';
+      readinessPill.setAttribute('data-testid', 'header-readiness-pill');
+      readinessPill.append(
+        makeIcon(isOk ? CheckCircle2 : TriangleAlert),
+        document.createTextNode(
+          badgeEl
+            ? isOk
+              ? 'NGP_READY · 0 fel'
+              : (badgeEl.textContent?.trim() || 'Kräver åtgärd')
+            : 'Inget projekt',
+        ),
+      );
+      headerActions.append(readinessPill);
+    }
+
+    if (panelEl.childElementCount > 0) {
+      headerActions.append(panelToggleBtn);
+    }
+    headerActions.append(headerHelpBtn);
+
+    // Floating bottom status pills
     const statusBar = document.createElement('footer');
     statusBar.className = 'pv-statusbar';
 
     const statusLeft = document.createElement('div');
-    statusLeft.className = 'pv-status-left';
+    statusLeft.className = 'pv-capsule pv-status-left';
 
     const coordN = document.createElement('span');
     coordN.className = 'pv-status-item';
@@ -3290,7 +3481,7 @@ export class PlanverktygetApp {
     statusLeft.append(coordN, coordE, scaleEl, crsEl);
 
     const statusRight = document.createElement('div');
-    statusRight.className = 'pv-status-right';
+    statusRight.className = 'pv-capsule pv-status-right';
 
     const autosaveWrap = document.createElement('div');
     autosaveWrap.className = 'pv-autosave-wrap';
@@ -3404,21 +3595,23 @@ export class PlanverktygetApp {
       : I18N_SV.status.notSaved;
     this.savedEl = savedEl;
 
-    const omBtn = document.createElement('button');
-    omBtn.type = 'button';
-    omBtn.className = 'pv-btn pv-btn-sm';
-    omBtn.setAttribute('data-testid', 'om-planverktyget-btn');
-    omBtn.textContent = I18N_SV.status.aboutButton;
-    omBtn.addEventListener('click', () => {
-      this.state.isOmModalOpen = true;
-      this.state.isHelpModalOpen = false;
-      this.render();
-    });
-
-    statusRight.append(autosaveWrap, savedEl, omBtn);
+    if (!isStartView) {
+      const omBtn = document.createElement('button');
+      omBtn.type = 'button';
+      omBtn.className = 'pv-btn pv-btn-sm';
+      omBtn.setAttribute('data-testid', 'om-planverktyget-btn');
+      omBtn.textContent = I18N_SV.status.aboutButton;
+      omBtn.addEventListener('click', () => {
+        this.state.isOmModalOpen = true;
+        this.state.isHelpModalOpen = false;
+        this.render();
+      });
+      statusRight.append(autosaveWrap, savedEl, omBtn);
+    } else {
+      statusRight.append(autosaveWrap, savedEl);
+    }
     statusBar.append(statusLeft, statusRight);
 
-    const draftBanner = this.state.pendingDraft ? this.renderDraftRecoveryBanner(this.state.pendingDraft) : null;
     if (this.taraSession) {
       const hud = createTaraHudBar({
         showTip: this.taraSession.showTip,
@@ -3454,7 +3647,12 @@ export class PlanverktygetApp {
       shell.appendChild(this.renderAboutModal());
     }
     if (this.state.kommunDialog) {
-      shell.appendChild(this.renderKommunDialog(this.state.kommunDialog.mode));
+      shell.appendChild(
+        this.renderKommunDialog(
+          this.state.kommunDialog.mode,
+          this.state.kommunDialog.templateId,
+        ),
+      );
     }
     if (this.state.isHelpModalOpen) {
       shell.appendChild(

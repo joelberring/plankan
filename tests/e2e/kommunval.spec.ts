@@ -12,7 +12,7 @@ test('Ny plan kräver att användaren väljer kommun och koordinatsystem', async
   expect(fs.existsSync(DIST_HTML_PATH)).toBe(true);
   await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
 
-  await page.locator('[data-testid="new-plan-btn"]').first().click();
+  await page.locator('[data-testid="start-new-plan-btn"]').click();
   await expect(page.locator('[data-testid="kommun-dialog"]')).toBeVisible();
   const ok = page.locator('[data-testid="kommun-confirm-btn"]');
   await expect(page.locator('[data-testid="kommun-select"]')).toHaveValue('');
@@ -39,7 +39,7 @@ test('Ny plan kräver att användaren väljer kommun och koordinatsystem', async
 test('En öppnad plan med kommunkod får kommunens kartstil', async ({ page }) => {
   await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
   const chooser = page.waitForEvent('filechooser');
-  await page.locator('[data-testid="open-gpkg-btn"]').click();
+  await page.locator('[data-testid="start-open-gpkg-btn"]').click();
   await (await chooser).setFiles(DEMO_PLAN_GPKG);
   await expect(page.locator('[data-testid="kommun-dialog"]')).toHaveCount(0);
   await page.getByRole('button', { name: /Blad/ }).first().click();

@@ -2,8 +2,9 @@
  * Standalone, zero-dependency offline Consultation View ("Samrådsvy") HTML exporter.
  *
  * Produces a single self-contained `samradsvy.html` file that opens directly via `file://`
- * with 0 external CDN/network requests, styled strictly per `GRAFISK_FORM.md` (flat surfaces,
- * `0px` corners, umbra/tegel/ockra/ljus/glöd palette, WCAG AA contrast, 100% Swedish UI).
+ * with 0 external CDN/network requests, styled strictly per the **Nordisk Arkitektstudio — Alternativ 2**
+ * design system (`#F8F9FA` paper, `#EEF0F2` backdrop, pearl-glass cards, `#1F2933` slate & `#DCE6DF`/`#2E6B55`
+ * sage accents, WCAG AA contrast, 100% Swedish UI).
  *
  * Embeds all 4 consultation capabilities:
  *  1. "Vad gäller här?" click-to-inspect provisions + planbeskrivning motives
@@ -597,44 +598,63 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
   <title>${escapeHtml(plannamn)} — Samrådsvy</title>
   <style>
     :root {
-      --pk-umbra: #2b1a12;
-      --pk-umbra-2: #47291a;
-      --pk-tegel: #9a4a2c;
-      --pk-ockra: #d9924a;
-      --pk-ljus: #fff8ee;
-      --pk-glod: #f9e9d2;
-      --pk-ockraljus: #f2d4a8;
-      --pk-oliv: #5c5a45;
+      --bg-paper: #F8F9FA;
+      --bg-sheet-backdrop: #EEF0F2;
+      --bg-surface-solid: #FFFFFF;
+      --bg-muted: #F1F3F5;
+      --glass-bg: rgba(255, 255, 255, 0.88);
+      --glass-bg-strong: rgba(255, 255, 255, 0.94);
+      --glass-border: 1px solid rgba(20, 24, 26, 0.09);
+      --glass-shadow: 0 6px 24px rgba(18, 24, 30, 0.06), 0 1px 3px rgba(18, 24, 30, 0.04);
+      --text-primary: #181A1C;
+      --text-secondary: #525C65;
+      --text-inverse: #FFFFFF;
+      --accent-slate: #1F2933;
+      --accent-slate-hover: #111827;
+      --accent-sage-bg: #DCE6DF;
+      --accent-sage-fg: #2E6B55;
+      --accent-sage-border: #6B8E78;
+      --status-ok-bg: #DCE6DF;
+      --status-ok-fg: #21533F;
+      --status-warn-bg: #FFFBEB;
+      --status-warn-fg: #92400E;
+      --status-warn-border: #F59E0B;
+      --radius-card: 12px;
+      --radius-control: 8px;
+      --radius-pill: 9999px;
       --pk-font-display: 'Newsreader', Georgia, 'Times New Roman', serif;
-      --pk-font-sans: 'Public Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
-      --pk-font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      --pk-font-sans: 'Public Sans', 'Arimo', system-ui, -apple-system, 'Segoe UI', sans-serif;
+      --pk-font-mono: 'IBM Plex Mono', ui-monospace, Consolas, monospace;
     }
     *, *::before, *::after {
       box-sizing: border-box;
-      border-radius: 0px;
     }
     body {
       margin: 0;
-      background: var(--pk-glod);
-      color: var(--pk-umbra);
+      background: var(--bg-sheet-backdrop);
+      color: var(--text-primary);
       font-family: var(--pk-font-sans);
       font-size: 14px;
       line-height: 1.5;
     }
     button:focus-visible, input:focus-visible, select:focus-visible {
-      outline: 2px solid var(--pk-ockra);
-      outline-offset: 1px;
+      outline: 2px solid var(--accent-slate);
+      outline-offset: 2px;
     }
     .sv-topbar {
-      background: var(--pk-umbra);
-      color: var(--pk-ljus);
-      padding: 14px 20px;
+      background: var(--glass-bg-strong);
+      backdrop-filter: blur(18px) saturate(135%);
+      -webkit-backdrop-filter: blur(18px) saturate(135%);
+      color: var(--text-primary);
+      padding: 14px 24px;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      border-bottom: 4px solid var(--pk-ockra);
+      border-top: 3px solid var(--accent-slate);
+      border-bottom: var(--glass-border);
+      box-shadow: var(--glass-shadow);
     }
     .sv-brand {
       font-family: var(--pk-font-display);
@@ -642,49 +662,60 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
       font-weight: 600;
       margin: 0;
       letter-spacing: -0.01em;
+      color: var(--text-primary);
     }
     .sv-meta {
       font-size: 13px;
-      color: var(--pk-ockraljus);
+      color: var(--text-secondary);
     }
     .sv-notice-bar {
-      background: var(--pk-ockraljus);
-      color: var(--pk-umbra);
-      padding: 8px 20px;
+      background: var(--status-warn-bg);
+      color: var(--status-warn-fg);
+      padding: 8px 24px;
       font-size: 12px;
       font-weight: 700;
       letter-spacing: 0.04em;
-      border-left: 4px solid var(--pk-tegel);
+      border-bottom: var(--glass-border);
+      border-left: 4px solid var(--status-warn-border);
     }
     .sv-nav {
-      background: var(--pk-umbra-2);
+      margin: 16px auto 0 auto;
+      padding: 5px;
+      width: fit-content;
+      max-width: calc(100% - 32px);
+      background: var(--glass-bg);
+      backdrop-filter: blur(18px) saturate(135%);
+      -webkit-backdrop-filter: blur(18px) saturate(135%);
+      border: var(--glass-border);
+      border-radius: var(--radius-pill);
+      box-shadow: var(--glass-shadow);
       display: flex;
       flex-wrap: wrap;
-      padding: 0 20px;
-      gap: 2px;
+      justify-content: center;
+      gap: 4px;
     }
     .sv-tab {
       background: transparent;
-      color: var(--pk-ockraljus);
-      border: 0;
-      padding: 11px 18px;
+      color: var(--text-secondary);
+      border: 1px solid transparent;
+      border-radius: var(--radius-pill);
+      padding: 8px 16px;
       font-family: var(--pk-font-sans);
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
-      border-bottom: 4px solid transparent;
     }
     .sv-tab:hover {
-      background: var(--pk-umbra);
-      color: var(--pk-ljus);
+      background: var(--bg-muted);
+      color: var(--text-primary);
     }
     .sv-tab.active {
-      background: var(--pk-ljus);
-      color: var(--pk-umbra);
-      border-bottom: 4px solid var(--pk-tegel);
+      background: var(--accent-sage-bg);
+      color: var(--accent-sage-fg);
+      border: 1px solid var(--accent-sage-border);
     }
     .sv-main {
-      padding: 20px;
+      padding: 18px 24px 28px 24px;
       max-width: 1440px;
       margin: 0 auto;
     }
@@ -693,28 +724,32 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
     }
     .sv-kpi-strip {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-      gap: 10px;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
       margin-bottom: 18px;
     }
     .sv-kpi {
-      background: var(--pk-ljus);
-      padding: 12px 14px;
-      border-left: 4px solid var(--pk-ockra);
+      background: var(--glass-bg);
+      backdrop-filter: blur(18px) saturate(135%);
+      -webkit-backdrop-filter: blur(18px) saturate(135%);
+      border: var(--glass-border);
+      border-radius: var(--radius-card);
+      box-shadow: var(--glass-shadow);
+      padding: 12px 16px;
     }
     .sv-kpi-label {
       font-size: 11px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.05em;
-      color: var(--pk-umbra-2);
+      color: var(--text-secondary);
     }
     .sv-kpi-val {
       font-family: var(--pk-font-mono);
       font-size: 18px;
       font-weight: 700;
-      margin-top: 2px;
-      color: var(--pk-umbra);
+      margin-top: 3px;
+      color: var(--text-primary);
     }
     .sv-grid-map {
       display: grid;
@@ -726,19 +761,33 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
       .sv-grid-map {
         grid-template-columns: 1fr;
       }
+      .sv-nav {
+        border-radius: var(--radius-card);
+      }
     }
     .sv-toolbar {
-      background: var(--pk-ockraljus);
+      background: var(--glass-bg);
+      backdrop-filter: blur(18px) saturate(135%);
+      -webkit-backdrop-filter: blur(18px) saturate(135%);
+      border: var(--glass-border);
+      border-radius: var(--radius-card);
+      box-shadow: var(--glass-shadow);
       padding: 10px 14px;
+      margin-bottom: 12px;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 12px;
+      gap: 8px;
+    }
+    .sv-toolbar input[type="range"] {
+      accent-color: var(--accent-sage-fg);
+      cursor: pointer;
     }
     .sv-btn {
-      background: var(--pk-ockraljus);
-      color: var(--pk-umbra);
-      border: 0;
+      background: var(--bg-surface-solid);
+      color: var(--text-primary);
+      border: var(--glass-border);
+      border-radius: var(--radius-control);
       padding: 7px 12px;
       font-family: var(--pk-font-sans);
       font-size: 13px;
@@ -746,26 +795,29 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
       cursor: pointer;
     }
     .sv-btn:hover {
-      background: var(--pk-ockra);
+      background: var(--bg-muted);
+      border-color: rgba(20, 24, 26, 0.18);
     }
-    .sv-btn-primary {
-      background: var(--pk-tegel);
-      color: var(--pk-ljus);
-    }
-    .sv-btn-primary:hover {
-      background: var(--pk-umbra);
-    }
+    .sv-btn-primary,
     .sv-btn-active {
-      background: var(--pk-umbra);
-      color: var(--pk-ljus);
+      background: var(--accent-slate);
+      color: var(--text-inverse);
+      border-color: var(--accent-slate);
+    }
+    .sv-btn-primary:hover,
+    .sv-btn-active:hover {
+      background: var(--accent-slate-hover);
+      border-color: var(--accent-slate-hover);
     }
     .sv-map-stage {
-      background: var(--pk-ljus);
+      background: var(--bg-paper);
+      border: var(--glass-border);
+      border-radius: var(--radius-card);
+      box-shadow: var(--glass-shadow);
       position: relative;
       height: 560px;
       overflow: hidden;
       cursor: crosshair;
-      border-top: 4px solid var(--pk-umbra);
     }
     .sv-map-stage svg {
       width: 100%;
@@ -774,15 +826,20 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
       user-select: none;
     }
     .sv-side {
-      background: var(--pk-ljus);
-      padding: 16px;
-      border-top: 4px solid var(--pk-tegel);
+      background: var(--glass-bg);
+      backdrop-filter: blur(18px) saturate(135%);
+      -webkit-backdrop-filter: blur(18px) saturate(135%);
+      border: var(--glass-border);
+      border-radius: var(--radius-card);
+      box-shadow: var(--glass-shadow);
+      padding: 18px;
     }
     .sv-sec-head {
       font-size: 12px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.05em;
+      color: var(--text-primary);
       margin: 0 0 12px 0;
       display: flex;
       align-items: center;
@@ -791,22 +848,27 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
     .sv-sec-head::before {
       content: '';
       display: inline-block;
-      width: 10px;
-      height: 10px;
-      background: var(--pk-ockra);
+      width: 8px;
+      height: 8px;
+      border-radius: var(--radius-pill);
+      background: var(--accent-sage-fg);
       flex-shrink: 0;
     }
     .sv-card {
-      background: var(--pk-glod);
+      background: var(--bg-paper);
+      border: var(--glass-border);
+      border-radius: var(--radius-control);
       padding: 12px;
-      margin-bottom: 12px;
-      border-left: 4px solid var(--pk-ockra);
+      margin-bottom: 10px;
+      color: var(--text-primary);
     }
     .sv-card-oliv {
-      border-left-color: var(--pk-oliv);
+      background: var(--accent-sage-bg);
+      border: 1px solid var(--accent-sage-border);
+      color: var(--text-primary);
     }
     .sv-card-tegel {
-      border-left-color: var(--pk-tegel);
+      border: var(--glass-border);
     }
     .sv-slider-wrap {
       display: flex;
@@ -816,27 +878,30 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
     }
     .sv-slider-wrap input[type="range"] {
       flex: 1;
-      accent-color: var(--pk-tegel);
+      accent-color: var(--accent-sage-fg);
       cursor: pointer;
     }
     .sv-pill {
       display: inline-block;
-      background: var(--pk-umbra);
-      color: var(--pk-ljus);
+      background: var(--accent-slate);
+      color: var(--text-inverse);
       font-family: var(--pk-font-mono);
       font-size: 12px;
       font-weight: 700;
-      padding: 2px 7px;
+      padding: 2px 9px;
+      border-radius: var(--radius-pill);
       margin-right: 6px;
     }
     .sv-illu-badge {
       position: absolute;
-      top: 10px;
-      right: 10px;
-      background: var(--pk-glod);
-      color: var(--pk-tegel);
-      border: 2px solid var(--pk-tegel);
-      padding: 4px 10px;
+      top: 12px;
+      right: 12px;
+      background: var(--accent-sage-bg);
+      color: var(--accent-sage-fg);
+      border: 1px solid var(--accent-sage-border);
+      border-radius: var(--radius-pill);
+      box-shadow: var(--glass-shadow);
+      padding: 5px 12px;
       font-size: 11px;
       font-weight: 700;
       letter-spacing: 0.04em;
@@ -846,38 +911,52 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
       position: absolute;
       top: 0;
       bottom: 0;
-      width: 3px;
-      background: var(--pk-tegel);
+      width: 2px;
+      background: var(--accent-sage-fg);
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.75);
       pointer-events: none;
     }
     table.sv-table {
       width: 100%;
-      border-collapse: collapse;
-      background: var(--pk-ljus);
+      border-collapse: separate;
+      border-spacing: 0;
+      background: var(--bg-surface-solid);
+      border: var(--glass-border);
+      border-radius: var(--radius-card);
+      overflow: hidden;
       margin-bottom: 18px;
     }
     table.sv-table th {
-      background: var(--pk-umbra);
-      color: var(--pk-ljus);
+      background: var(--accent-slate);
+      color: var(--text-inverse);
       text-align: left;
-      padding: 9px 12px;
+      padding: 10px 14px;
       font-size: 12px;
       text-transform: uppercase;
       letter-spacing: 0.04em;
     }
     table.sv-table td {
-      padding: 8px 12px;
+      padding: 9px 14px;
       vertical-align: top;
+      border-bottom: 1px solid rgba(20, 24, 26, 0.06);
+    }
+    table.sv-table tbody tr:last-child td {
+      border-bottom: 0;
     }
     table.sv-table tbody tr:nth-child(even) {
-      background: var(--pk-glod);
+      background: var(--bg-paper);
     }
     .mono {
       font-family: var(--pk-font-mono);
     }
     .sv-surface {
-      background: var(--pk-ljus);
-      padding: 18px;
+      background: var(--glass-bg);
+      backdrop-filter: blur(18px) saturate(135%);
+      -webkit-backdrop-filter: blur(18px) saturate(135%);
+      border: var(--glass-border);
+      border-radius: var(--radius-card);
+      box-shadow: var(--glass-shadow);
+      padding: 20px;
       margin-bottom: 18px;
     }
     .sv-sun-grid-wrap {
@@ -886,9 +965,10 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
       gap: 18px;
     }
     .sv-footer {
-      background: var(--pk-umbra);
-      color: var(--pk-ockraljus);
-      padding: 14px 20px;
+      background: var(--glass-bg-strong);
+      color: var(--text-secondary);
+      border-top: var(--glass-border);
+      padding: 14px 24px;
       font-size: 12px;
       display: flex;
       flex-wrap: wrap;
@@ -992,7 +1072,7 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
       <div class="sv-surface">
         <h2 class="sv-sec-head">Höjdsektioner (RH 2000)</h2>
         <div class="sv-toolbar" style="margin-bottom:14px" id="section-controls"></div>
-        <div id="section-svg-host" style="background:var(--pk-ljus);min-height:320px"></div>
+        <div id="section-svg-host" style="background:var(--bg-paper);border:var(--glass-border);border-radius:var(--radius-control);overflow:hidden;min-height:320px"></div>
       </div>
     </section>
 
@@ -1009,8 +1089,8 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
             <span id="sun-time-readout" class="mono">12:00</span>
           </div>
           <div id="sun-info-line" class="mono" style="font-size:12px;margin-bottom:8px"></div>
-          <svg id="sun-shadow-svg" style="width:100%;height:380px;background:#fafaf8"></svg>
-          <p style="font-size:12px;margin:8px 0 0 0;color:var(--pk-umbra-2)">
+          <svg id="sun-shadow-svg" style="width:100%;height:380px;background:var(--bg-paper);border:var(--glass-border);border-radius:var(--radius-control);display:block"></svg>
+          <p style="font-size:12px;margin:8px 0 0 0;color:var(--text-secondary)">
             Grå: befintlig skugga \u00b7 Lila: tillkommande skugga av ny byggrätt (underjordiska delar exkluderade).
           </p>
         </div>
@@ -1024,8 +1104,8 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
               \u2265 5 h sol: ${escapeHtml(formatera(sunHoursGrid.areaGe5hM2, 0))} m\u00b2 (${escapeHtml(formatera(sunHoursGrid.shareGe5hPct, 1))} %)
             </div>
           </div>
-          <svg id="sun-hours-svg" style="width:100%;height:380px;background:#fafaf8"></svg>
-          <div id="sun-hours-readout" class="mono" style="font-size:12px;margin-top:8px">Klicka i soltimmeskartan för exakt antal soltimmar per punkt.</div>
+          <svg id="sun-hours-svg" style="width:100%;height:380px;background:var(--bg-paper);border:var(--glass-border);border-radius:var(--radius-control);display:block"></svg>
+          <div id="sun-hours-readout" class="mono" style="font-size:12px;margin-top:8px;color:var(--text-secondary)">Klicka i soltimmeskartan för exakt antal soltimmar per punkt.</div>
         </div>
       </div>
     </section>
@@ -1210,17 +1290,17 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
 
     var defs = document.getElementById('samrad-map-defs') || svgEl('defs', { id: 'samrad-map-defs' });
     var prickPat = svgEl('pattern', { id: 'pat-prick', width: 2.2, height: 2.2, patternUnits: 'userSpaceOnUse' });
-    prickPat.appendChild(svgEl('circle', { cx: 1.1, cy: 1.1, r: 0.35, fill: '#2b1a12' }));
+    prickPat.appendChild(svgEl('circle', { cx: 1.1, cy: 1.1, r: 0.35, fill: '#181A1C' }));
     defs.appendChild(prickPat);
     var korsPat = svgEl('pattern', { id: 'pat-kors', width: 3.2, height: 3.2, patternUnits: 'userSpaceOnUse' });
-    korsPat.appendChild(svgEl('path', { d: 'M0.6 1.6 L2.6 1.6 M1.6 0.6 L1.6 2.6', stroke: '#2b1a12', 'stroke-width': 0.25 }));
+    korsPat.appendChild(svgEl('path', { d: 'M0.6 1.6 L2.6 1.6 M1.6 0.6 L1.6 2.6', stroke: '#181A1C', 'stroke-width': 0.25 }));
     defs.appendChild(korsPat);
     if (mapSvg && !defs.parentNode) mapSvg.insertBefore(defs, mapSvg.firstChild);
 
     // 1. Render Plankarta layer
     var gPlan = document.getElementById('layer-plankarta');
     if (gPlan) {
-      gPlan.appendChild(svgEl('rect', { x: baseVB.x - 500, y: baseVB.y - 500, width: baseVB.w + 1000, height: baseVB.h + 1000, fill: '#fff8ee' }));
+      gPlan.appendChild(svgEl('rect', { x: baseVB.x - 500, y: baseVB.y - 500, width: baseVB.w + 1000, height: baseVB.h + 1000, fill: '#F8F9FA' }));
       for (var ai = 0; ai < DATA.anvItems.length; ai++) {
         var anv = DATA.anvItems[ai];
         for (var pi = 0; pi < anv.polys.length; pi++) {
@@ -1229,7 +1309,7 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
             fill: anv.fillHex,
             'fill-opacity': anv.fillOpacity,
             'fill-rule': 'evenodd',
-            stroke: '#2b1a12',
+            stroke: '#181A1C',
             'stroke-width': Math.max(0.18, baseVB.w * 0.002)
           }));
         }
@@ -1238,7 +1318,7 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
           y: -anv.labelPt[1],
           'text-anchor': 'middle',
           'dominant-baseline': 'central',
-          fill: '#2b1a12',
+          fill: '#181A1C',
           'font-size': Math.max(2.6, Math.min(7, baseVB.w * 0.032)),
           'font-weight': '700',
           'font-family': 'IBM Plex Mono, monospace'
@@ -1256,7 +1336,7 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
             d: polyToPath(eg.polys[epi]),
             fill: egFill,
             'fill-rule': 'evenodd',
-            stroke: sym === 'under_mark' || sym === 'ringmark' ? '#47291a' : '#2b1a12',
+            stroke: sym === 'under_mark' || sym === 'ringmark' ? '#525C65' : '#181A1C',
             'stroke-width': Math.max(0.15, baseVB.w * 0.0016),
             'stroke-dasharray': sym === 'under_mark' || sym === 'ringmark' ? '1.6,1.0' : '0.9,0.7'
           }));
@@ -1269,7 +1349,7 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
           gPlan.appendChild(svgEl('path', {
             d: lineToPath(egl.lines[lpi]),
             fill: 'none',
-            stroke: '#9a4a2c',
+            stroke: '#1F2933',
             'stroke-width': Math.max(0.28, baseVB.w * 0.003)
           }));
         }
@@ -1281,8 +1361,8 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
           cx: egp.pt[0],
           cy: -egp.pt[1],
           r: Math.max(0.9, baseVB.w * 0.009),
-          fill: '#d9924a',
-          stroke: '#2b1a12',
+          fill: '#2E6B55',
+          stroke: '#181A1C',
           'stroke-width': Math.max(0.2, baseVB.w * 0.002)
         }));
       }
@@ -1291,7 +1371,7 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
         gPlan.appendChild(svgEl('path', {
           d: polyToPath(DATA.planPolys[pli]),
           fill: 'none',
-          stroke: '#2b1a12',
+          stroke: '#181A1C',
           'stroke-width': Math.max(0.45, baseVB.w * 0.0055),
           'stroke-dasharray': '3.5,1.2'
         }));
@@ -1328,9 +1408,9 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
         for (var vpi = 0; vpi < vol.polys.length; vpi++) {
           gIllu.appendChild(svgEl('path', {
             d: polyToPath(vol.polys[vpi]),
-            fill: vol.partType === 'korsmark_accessory' ? '#c4beb4' : (vol.roofHex || ic.building),
+            fill: vol.partType === 'korsmark_accessory' ? '#CBD2D9' : (vol.roofHex || ic.building),
             'fill-rule': 'evenodd',
-            stroke: '#3b3834',
+            stroke: '#181A1C',
             'stroke-width': Math.max(0.2, baseVB.w * 0.002)
           }));
         }
@@ -1363,7 +1443,7 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
         gIllu.appendChild(svgEl('path', {
           d: polyToPath(DATA.planPolys[pl2]),
           fill: 'none',
-          stroke: '#2b1a12',
+          stroke: '#181A1C',
           'stroke-width': Math.max(0.35, baseVB.w * 0.004),
           'stroke-dasharray': '3,1.2'
         }));
@@ -1389,7 +1469,7 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
               d: polyToPath(sv.polys[spi]),
               fill: '#7a8c99',
               'fill-opacity': 0.3,
-              stroke: '#2b1a12',
+              stroke: '#181A1C',
               'stroke-width': Math.max(0.15, baseVB.w * 0.0016),
               'stroke-dasharray': '1.5,1.0'
             }));
@@ -1402,18 +1482,18 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
             var tx1 = ring[ei2 + 1][0] + tz * isoSkewX, ty1 = -(ring[ei2 + 1][1] + tz * isoLift);
             gIso.appendChild(svgEl('path', {
               d: 'M' + x0 + ' ' + y0 + ' L' + x1 + ' ' + y1 + ' L' + tx1 + ' ' + ty1 + ' L' + tx0 + ' ' + ty0 + ' Z',
-              fill: sv.facadeHex || '#ece8df',
+              fill: sv.facadeHex || '#F1F3F5',
               'fill-opacity': 0.78,
-              stroke: '#2b1a12',
+              stroke: '#181A1C',
               'stroke-width': Math.max(0.1, baseVB.w * 0.0012)
             }));
           }
           var topRing = ring.map(function(p) { return [p[0] + tz * isoSkewX, p[1] + tz * isoLift]; });
           gIso.appendChild(svgEl('path', {
             d: polyToPath([topRing]),
-            fill: sv.roofHex || '#b54a35',
+            fill: sv.roofHex || '#6B8E78',
             'fill-opacity': 0.9,
-            stroke: '#2b1a12',
+            stroke: '#181A1C',
             'stroke-width': Math.max(0.16, baseVB.w * 0.0018)
           }));
         }
@@ -1526,7 +1606,7 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
           cy: -wy,
           r: Math.max(1.2, baseVB.w * 0.012),
           fill: 'none',
-          stroke: '#9a4a2c',
+          stroke: '#2E6B55',
           'stroke-width': Math.max(0.35, baseVB.w * 0.004)
         }));
       }
@@ -1627,11 +1707,11 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
       var sy = function(z) { return h - padB - ((z - minZ) / spanZ) * (h - padT - padB); };
 
       var out = '<svg viewBox="0 0 ' + w + ' ' + h + '" style="width:100%;height:340px;display:block">';
-      out += '<rect x="0" y="0" width="' + w + '" height="' + h + '" fill="#fff8ee"/>';
+      out += '<rect x="0" y="0" width="' + w + '" height="' + h + '" fill="#F8F9FA"/>';
       for (var gz = minZ; gz <= maxZ; gz += 5) {
         var yG = sy(gz);
-        out += '<line x1="' + padL + '" y1="' + yG + '" x2="' + (w - padR) + '" y2="' + yG + '" stroke="#f2d4a8" stroke-width="1"/>';
-        out += '<text x="' + (padL - 6) + '" y="' + yG + '" text-anchor="end" dominant-baseline="central" font-size="11" font-family="IBM Plex Mono, monospace" fill="#47291a">+' + gz + ' m</text>';
+        out += '<line x1="' + padL + '" y1="' + yG + '" x2="' + (w - padR) + '" y2="' + yG + '" stroke="#E2E6EA" stroke-width="1"/>';
+        out += '<text x="' + (padL - 6) + '" y="' + yG + '" text-anchor="end" dominant-baseline="central" font-size="11" font-family="IBM Plex Mono, monospace" fill="#525C65">+' + gz + ' m</text>';
       }
       if (sp.groundSamples && sp.groundSamples.length > 1) {
         var gd = 'M ' + sx(sp.groundSamples[0].s) + ' ' + (h - padB);
@@ -1639,7 +1719,7 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
           gd += ' L ' + sx(sp.groundSamples[gi].s) + ' ' + sy(sp.groundSamples[gi].z);
         }
         gd += ' L ' + sx(sp.groundSamples[sp.groundSamples.length - 1].s) + ' ' + (h - padB) + ' Z';
-        out += '<path d="' + gd + '" fill="#f9e9d2" stroke="#5c5a45" stroke-width="1.5"/>';
+        out += '<path d="' + gd + '" fill="#EEF0F2" stroke="#525C65" stroke-width="1.5"/>';
       }
       for (var lsi = 0; lsi < sp.legalSpans.length; lsi++) {
         var ls = sp.legalSpans[lsi];
@@ -1647,8 +1727,8 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
         var yBot = sy(ls.baseZ), yTop = sy(ls.topZ);
         if (ls.kind === 'byggratt' || ls.kind === 'korsmark' || ls.kind === 'under_mark') {
           var dash = ls.kind === 'under_mark' ? 'stroke-dasharray="4 3"' : '';
-          out += '<rect x="' + x0 + '" y="' + yTop + '" width="' + Math.max(2, x1 - x0) + '" height="' + Math.max(2, yBot - yTop) + '" fill="' + esc(ls.facadeHex || '#f2d4a8') + '" fill-opacity="0.72" stroke="#2b1a12" stroke-width="1.5" ' + dash + '/>';
-          out += '<text x="' + ((x0 + x1) * 0.5) + '" y="' + Math.max(14, yTop - 6) + '" text-anchor="middle" font-size="11" font-weight="700" font-family="IBM Plex Mono, monospace" fill="#2b1a12">' + esc(ls.beteckning) + (ls.hText ? ' (' + esc(ls.hText) + ')' : '') + '</text>';
+          out += '<rect x="' + x0 + '" y="' + yTop + '" width="' + Math.max(2, x1 - x0) + '" height="' + Math.max(2, yBot - yTop) + '" fill="' + esc(ls.facadeHex || '#DCE6DF') + '" fill-opacity="0.72" stroke="#181A1C" stroke-width="1.5" ' + dash + '/>';
+          out += '<text x="' + ((x0 + x1) * 0.5) + '" y="' + Math.max(14, yTop - 6) + '" text-anchor="middle" font-size="11" font-weight="700" font-family="IBM Plex Mono, monospace" fill="#181A1C">' + esc(ls.beteckning) + (ls.hText ? ' (' + esc(ls.hText) + ')' : '') + '</text>';
         }
       }
       for (var bci = 0; bci < sp.buildingCuts.length; bci++) {
@@ -1656,10 +1736,10 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
         if (!bc.isExisting) continue;
         var bx0 = sx(bc.s0), bx1 = sx(bc.s1);
         var byBot = sy(bc.baseZ), byTop = sy(bc.topZ);
-        out += '<rect x="' + bx0 + '" y="' + byTop + '" width="' + Math.max(2, bx1 - bx0) + '" height="' + Math.max(2, byBot - byTop) + '" fill="#d6d3cd" fill-opacity="0.85" stroke="#47291a" stroke-width="1"/>';
+        out += '<rect x="' + bx0 + '" y="' + byTop + '" width="' + Math.max(2, bx1 - bx0) + '" height="' + Math.max(2, byBot - byTop) + '" fill="#E2E6EA" fill-opacity="0.85" stroke="#525C65" stroke-width="1"/>';
       }
-      out += '<text x="' + padL + '" y="' + (h - 10) + '" font-size="13" font-weight="700" fill="#2b1a12">' + esc(sp.labelA) + '</text>';
-      out += '<text x="' + (w - padR) + '" y="' + (h - 10) + '" text-anchor="end" font-size="13" font-weight="700" fill="#2b1a12">' + esc(sp.labelB) + ' (' + esc(sp.lengthM) + ' m \u00b7 ' + esc(sp.hojdSystem) + ')</text>';
+      out += '<text x="' + padL + '" y="' + (h - 10) + '" font-size="13" font-weight="700" fill="#181A1C">' + esc(sp.labelA) + '</text>';
+      out += '<text x="' + (w - padR) + '" y="' + (h - 10) + '" text-anchor="end" font-size="13" font-weight="700" fill="#181A1C">' + esc(sp.labelB) + ' (' + esc(sp.lengthM) + ' m \u00b7 ' + esc(sp.hojdSystem) + ')</text>';
       out += '</svg>';
       secHost.innerHTML = out;
     }
@@ -1712,7 +1792,7 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
       }
       sunSvg.setAttribute('viewBox', baseVB.x + ' ' + baseVB.y + ' ' + baseVB.w + ' ' + baseVB.h);
       sunSvg.innerHTML = '';
-      sunSvg.appendChild(svgEl('rect', { x: baseVB.x - 500, y: baseVB.y - 500, width: baseVB.w + 1000, height: baseVB.h + 1000, fill: '#fff8ee' }));
+      sunSvg.appendChild(svgEl('rect', { x: baseVB.x - 500, y: baseVB.y - 500, width: baseVB.w + 1000, height: baseVB.h + 1000, fill: '#F8F9FA' }));
       for (var i = 0; i < (slot.existingShadow || []).length; i++) {
         sunSvg.appendChild(svgEl('path', { d: polyToPath(slot.existingShadow[i]), fill: '#9ca3af', 'fill-opacity': 0.5, 'fill-rule': 'evenodd' }));
       }
@@ -1725,8 +1805,8 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
         for (var pi = 0; pi < v.polys.length; pi++) {
           sunSvg.appendChild(svgEl('path', {
             d: polyToPath(v.polys[pi]),
-            fill: '#f2d4a8',
-            stroke: '#2b1a12',
+            fill: '#DCE6DF',
+            stroke: '#181A1C',
             'stroke-width': Math.max(0.18, baseVB.w * 0.002)
           }));
         }
@@ -1735,7 +1815,7 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
         sunSvg.appendChild(svgEl('path', {
           d: polyToPath(DATA.planPolys[pl]),
           fill: 'none',
-          stroke: '#2b1a12',
+          stroke: '#181A1C',
           'stroke-width': Math.max(0.35, baseVB.w * 0.004),
           'stroke-dasharray': '3,1.2'
         }));
@@ -1782,8 +1862,8 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
         for (var pi2 = 0; pi2 < v2.polys.length; pi2++) {
           shSvg.appendChild(svgEl('path', {
             d: polyToPath(v2.polys[pi2]),
-            fill: '#f9e9d2',
-            stroke: '#2b1a12',
+            fill: '#EEF0F2',
+            stroke: '#181A1C',
             'stroke-width': Math.max(0.2, baseVB.w * 0.0022)
           }));
         }
@@ -1792,7 +1872,7 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
         shSvg.appendChild(svgEl('path', {
           d: polyToPath(DATA.planPolys[pl3]),
           fill: 'none',
-          stroke: '#2b1a12',
+          stroke: '#181A1C',
           'stroke-width': Math.max(0.35, baseVB.w * 0.004),
           'stroke-dasharray': '3,1.2'
         }));
