@@ -51,6 +51,7 @@ import {
   renderGrundkartaLayerPanel,
   type GrundkartaLayerState,
 } from '../panels/layerPanel';
+import { syncScaleSelect } from '../scaleSelect';
 import { classifyWheelNav } from '../tools/wheelNav';
 
 export interface CadUnderlayRef {
@@ -567,7 +568,7 @@ export function renderStep1Underlag(
             cssW / CSS_PX_PER_MM,
             cssH / CSS_PX_PER_MM,
           );
-          scaleSelect.value = String(localScale);
+          syncScaleSelect(scaleSelect, localScale);
           callbacks.onViewChanged(localCenterE, localCenterN, localScale);
         }
       }
@@ -635,6 +636,7 @@ export function renderStep1Underlag(
     isZooming = false;
     gkCache.invalidate();
     localScale = Math.max(20, localScale / 1.25);
+    syncScaleSelect(scaleSelect, localScale);
     callbacks.onViewChanged(localCenterE, localCenterN, localScale);
     scheduleDraw();
   });
@@ -643,6 +645,7 @@ export function renderStep1Underlag(
     isZooming = false;
     gkCache.invalidate();
     localScale = Math.min(20000, localScale * 1.25);
+    syncScaleSelect(scaleSelect, localScale);
     callbacks.onViewChanged(localCenterE, localCenterN, localScale);
     scheduleDraw();
   });
@@ -664,7 +667,7 @@ export function renderStep1Underlag(
         vp.boxMm[2],
         vp.boxMm[3],
       );
-      scaleSelect.value = String(localScale);
+      syncScaleSelect(scaleSelect, localScale);
       callbacks.onViewChanged(localCenterE, localCenterN, localScale);
       scheduleDraw();
     }
@@ -752,6 +755,7 @@ export function renderStep1Underlag(
         scheduleDraw();
       }, 140);
 
+      syncScaleSelect(scaleSelect, localScale);
       callbacks.onViewChanged(localCenterE, localCenterN, localScale);
       scheduleDraw();
     },

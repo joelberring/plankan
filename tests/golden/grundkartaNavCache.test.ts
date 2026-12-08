@@ -10,7 +10,7 @@ import {
   type GrundkartaLayerRenderItem,
   type MapViewport,
 } from '../../src/render/mapView';
-import { classifyWheelNav } from '../../src/ui/tools/wheelNav';
+import { classifyWheelNav, getWheelDevice, resetWheelDevice } from '../../src/ui/tools/wheelNav';
 
 class RecordingPainter implements MapPainter {
   public readonly fontCalls: Array<{ fontSizePt: number; opts?: PainterFontOptions }> = [];
@@ -228,7 +228,8 @@ describe('Block 1 & Block 7: Grundkarta bounds, CAD text scaling, sublayers, bit
     expect(getFilteredGkSublayerFeatures(all, undefined)).toBe(all);
   });
 
-  it('classifyWheelNav distinguishes pinch zoom, trackpad scroll pan, and discrete mouse wheel zoom', () => {
+  it('classifyWheelNav: pinch zooms, mouse wheels zoom (also small macOS/smooth deltas), trackpad drags pan', () => {
+    resetWheelDevice();
     const pinch = classifyWheelNav({ ctrlKey: true, deltaMode: 0, deltaX: 0, deltaY: -50 });
     expect(pinch.kind).toBe('zoom');
     if (pinch.kind === 'zoom') {
@@ -236,24 +237,40 @@ describe('Block 1 & Block 7: Grundkarta bounds, CAD text scaling, sublayers, bit
       expect(pinch.scaleFactor).toBeCloseTo(Math.exp(-50 * 0.006), 6);
     }
 
-    const trackpadPan = classifyWheelNav({ ctrlKey: false, deltaMode: 0, deltaX: 12, deltaY: -8 });
-    expect(trackpadPan).toEqual({ kind: 'pan', deltaXPx: 12, deltaYPx: -8 });
-
-    const fineVerticalPan = classifyWheelNav({ ctrlKey: false, deltaMode: 0, deltaX: 0, deltaY: 18 });
-    expect(fineVerticalPan).toEqual({ kind: 'pan', deltaXPx: 0, deltaYPx: 18 });
+    // Small vertical pixel deltas from a macOS mouse or a smooth-scrolling
+    // Windows mouse must zoom, not pan
+    const smallMouse = classifyWheelNav({ ctrlKey: false, deltaMode: 0, deltaX: 0, deltaY: 8 });
+    expect(smallMouse.kind).toBe('zoom');
+    if (smallMouse.kind === 'zoom') expect(smallMouse.scaleFactor).toBeGreaterThan(1);
 
     const mouseWheel = classifyWheelNav({ ctrlKey: false, deltaMode: 0, deltaX: 0, deltaY: 100 });
     expect(mouseWheel.kind).toBe('zoom');
     if (mouseWheel.kind === 'zoom') {
       expect(mouseWheel.isPinch).toBe(false);
-      expect(mouseWheel.scaleFactor).toBeCloseTo(Math.exp(100 * 0.0014), 6);
+      expect(mouseWheel.scaleFactor).toBeCloseTo(Math.exp(100 * 0.002), 6);
     }
+    expect(getWheelDevice()).toBe('mouse');
+
+    // A horizontal component reveals a trackpad: from then on it pans
+    const trackpadPan = classifyWheelNav({ ctrlKey: false, deltaMode: 0, deltaX: 12, deltaY: -8 });
+    expect(trackpadPan).toEqual({ kind: 'pan', deltaXPx: 12, deltaYPx: -8 });
+    const fineVerticalPan = classifyWheelNav({ ctrlKey: false, deltaMode: 0, deltaX: 0, deltaY: 18 });
+    expect(fineVerticalPan).toEqual({ kind: 'pan', deltaXPx: 0, deltaYPx: 18 });
+
+    // A real mouse notch switches back to zoom
+    expect(classifyWheelNav({ ctrlKey: false, deltaMode: 0, deltaX: 0, deltaY: 100 }).kind).toBe('zoom');
+    expect(classifyWheelNav({ ctrlKey: false, deltaMode: 1, deltaX: 0, deltaY: 3 }).kind).toBe('zoom');
+    resetWheelDevice();
   });
 
-  it('chooseMapFitScale supports 1:10000 and 1:20000 for large grundkartas', () => {
+  it('chooseMapFitScale picks a free scale that fills the view for large grundkartas', () => {
     expect(chooseMapFitScale(140, 110, 500, 400)).toBe(500);
-    expect(chooseMapFitScale(1400, 900, 200, 150)).toBe(10000);
-    expect(chooseMapFitScale(3000, 2000, 200, 150)).toBe(20000);
+    // 1400 m wide in 200 mm at 92 % ⇒ 1:7609 ⇒ 1:8000
+    expect(chooseMapFitScale(1400, 900, 200, 150)).toBe(8000);
+    // Fårholmen-like extent in a 276 × 134 mm view ⇒ 1:6500
+    expect(chooseMapFitScale(920, 780, 276, 134)).toBe(6500);
+    expect(chooseMapFitScale(3000, 2000, 200, 150)).toBe(16500);
+    expect(chooseMapFitScale(9000, 9000, 200, 150)).toBe(20000);
   });
 
   it('GrundkartaBitmapCache reuses overscan bitmap on pan and scales existing bitmap on zoom', () => {

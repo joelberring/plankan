@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -349,7 +350,11 @@ test('Illustrationsplan Studio offline Edge E2E: frameless tysk tävlingsstil, v
 
   const fcLoadJson = page.waitForEvent('filechooser');
   await page.getByTestId('load-illustration-json-btn').click();
-  await (await fcLoadJson).setFiles(savedJsonPath);
+  // Chrome på Linux avbryter filväljaren om sökvägen innehåller å/ä/ö
+  // (testets utdatamapp heter «…läckage…»), så ladda från en ASCII-sökväg.
+  const asciiJsonPath = path.join(os.tmpdir(), `plankan_ill_${Date.now()}.json`);
+  fs.copyFileSync(savedJsonPath, asciiJsonPath);
+  await (await fcLoadJson).setFiles(asciiJsonPath);
   await expect.poll(() => parseStudioCounts(page)).toEqual(expectedCounts);
   await expect(page.getByTestId('ill-caption-title-input')).toHaveValue(customTitle);
 

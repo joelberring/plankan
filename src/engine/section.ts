@@ -31,6 +31,7 @@ import {
   type ExistingBuildingSpec,
   type ShadowOverrides,
 } from './shadows';
+import { NEUTRAL_PROFILE_ID } from './kommuner';
 import { formatera } from './tal';
 import type {
   Coord2D,
@@ -888,7 +889,7 @@ export function computeSectionProfile(
   const dx = rawLen > 1e-3 ? rawDx / rawLen : 1.0;
   const dy = rawLen > 1e-3 ? rawDy / rawLen : 0.0;
 
-  const profileId = options.profileId ?? 'stockholm_stil';
+  const profileId = options.profileId ?? NEUTRAL_PROFILE_ID;
   const defaultGroundZ = options.shadowOverrides?.groundZ ?? options.defaultGroundZ ?? 0.0;
   const stepM = options.sampleStepM ?? Math.max(1.0, Math.min(4.0, lengthM / 60.0));
 

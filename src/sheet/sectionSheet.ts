@@ -15,6 +15,7 @@ import {
   extractPolygons2D,
   formatera,
   getProfile,
+  NEUTRAL_PROFILE_ID,
   pageDimensionsMm,
   resolveFillColor,
   sbkScalebarLengthM,
@@ -870,7 +871,7 @@ export function renderSectionSheetToPainter(
       : profile.verticalScale;
   const pageFormat = options.pageFormat ?? 'A3';
   const orientation = options.orientation ?? 'landscape';
-  const profileId = options.profileId ?? 'stockholm_stil';
+  const profileId = options.profileId ?? NEUTRAL_PROFILE_ID;
   const showGrid = options.showGrid ?? true;
   const showDimensions = options.showDimensions ?? true;
   const showLegend = options.showLegend ?? true;

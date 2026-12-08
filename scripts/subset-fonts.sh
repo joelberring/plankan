@@ -7,6 +7,7 @@ set -euo pipefail
 # Arimo TTF (PDF + Canvas map/sheet typography):
 #   U+0020-007E  Basic Latin (ASCII printable)
 #   U+00A0-00FF  Latin-1 Supplement (NBSP, åäöÅÄÖ, °, ±, ², ³, «», ·, etc.)
+#   U+0100-017F  Latin Extended-A (samiska š ŋ đ ŧ ž, finska, polska, tjeckiska namn)
 #   U+2010-2026  General Punctuation (hyphens, –, —, quotes, •, …)
 #   U+2080-2089  Subscript digits (₀–₉)
 #   U+2190-2193  Arrows (← ↑ → ↓)
@@ -34,15 +35,20 @@ else
   exit 1
 fi
 
-ARIMO_UNICODES="U+0020-007E,U+00A0-00FF,U+2010-2026,U+2080-2089,U+2190-2193,U+2212,U+2264-2265"
+ARIMO_UNICODES="U+0020-007E,U+00A0-00FF,U+0100-017F,U+2010-2026,U+2080-2089,U+2190-2193,U+2212,U+2264-2265"
 UI_UNICODES="${ARIMO_UNICODES},U+2318,U+2713"
 
+# The originals in scripts/vendor/arimo are never changed, so glyph ranges
+# can be widened later. Subsets go to scripts/vendor/arimo/subset/, which
+# compress-assets.mjs packs into src/assets/fonts/.
 ARIMO_DIR="$ROOT_DIR/scripts/vendor/arimo"
+ARIMO_OUT_DIR="$ARIMO_DIR/subset"
+mkdir -p "$ARIMO_OUT_DIR"
 for variant in Regular Bold Italic; do
   src="$ARIMO_DIR/Arimo-${variant}.ttf"
-  tmp="$ARIMO_DIR/Arimo-${variant}.subset.ttf"
+  dest="$ARIMO_OUT_DIR/Arimo-${variant}.ttf"
   "${RUN_PYFTSUBSET[@]}" "$src" \
-    --output-file="$tmp" \
+    --output-file="$dest" \
     --unicodes="$ARIMO_UNICODES" \
     --layout-features='*' \
     --glyph-names \
@@ -51,8 +57,7 @@ for variant in Regular Bold Italic; do
     --notdef-glyph \
     --notdef-outline \
     --recommended-glyphs
-  mv "$tmp" "$src"
-  echo "Subsetted Arimo-${variant}.ttf: $(wc -c < "$src" | tr -d ' ') B"
+  echo "Subsetted Arimo-${variant}.ttf: $(wc -c < "$dest" | tr -d ' ') B"
 done
 
 UI_OUT_DIR="$ROOT_DIR/src/assets/fonts/ui"

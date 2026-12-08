@@ -9,3 +9,7 @@ review/
 tests/e2e-local/
 pw.local.config.ts
 tests/shots.local.spec.ts
+
+# Lokala hjälpfiler för skärmbilder och granskning
+tests/*.local.spec.ts
+pw.*.config.ts

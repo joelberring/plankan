@@ -194,7 +194,10 @@ export function renderTitleblockPanel(
   for (const id of listProfiles()) {
     const opt = document.createElement('option');
     opt.value = id;
-    opt.textContent = getProfile(id).displayName;
+    // Visa kommunen («Stockholms stad»), hela namnet med förvaltning som tips
+    const full = getProfile(id).displayName;
+    opt.textContent = full.split(/\s+[—–-]\s+/)[0] ?? full;
+    opt.title = full;
     if (state.config.profileId === id) opt.selected = true;
     profSel.appendChild(opt);
   }

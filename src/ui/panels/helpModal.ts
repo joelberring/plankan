@@ -92,6 +92,10 @@ const KEYBOARD_SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
   ['Esc', 'Avbryt aktivt ritverktyg eller rensa spårpunkter'],
   ['Z / Ctrl+Z', 'Ångra senaste ändring'],
   ['Shift+Z / Ctrl+Y', 'Gör om ångrad ändring'],
+  ['Hjul', 'Zooma kring markören'],
+  ['Nyp (styrplatta)', 'Zooma kring markören'],
+  ['Två fingrar (styrplatta)', 'Panorera (efter första sidledsrörelsen)'],
+  ['Mittenknapp / Space+dra', 'Panorera'],
 ];
 
 function isMacPlatform(): boolean {

@@ -22,9 +22,9 @@ function compressFile(srcRel, destRel) {
 const tasks = [
   ['node_modules/sql.js/dist/sql-wasm.wasm', 'src/assets/sql-wasm.wasm.gz'],
   ['node_modules/@mlightcad/libredwg-web/wasm/libredwg-web.wasm', 'src/assets/libredwg-web.wasm.gz'],
-  ['scripts/vendor/arimo/Arimo-Regular.ttf', 'src/assets/fonts/Arimo-Regular.ttf.gz'],
-  ['scripts/vendor/arimo/Arimo-Bold.ttf', 'src/assets/fonts/Arimo-Bold.ttf.gz'],
-  ['scripts/vendor/arimo/Arimo-Italic.ttf', 'src/assets/fonts/Arimo-Italic.ttf.gz'],
+  ['scripts/vendor/arimo/subset/Arimo-Regular.ttf', 'src/assets/fonts/Arimo-Regular.ttf.gz'],
+  ['scripts/vendor/arimo/subset/Arimo-Bold.ttf', 'src/assets/fonts/Arimo-Bold.ttf.gz'],
+  ['scripts/vendor/arimo/subset/Arimo-Italic.ttf', 'src/assets/fonts/Arimo-Italic.ttf.gz'],
 ];
 
 const results = tasks.map(([src, dest]) => compressFile(src, dest));

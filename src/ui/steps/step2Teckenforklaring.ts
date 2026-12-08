@@ -44,6 +44,18 @@ import {
 import { isAdminCatalogEntry } from '../panels/provisionPanel';
 import { setElementTooltip } from '../tooltip';
 
+/**
+ * Katalogens formuleringar kan innehålla platshållare som «[användning:text]».
+ * Visa dem som ‹användning› och en formulering som bara är en platshållare
+ * som «Egen formulering (‹användning›)».
+ */
+function displayFormulering(f: string): string {
+  const trimmed = f.trim();
+  const only = /^\[([^:\]]+):[^\]]*\]$/.exec(trimmed);
+  if (only) return `Egen formulering (‹${only[1]}›)`;
+  return trimmed.replace(/\[([^:\]]+):[^\]]*\]/g, '‹$1›');
+}
+
 export type CatalogFilterKind = 'all' | 'anvandning' | 'egenskap' | 'admin';
 
 export interface Step2LegendBrowserUiState {
@@ -647,14 +659,15 @@ export function renderStep2Teckenforklaring(
           textCol.className = 'pv-legend-row-text';
           const titleLine = document.createElement('div');
           titleLine.className = 'pv-legend-row-title';
-          if (cleanBet) {
+          // Användningsrutan visar redan beteckningen; upprepa den inte
+          if (cleanBet && classifyEntryTargetLayer(entry) !== 'anvandningsomrade') {
             const codeBadge = document.createElement('strong');
             codeBadge.className = 'pv-legend-code';
             codeBadge.textContent = cleanBet;
             titleLine.appendChild(codeBadge);
           }
           const formSpan = document.createElement('span');
-          formSpan.textContent = entry.bestammelseformulering;
+          formSpan.textContent = displayFormulering(entry.bestammelseformulering);
           titleLine.appendChild(formSpan);
 
           const metaLine = document.createElement('div');
@@ -1140,7 +1153,7 @@ export function renderStep2Teckenforklaring(
         textCol.className = 'pv-legend-preview-text';
         const titleLine = document.createElement('div');
         const displayTitle = legendItemDisplayTitle(item);
-        if (displayTitle) {
+        if (displayTitle && item.targetLayer !== 'anvandningsomrade') {
           const b = document.createElement('strong');
           b.className = 'pv-legend-code';
           b.textContent = displayTitle;
@@ -1153,12 +1166,15 @@ export function renderStep2Teckenforklaring(
         const usedCount = countLegendItemUsage(item, state.planLayers);
         const subLine = document.createElement('div');
         subLine.className = 'pv-legend-row-meta';
-        subLine.textContent =
-          item.isPlanWide
-            ? 'Gäller hela planområdet · klicka för att ändra'
-            : usedCount > 0
-              ? `${item.kategori} · ${usedCount} st ritade · klicka för att ändra`
-              : `${item.kategori} · klicka för att ändra`;
+        // Kategorin bara när den säger något nytt; «klicka för att ändra» står i verktygstipset
+        const kat =
+          item.kategori && item.kategori.trim().toLowerCase() !== item.formulering.trim().toLowerCase()
+            ? item.kategori
+            : '';
+        const parts = item.isPlanWide
+          ? ['Gäller hela planområdet']
+          : [kat, usedCount > 0 ? `${usedCount} st ritade` : 'inte ritad än'].filter(Boolean);
+        subLine.textContent = parts.join(' · ');
 
         textCol.append(titleLine, subLine);
         editBtn.append(swatch, textCol);

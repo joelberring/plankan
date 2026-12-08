@@ -15,11 +15,35 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /**
+ * Which device the wheel events most likely come from. A trackpad gives
+ * itself away with a horizontal component (deltaX) during a two-finger drag;
+ * a mouse with line/page deltas or large whole-number steps. Until a
+ * trackpad has been seen, vertical scrolling zooms, because a plain mouse
+ * wheel on macOS and smooth-scrolling mice on Windows also send small pixel
+ * deltas and must still zoom.
+ */
+export type WheelDevice = 'unknown' | 'mouse' | 'trackpad';
+
+let wheelDevice: WheelDevice = 'unknown';
+
+export function getWheelDevice(): WheelDevice {
+  return wheelDevice;
+}
+
+/** For tests and for a future user setting. */
+export function resetWheelDevice(device: WheelDevice = 'unknown'): void {
+  wheelDevice = device;
+}
+
+const ZOOM_PER_PX = 0.002;
+
+/**
  * Classifies wheel/trackpad events into pinch zoom, two-finger trackpad pan,
- * or discrete mouse-wheel proportional zoom.
+ * or proportional wheel zoom.
  */
 export function classifyWheelNav(ev: Pick<WheelEvent, 'ctrlKey' | 'deltaMode' | 'deltaX' | 'deltaY'>): WheelNavAction {
   if (ev.ctrlKey) {
+    // Pinch on a trackpad (and Ctrl+wheel on a mouse)
     const dy = clamp(ev.deltaY, -100, 100);
     return {
       kind: 'zoom',
@@ -28,7 +52,15 @@ export function classifyWheelNav(ev: Pick<WheelEvent, 'ctrlKey' | 'deltaMode' | 
     };
   }
 
-  if (ev.deltaMode === 0 && (ev.deltaX !== 0 || Math.abs(ev.deltaY) < 40)) {
+  if (ev.deltaMode !== 0) {
+    wheelDevice = 'mouse';
+  } else if (ev.deltaX !== 0) {
+    wheelDevice = 'trackpad';
+  } else if (Math.abs(ev.deltaY) >= 50 && Number.isInteger(ev.deltaY)) {
+    wheelDevice = 'mouse';
+  }
+
+  if (ev.deltaMode === 0 && wheelDevice === 'trackpad') {
     return {
       kind: 'pan',
       deltaXPx: ev.deltaX,
@@ -45,7 +77,7 @@ export function classifyWheelNav(ev: Pick<WheelEvent, 'ctrlKey' | 'deltaMode' | 
 
   return {
     kind: 'zoom',
-    scaleFactor: Math.exp(clamp(normDeltaY, -240, 240) * 0.0014),
+    scaleFactor: Math.exp(clamp(normDeltaY, -240, 240) * ZOOM_PER_PX),
     isPinch: false,
   };
 }

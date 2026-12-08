@@ -68,6 +68,19 @@ Appen är en HTML-fil och ska fungera likadant i Edge och Chrome på Windows och
 - [ ] Safari från `file://`: kontrollera att Web Worker från Blob, WASM (sql.js, LibreDWG), utkastlagringen i IndexedDB (`draftStore.ts`) och nedladdning fungerar. Safari saknar `showSaveFilePicker`, så sparning går till Hämtade filer; säg det i gränssnittet. *(Huvudtrådsreserv för Worker + UI-notis om Hämtade filer är klara; manuell provkörning i Safari från `file://` kvarstår.)*
 - [x] QGIS-testerna har en fast Windows-sökväg (`C:\Program Files\QGIS 3.28.5\…`). Gör den valbar med en miljövariabel och hitta QGIS.app på Mac.
 
+## Granskning 2026-12-08 (åtgärdat av Claude)
+
+- [x] `illustrationStudio.spec.ts`: Chrome på Linux avbryter filväljaren när sökvägen innehåller å/ä/ö (testets utdatamapp). Testet laddar nu från en ASCII-sökväg.
+- [x] Verktygstips: efter ett klick visas tipset inte igen för samma knapp förrän musen flyttats bort (rättar även `teckenforklaringAndLabels`, som fallerade ibland).
+- [x] Hjulet zoomar på alla möss, även med små pixeldelta (Mac-mus, mjuk rullning). Styrplattan panorerar efter första sidledsrörelsen; nypning zoomar. Beskrivet i hjälpen.
+- [x] Arimo: originalen i `scripts/vendor/arimo/` är orörda igen, bantade kopior ligger i `scripts/vendor/arimo/subset/`. Latin Extended-A (š ŋ đ ŧ ž m.fl.) ingår.
+- [x] Sektioner faller tillbaka på `NEUTRAL_PROFILE_ID`, inte `stockholm_stil`.
+- [x] Skalväljaren följer fri zoom (hjul, nyp, knappar) med ett eget alternativ för fri skala.
+- [x] «Anpassa» för stora grundkartor väljer en fri skala som fyller ytan (avrundad till 500) i stället för 1:10000/1:20000.
+- [x] Teckenförklaringen: platshållare visas som «Egen formulering (‹användning›)», koden upprepas inte bredvid användningsrutan, kategorin bara när den skiljer sig från formuleringen.
+- [x] Ingen automatisk avstavning i nyckel–värde-listor och paneltabeller.
+- [x] Kartstil-väljaren visar kommunens namn; hela namnet som tips.
+
 ## När du är klar med ett block
 
 Kör `pnpm build`, `npx vitest run` och e2e. Uppdatera STATUS.md i arbetsmappen och bocka av här. Claude granskar därefter.

@@ -470,8 +470,11 @@ export function chooseMapFitScale(
   if (fillAt5000 <= 0.8) {
     return chooseBestScale(w, h, viewWMm, viewHMm);
   }
-  const fillAt10000 = Math.max((w * 1000.0) / 10000 / viewWMm, (h * 1000.0) / 10000 / viewHMm);
-  return fillAt10000 <= 0.8 ? 10000 : 20000;
+  // Larger than a standard plan scale (typically a whole grundkarta): pick a
+  // free scale that fills about 92 % of the view, rounded up to whole 500s,
+  // instead of jumping to 1:10000 or 1:20000 and leaving most of the view empty.
+  const needed = Math.max((w * 1000.0) / (viewWMm * 0.92), (h * 1000.0) / (viewHMm * 0.92));
+  return Math.min(20000, Math.ceil(needed / 500) * 500);
 }
 
 function bboxesOverlap(a: WorldBBox, b: WorldBBox): boolean {

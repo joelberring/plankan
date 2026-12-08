@@ -1038,7 +1038,7 @@ textarea {
   font-size: 12.5px;
   overflow-wrap: break-word;
   word-break: normal;
-  hyphens: auto;
+  hyphens: manual;
 }
 
 .pv-kv-key:nth-child(4n + 1),
@@ -1092,7 +1092,7 @@ textarea {
   padding: 7px 8px;
   overflow-wrap: break-word;
   word-break: normal;
-  hyphens: auto;
+  hyphens: manual;
   vertical-align: top;
 }
 

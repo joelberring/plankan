@@ -88,6 +88,7 @@ import { createNumericInputBar } from '../tools/numericInput';
 import { attachCadShortcuts } from '../tools/shortcuts';
 import { renderToolRail } from '../tools/toolRail';
 import { openToolWheel } from '../tools/toolWheel';
+import { syncScaleSelect } from '../scaleSelect';
 import { classifyWheelNav } from '../tools/wheelNav';
 
 const CSS_PX_PER_MM = 96.0 / 25.4;
@@ -3252,6 +3253,7 @@ export function renderStep2Rita(
     isZooming = false;
     gkCache.invalidate();
     localScale = Math.max(20, localScale / 1.25);
+    syncScaleSelect(scaleSelect, localScale);
     callbacks.onViewChanged(localCenterE, localCenterN, localScale);
     scheduleDraw();
   });
@@ -3260,6 +3262,7 @@ export function renderStep2Rita(
     isZooming = false;
     gkCache.invalidate();
     localScale = Math.min(20000, localScale * 1.25);
+    syncScaleSelect(scaleSelect, localScale);
     callbacks.onViewChanged(localCenterE, localCenterN, localScale);
     scheduleDraw();
   });
@@ -3285,7 +3288,7 @@ export function renderStep2Rita(
         vp.boxMm[2],
         vp.boxMm[3],
       );
-      scaleSelect.value = String(localScale);
+      syncScaleSelect(scaleSelect, localScale);
       callbacks.onViewChanged(localCenterE, localCenterN, localScale);
       scheduleDraw();
     }
@@ -3882,6 +3885,7 @@ export function renderStep2Rita(
         scheduleDraw();
       }, 140);
 
+      syncScaleSelect(scaleSelect, localScale);
       callbacks.onViewChanged(localCenterE, localCenterN, localScale);
       scheduleDraw();
     },

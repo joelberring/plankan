@@ -144,12 +144,19 @@ export function installGlobalTooltip(root: HTMLElement): TooltipController {
     positionTooltip(target, side);
   };
 
+  // Som vanliga verktygstips: efter ett klick visas tipset inte igen för
+  // samma knapp förrän musen har lämnat den, även om knappen ritas om.
+  let suppressedKey: string | null = null;
+  const keyOf = (el: HTMLElement): string =>
+    el.getAttribute('data-testid') ?? el.getAttribute('data-tooltip-title') ?? '';
+
   const handleMouseOver = (ev: MouseEvent): void => {
     const hit = ev.target instanceof Element ? ev.target.closest<HTMLElement>('[data-tooltip-title]') : null;
     if (!hit) {
       hide();
       return;
     }
+    if (suppressedKey !== null && keyOf(hit) === suppressedKey) return;
     if (hit !== activeTarget || tipEl.hidden) {
       showForTarget(hit);
     }
@@ -168,7 +175,15 @@ export function installGlobalTooltip(root: HTMLElement): TooltipController {
 
   const handleFocusIn = (ev: FocusEvent): void => {
     const hit = ev.target instanceof Element ? ev.target.closest<HTMLElement>('[data-tooltip-title]') : null;
-    if (hit) {
+    // Bara vid tangentbordsfokus: ett musklick ska inte ta fram tipset igen
+    // direkt efter att pointerdown har dolt det.
+    let keyboardFocus = true;
+    try {
+      keyboardFocus = (ev.target as Element).matches(':focus-visible');
+    } catch {
+      keyboardFocus = true;
+    }
+    if (hit && keyboardFocus) {
       showForTarget(hit);
     }
   };
@@ -184,8 +199,23 @@ export function installGlobalTooltip(root: HTMLElement): TooltipController {
     }
   };
 
-  const handlePointerDown = (): void => {
+  let downX = 0;
+  let downY = 0;
+  const handlePointerDown = (ev: PointerEvent): void => {
+    const hit = ev.target instanceof Element ? ev.target.closest<HTMLElement>('[data-tooltip-title]') : null;
+    suppressedKey = hit ? keyOf(hit) : null;
+    downX = ev.clientX;
+    downY = ev.clientY;
     hide();
+  };
+
+  // Omritning efter klicket ger syntetiska mouseover utan att musen rört sig;
+  // häv spärren först när musen faktiskt har flyttats bort från knappen.
+  const handlePointerMove = (ev: PointerEvent): void => {
+    if (suppressedKey === null) return;
+    if (Math.hypot(ev.clientX - downX, ev.clientY - downY) < 4) return;
+    const hit = ev.target instanceof Element ? ev.target.closest<HTMLElement>('[data-tooltip-title]') : null;
+    if (!hit || keyOf(hit) !== suppressedKey) suppressedKey = null;
   };
 
   const handleScrollOrResize = (): void => {
@@ -207,6 +237,7 @@ export function installGlobalTooltip(root: HTMLElement): TooltipController {
   root.addEventListener('focusin', handleFocusIn);
   root.addEventListener('focusout', handleFocusOut);
   root.addEventListener('pointerdown', handlePointerDown);
+  root.addEventListener('pointermove', handlePointerMove);
   window.addEventListener('scroll', handleScrollOrResize, true);
   window.addEventListener('resize', handleScrollOrResize);
   window.addEventListener('blur', handleBlur);
@@ -221,6 +252,7 @@ export function installGlobalTooltip(root: HTMLElement): TooltipController {
       root.removeEventListener('focusin', handleFocusIn);
       root.removeEventListener('focusout', handleFocusOut);
       root.removeEventListener('pointerdown', handlePointerDown);
+      root.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('scroll', handleScrollOrResize, true);
       window.removeEventListener('resize', handleScrollOrResize);
       window.removeEventListener('blur', handleBlur);
