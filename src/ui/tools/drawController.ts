@@ -435,7 +435,8 @@ export class DrawController {
 
   public setTool(tool: CadTool, opts?: { readonly keepLegend?: boolean }): void {
     const keepLegend = Boolean(opts?.keepLegend);
-    if (!keepLegend && this.activeLegendMeta) {
+    const clearedLegend = !keepLegend && Boolean(this.activeLegendMeta);
+    if (clearedLegend) {
       this.activeLegendMeta = null;
       this.defaultFillProps = {};
       this.defaultLineProps = {};
@@ -446,6 +447,10 @@ export class DrawController {
     if (this.tool === tool) {
       if (tool === 'fill_over' && !keepLegend) {
         this.fillOverClipsSameLayer = true;
+      }
+      if (clearedLegend) {
+        this.lastLiveHud = null;
+        this.lastMagicPreview = null;
       }
       this.emit();
       return;
@@ -670,7 +675,7 @@ export class DrawController {
       }
       this.statusMessage = {
         kind: 'info',
-        text: `Plangräns skapad runt ritade ytor (${formatera(result.totalAreaM2, 1)} m²).`,
+        text: result.message,
       };
       return true;
     });
@@ -1110,6 +1115,7 @@ export class DrawController {
     this.snapDirty = true;
     this.graphRevision += 1;
     this.selection = null;
+    this.refreshHoverPreviewAfterGraphChange();
     this.statusMessage = { kind: 'info', text: `Ångrade: ${earliest.label}` };
     this.emit();
     return true;
@@ -1131,9 +1137,41 @@ export class DrawController {
     this.undoStack.push(...popped);
     this.snapDirty = true;
     this.graphRevision += 1;
+    this.refreshHoverPreviewAfterGraphChange();
     this.statusMessage = { kind: 'info', text: `Gjorde om: ${latest.label}` };
     this.emit();
     return true;
+  }
+
+  private refreshMagicFillPreviewAt(pt: Coord2D): void {
+    const nextPreview = previewMagicFill(
+      this.graph,
+      pt,
+      this.targetFillLayer,
+      this.magicFillGapTolM,
+    );
+    this.lastMagicPreview = nextPreview;
+    this.lastStampInspection =
+      this.activeLegendMeta && nextPreview.ok
+        ? inspectCellProvisions(
+            this.graph,
+            nextPreview.outer,
+            nextPreview.holes,
+            this.targetFillLayer,
+            this.defaultFillProps,
+          )
+        : null;
+    this.lastLiveHud = this.buildLiveHud(pt, null, null, null, null);
+  }
+
+  private refreshHoverPreviewAfterGraphChange(): void {
+    if (this.tool === 'magic_fill' && this.cursorPoint) {
+      this.refreshMagicFillPreviewAt(this.cursorPoint);
+      return;
+    }
+    this.lastMagicPreview = null;
+    this.lastStampInspection = null;
+    this.lastLiveHud = null;
   }
 
   // ---------------------------------------------------------------------------
@@ -1811,6 +1849,7 @@ export class DrawController {
         }
       }
 
+      this.statusMessage = null;
       const ptHit = this.hitTestPoint(rawPt, pickTolM);
       if (ptHit) {
         this.selection = { kind: 'point', id: ptHit };
@@ -2057,6 +2096,8 @@ export class DrawController {
           }
           if (applied.faceId) {
             this.selection = { kind: 'face', id: applied.faceId };
+          } else if (this.selection?.kind === 'face' && !this.graph.faces.has(this.selection.id)) {
+            this.selection = null;
           }
           const actionText =
             applied.action === 'remove'
@@ -2070,15 +2111,7 @@ export class DrawController {
             kind: 'info',
             text: applied.warning ? `${actionText} ${applied.warning}` : actionText,
           };
-          this.lastMagicPreview = preview;
-          this.lastStampInspection = inspectCellProvisions(
-            this.graph,
-            preview.outer,
-            preview.holes,
-            this.targetFillLayer,
-            this.defaultFillProps,
-          );
-          this.lastLiveHud = this.buildLiveHud(clickPt, null, null, null, null);
+          this.refreshMagicFillPreviewAt(clickPt);
           return applied.ok;
         });
         return;

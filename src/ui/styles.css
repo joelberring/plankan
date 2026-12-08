@@ -1227,17 +1227,17 @@ textarea {
 
 .pv-cad-card > .pv-map-toolbar .pv-polar-wrap .pv-select-sm {
   height: 30px;
-  width: 50px;
+  width: 52px;
   min-width: 0;
 }
 
 .pv-cad-card > .pv-map-toolbar [data-testid='scale-select'] {
-  width: 68px;
+  width: 70px;
   min-width: 0;
 }
 
 #cad-crs-select {
-  max-width: 126px;
+  max-width: 132px;
 }
 
 .pv-osnap-wrap {

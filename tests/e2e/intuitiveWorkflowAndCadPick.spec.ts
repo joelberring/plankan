@@ -229,8 +229,10 @@ test('Intuitive "Välj bestämmelse -> Klicka på ytor" workflow with stacking, 
   expect(hudWithPrick).not.toContain('har: prickmark');
 
   // Toggle Prickmark OFF without moving cursor -> HUD must IMMEDIATELY flip back to "Lägg till Prickmark" (no stale "Ta bort Prickmark")
+  // and Objekt tab must NOT show a phantom selection count for the deleted face!
   await page.mouse.click(leftRingPt.x, leftRingPt.y);
   await expect(prickBtn).not.toContainText('(1 st)');
+  await expect(page.getByTestId('step2-tab-objekt')).toHaveText('Objekt');
   await expect
     .poll(() =>
       page.evaluate(
@@ -469,23 +471,30 @@ test('Round 2 layout & ergonomics: 0 clipped CAD rail tools (1440x900 & 1100x800
 
   await assertAllRailToolsVisible('1440x900');
 
-  // 2. Assert Step 3 top toolbar sits on ONE single row at 1440x900
-  const toolbarMetrics = await page.evaluate(() => {
-    const tb = document.querySelector<HTMLElement>('.pv-cad-card > .pv-map-toolbar');
-    if (!tb) return { height: 999, rowCount: 99 };
-    const visibleControls = Array.from(tb.querySelectorAll<HTMLElement>('button, select')).filter(
-      (el) => !el.hidden && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0,
-    );
-    const tops = visibleControls.map((el) => Math.round(el.getBoundingClientRect().top));
-    const minTop = Math.min(...tops);
-    const maxTop = Math.max(...tops);
-    return {
-      height: Math.round(tb.getBoundingClientRect().height),
-      topSpreadPx: maxTop - minTop,
-    };
-  });
-  expect(toolbarMetrics.height, 'Step 3 toolbar must stay compact single-row at 1440x900').toBeLessThanOrEqual(52);
-  expect(toolbarMetrics.topSpreadPx, 'All Step 3 toolbar controls must align on one row').toBeLessThanOrEqual(6);
+  // 2. Assert Step 3 top toolbar sits on ONE single row at 1440x900 (both in Select AND standalone Fyll yta mode!)
+  const assertSingleRowToolbar = async (ctx: string): Promise<void> => {
+    const toolbarMetrics = await page.evaluate(() => {
+      const tb = document.querySelector<HTMLElement>('.pv-cad-card > .pv-map-toolbar');
+      if (!tb) return { height: 999, topSpreadPx: 99 };
+      const visibleControls = Array.from(tb.querySelectorAll<HTMLElement>('button, select')).filter(
+        (el) => !el.hidden && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0,
+      );
+      const tops = visibleControls.map((el) => Math.round(el.getBoundingClientRect().top));
+      const minTop = Math.min(...tops);
+      const maxTop = Math.max(...tops);
+      return {
+        height: Math.round(tb.getBoundingClientRect().height),
+        topSpreadPx: maxTop - minTop,
+      };
+    });
+    expect(toolbarMetrics.height, `${ctx}: Step 3 toolbar must stay compact single-row at 1440x900`).toBeLessThanOrEqual(52);
+    expect(toolbarMetrics.topSpreadPx, `${ctx}: All Step 3 toolbar controls must align on one row`).toBeLessThanOrEqual(6);
+  };
+  await assertSingleRowToolbar('select');
+  await page.getByTestId('tool-magic_fill').click();
+  await expect(page.getByTestId('cad-target-layer-select')).toBeVisible();
+  await assertSingleRowToolbar('standalone magic_fill');
+  await page.getByTestId('tool-select').click();
 
   // 3. Collapsible numeric bar toggle
   await expect(page.getByTestId('cad-numeric-bar')).toBeVisible();
@@ -507,10 +516,18 @@ test('Round 2 layout & ergonomics: 0 clipped CAD rail tools (1440x900 & 1100x800
   await page.mouse.click(r2.x, r2.y);
   await page.mouse.click(r3.x, r3.y);
 
+  // Switch to Markera (select) FIRST, then click 1-click "Skapa plangräns runt ritade ytor"
+  // (which sets a statusMessage while in select mode). Clicking the B face must immediately
+  // clear that prior statusMessage and show "Vald plats: B (1 bestämmelse)"!
+  await page.getByTestId('tool-select').click();
   const autoPlanBtn = page.getByTestId('create-planomrade-from-uses-btn');
   await expect(autoPlanBtn).toBeVisible();
   await autoPlanBtn.click();
   await expect(autoPlanBtn).toBeHidden();
+  await expect(page.getByTestId('cad-status-text')).toContainText('Plangräns skapad');
+  const bCenter = await worldToCanvasClient(page, e0 + 20, n0 + 15);
+  await page.mouse.click(bCenter.x, bCenter.y);
+  await expect(page.getByTestId('cad-status-text')).toContainText('Vald plats: B (1 bestämmelse)');
 
   // Switching to Step 4 Granska -> verify 0 topology errors and clean HUD on return to Step 3!
   await page.locator('nav[aria-label="Arbetssteg"] button[data-step="4"]').click();

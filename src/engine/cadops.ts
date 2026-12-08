@@ -13,6 +13,7 @@ import polygonClipping, {
   type Ring as PcRing,
 } from 'polygon-clipping';
 import { bufferPolygon2D, polygonArea2D } from './envelope3d';
+import { formatera } from './tal';
 import {
   dist2D,
   ensureCCWRing,
@@ -2569,10 +2570,7 @@ export function buildPlanBoundaryFromUseAreas(
   const polys = useFaces.map((f) => toPcPolygon(f.outer, f.holes));
   let merged: PcMultiPolygon;
   try {
-    merged =
-      polys.length === 1
-        ? [polys[0]]
-        : polygonClipping.union(polys[0], ...polys.slice(1));
+    merged = polygonClipping.union(polys[0], ...polys.slice(1));
   } catch {
     return {
       ok: false,
@@ -2627,7 +2625,7 @@ export function buildPlanBoundaryFromUseAreas(
     totalAreaM2,
     message:
       createdIds.length === 1
-        ? `Plangräns skapad runt ritade ytor (${totalAreaM2.toFixed(1)} m²).`
-        : `Plangräns skapad runt ${createdIds.length} delområden (${totalAreaM2.toFixed(1)} m²).`,
+        ? `Plangräns skapad runt ritade ytor (${formatera(totalAreaM2, 1)} m²).`
+        : `Plangräns skapad runt ${createdIds.length} delområden (${formatera(totalAreaM2, 1)} m²).`,
   };
 }

@@ -7,6 +7,7 @@ import {
   BoverketCatalog,
   build3dEnvelope,
   buildPlanBoundaryFromUseAreas,
+  exportDetaljplanNgpV4,
   findInteriorPointInFace,
   findNearestCadFeature,
   getOverlappingFacesAtPoint,
@@ -1087,6 +1088,50 @@ describe('Round 2 UX & Topology: buildPlanBoundaryFromUseAreas, instant HUD refr
     expect(r3.ok).toBe(true);
     expect(r3.faceIds).toHaveLength(2);
     expect(r3.totalAreaM2).toBeCloseTo(2500, 1);
+    expect(r3.message).toContain('2 delområden');
+    expect(r3.message).toContain(',0 m²');
+
+    // Disjoint 2-part planomrade must export as ONE MultiPolygon feature -> 0 validation errors & valid NGP v4.1!
+    const multiMeta = {
+      plan_uuid: '44444444-4444-4444-8444-444444444444',
+      kommunkod: '0180',
+      kommunnamn: 'Stockholm',
+      plannamn: 'Auto Plangräns Delområden',
+      diarienummer: 'S-Dp 2026-00004',
+      aktbeteckning: null,
+      lagrum: 'PBL (2010:900)',
+      status: 'Påbörjad',
+      skede: 'Samråd',
+      datum_paborjad: null,
+      datum_beslut: null,
+      datum_laga_kraft: null,
+      genomforandetid_ar: 10,
+      huvudmannaskap: 'Kommunalt',
+      crs_plan: 'EPSG:3011',
+      crs_hojd: 'RH 2000',
+      grundkarta_datum: null,
+      upprattad_av: null,
+      katalog_release: '7 (20251201)',
+      stadsdel: null,
+      planchef: null,
+      planhandlaggare: null,
+      kartingenjor: null,
+    };
+    const proj3 = graph.exportToPlanProject(multiMeta, 'EPSG:3011');
+    expect(proj3.layers.planomrade).toHaveLength(1);
+    expect(proj3.layers.planomrade[0].geometry?.type).toBe('MultiPolygon');
+    if (proj3.layers.planomrade[0].geometry?.type === 'MultiPolygon') {
+      expect(proj3.layers.planomrade[0].geometry.coordinates).toHaveLength(2);
+    }
+    const val3 = validateDetaljplan(proj3.layers);
+    expect(val3.error_count).toBe(0);
+    const ngp3 = exportDetaljplanNgpV4(proj3.layers, multiMeta);
+    const ngpPlans = ngp3.features.filter((f) => f.properties['objekt_typ'] === 'Planomrade');
+    expect(ngpPlans).toHaveLength(1);
+
+    // Roundtrip MultiPolygon planomrade through buildFromPlanProject preserves both delområden
+    const rebuilt = PlanarGraph.buildFromPlanProject(proj3);
+    expect(Array.from(rebuilt.faces.values()).filter((f) => f.layer === 'planomrade')).toHaveLength(2);
   });
 
   it('immediately refreshes Live HUD after stamping & toggling off Prickmark (with capitalized symbol label) and clears on clearHoverPreview()', () => {
@@ -1150,12 +1195,38 @@ describe('Round 2 UX & Topology: buildPlanBoundaryFromUseAreas, instant HUD refr
     expect(hudAfterAdd).toContain('har: Prickmark');
     expect(hudAfterAdd).not.toContain('har: prickmark');
 
-    // Click again WITHOUT moving mouse -> toggles Prickmark OFF, HUD must IMMEDIATELY flip back to "Lägg till Prickmark"!
+    // Undo without moving mouse -> HUD must IMMEDIATELY flip back to "Lägg till Prickmark"!
+    expect(ctrl.undo()).toBe(true);
+    const hudAfterUndo = ctrl.getDraftState().liveHud?.extraLabel ?? '';
+    expect(hudAfterUndo).toContain('Lägg till Prickmark');
+    expect(hudAfterUndo).not.toContain('Ta bort Prickmark');
+
+    // Redo without moving mouse -> HUD must flip back to "Ta bort Prickmark"!
+    expect(ctrl.redo()).toBe(true);
+    expect(ctrl.getDraftState().liveHud?.extraLabel).toContain('Ta bort Prickmark');
+
+    // Click again WITHOUT moving mouse -> toggles Prickmark OFF, clears dangling selection, and HUD flips back to "Lägg till Prickmark"!
     ctrl.pointerDown(center, 0.25);
+    expect(ctrl.getSelection()).toBeNull();
     const hudAfterRemove = ctrl.getDraftState().liveHud?.extraLabel ?? '';
     expect(hudAfterRemove).toContain('Lägg till Prickmark');
     expect(hudAfterRemove).not.toContain('Ta bort Prickmark');
     expect(hudAfterRemove).not.toContain('har: Prickmark');
+
+    // Punch-out test: add Prickmark across whole cell, split with an egenskapsgrans edge, then punch out left half
+    ctrl.pointerDown(center, 0.25);
+    graph.addEdge(
+      [
+        [25, 0],
+        [25, 40],
+      ],
+      ['egenskapsgrans'],
+    );
+    const leftHalf: Coord2D = [12, 20];
+    ctrl.pointerMove(leftHalf, 0.25);
+    expect(ctrl.getDraftState().liveHud?.extraLabel).toContain('Ta bort Prickmark här');
+    ctrl.pointerDown(leftHalf, 0.25);
+    expect(ctrl.getDraftState().liveHud?.extraLabel).toContain('Lägg till Prickmark');
 
     // Leaving canvas/step via clearHoverPreview clears both HUD and preview polygon while keeping legend active
     ctrl.clearHoverPreview();
@@ -1164,6 +1235,22 @@ describe('Round 2 UX & Topology: buildPlanBoundaryFromUseAreas, instant HUD refr
     expect(cleared.magicFillPreview).toBeNull();
     expect(cleared.stampInspection).toBeNull();
     expect(cleared.activeLegendMeta?.id).toBe(prickItem.id);
+
+    // Same-tool setTool('magic_fill') without keepLegend must clear stale HUD & preview
+    ctrl.pointerMove(leftHalf, 0.25);
+    expect(ctrl.getDraftState().liveHud).not.toBeNull();
+    ctrl.setTool('magic_fill');
+    expect(ctrl.getDraftState().activeLegendMeta).toBeNull();
+    expect(ctrl.getDraftState().liveHud).toBeNull();
+    expect(ctrl.getDraftState().magicFillPreview).toBeNull();
+
+    // Selecting a face in select mode after a prior statusMessage (e.g. undo) must clear statusMessage
+    ctrl.setTool('select');
+    ctrl.undo();
+    expect(ctrl.getDraftState().statusMessage).not.toBeNull();
+    ctrl.pointerDown(leftHalf, 0.25);
+    expect(ctrl.getDraftState().statusMessage).toBeNull();
+    expect(ctrl.getSelection()?.kind).toBe('face');
   });
 
   it('computePlacedPlanLabels shifts colliding egenskapspunkt height label away from PARK label', () => {

@@ -1809,27 +1809,48 @@ export class PlanarGraph {
       illustration_yta: [],
     };
 
+    const planomradePolys: Polygon2D[] = [];
+    let planomradeProps: FeatureProperties | null = null;
+
     for (const face of this.faces.values()) {
       this.syncFaceRingsFromEdges(face);
       const outer = ensureCCWRing(face.outer);
       if (outer.length < 4) continue;
       const holes = face.holes.map(ensureCWRing).filter((h) => h.length >= 4);
       const poly: Polygon2D = [outer as Ring2D, ...holes.map((h) => h as Ring2D)];
+      if (face.layer === 'planomrade') {
+        planomradePolys.push(poly);
+        if (!planomradeProps) {
+          const props = cloneProps(face.properties);
+          if (metadata) {
+            const metaRec = metadata as unknown as Record<string, PropertyScalar>;
+            for (const [k, v] of Object.entries(metaRec)) {
+              if (v !== undefined) props[k] = v;
+            }
+          }
+          planomradeProps = props;
+        }
+        continue;
+      }
       const geom: EngineGeometry = {
         type: 'MultiPolygon',
         coordinates: [poly] as MultiPolygon2D,
       };
-      const props = cloneProps(face.properties);
-      if (face.layer === 'planomrade' && metadata) {
-        const metaRec = metadata as unknown as Record<string, PropertyScalar>;
-        for (const [k, v] of Object.entries(metaRec)) {
-          if (v !== undefined) props[k] = v;
-        }
-      }
       faceLayers[face.layer].push({
         fid: faceLayers[face.layer].length + 1,
         geometry: geom,
-        properties: props,
+        properties: cloneProps(face.properties),
+      });
+    }
+
+    if (planomradePolys.length > 0 && planomradeProps) {
+      faceLayers.planomrade.push({
+        fid: 1,
+        geometry: {
+          type: 'MultiPolygon',
+          coordinates: planomradePolys as MultiPolygon2D,
+        },
+        properties: planomradeProps,
       });
     }
 

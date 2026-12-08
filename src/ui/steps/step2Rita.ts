@@ -1133,12 +1133,14 @@ export function renderStep2Rita(
   const crsSelect = document.createElement('select');
   crsSelect.id = 'cad-crs-select';
   crsSelect.className = 'pv-select';
+  crsSelect.title = 'Koordinatsystem i plan (SWEREF 99)';
   crsSelect.setAttribute('data-testid', 'cad-crs-select');
   for (const [epsgStr, zon] of Object.entries(SWEREF99_ZONER)) {
     const epsg = `EPSG:${epsgStr}`;
     const opt = document.createElement('option');
     opt.value = epsg;
-    opt.textContent = `${zon.name} (${epsg})`;
+    opt.textContent = zon.name;
+    opt.title = `${zon.name} (${epsg})`;
     if (epsg === state.crs.toUpperCase()) opt.selected = true;
     crsSelect.appendChild(opt);
   }
@@ -1153,7 +1155,6 @@ export function renderStep2Rita(
     angleBtn,
     polarWrap,
     followBtn,
-    targetSelect,
     scaleSelect,
     crsSelect,
   );
@@ -1216,6 +1217,9 @@ export function renderStep2Rita(
   let lastToolOptionsKey = '';
   const syncToolOptionsBar = (): void => {
     const tool = controller.getTool();
+    const showStandaloneTarget =
+      !controller.getActiveLegendMeta() &&
+      (tool === 'magic_fill' || tool === 'rect_3click' || tool === 'fill_over');
     const key =
       tool === 'transform'
         ? `transform:${controller.getTransformMode()}:${controller.isTransformMirrorKeepCopy()}`
@@ -1223,11 +1227,23 @@ export function renderStep2Rita(
           ? `arc:${controller.getArcMode()}:${controller.getArcTargetRole()}`
           : tool === 'pick_cad'
             ? `pick_cad:${controller.getPickCadTargetRole()}:${controller.getLastPickedCadLayer() ?? ''}:${controller.hasVisibleCadFeatures()}`
-            : tool;
+            : showStandaloneTarget
+              ? `target:${tool}`
+              : tool;
     if (key === lastToolOptionsKey) return;
     lastToolOptionsKey = key;
 
     toolOptionsBar.replaceChildren();
+    if (showStandaloneTarget) {
+      toolOptionsBar.hidden = false;
+      const lbl = document.createElement('span');
+      lbl.className = 'pv-num-lbl';
+      lbl.textContent = 'Mållager:';
+      targetSelect.className = 'pv-select pv-select-sm';
+      targetSelect.hidden = false;
+      toolOptionsBar.append(lbl, targetSelect);
+      return;
+    }
     if (tool === 'pick_cad') {
       toolOptionsBar.hidden = false;
       const roleLbl = document.createElement('span');
@@ -1978,7 +1994,16 @@ export function renderStep2Rita(
       syncControls();
     });
 
-    const curSelection = controller.getSelection();
+    const rawSel = controller.getSelection();
+    const curSelection =
+      rawSel &&
+      ((rawSel.kind === 'face' && controller.graph.faces.has(rawSel.id)) ||
+        (rawSel.kind === 'edge' && controller.graph.edges.has(rawSel.id)) ||
+        (rawSel.kind === 'node' && controller.graph.nodes.has(rawSel.id)) ||
+        (rawSel.kind === 'point' && controller.graph.points.has(rawSel.id)) ||
+        (rawSel.kind === 'admin' && controller.graph.adminFeatures.has(rawSel.id)))
+        ? rawSel
+        : null;
     const selStackCount =
       curSelection?.kind === 'face'
         ? Math.max(1, getOverlappingFacesForFace(controller.graph, curSelection.id).length)
@@ -2391,11 +2416,6 @@ export function renderStep2Rita(
     }
     otrackCheck.checked = controller.isOtrackEnabled();
     syncToolOptionsBar();
-
-    const showTarget =
-      !draft.activeLegendMeta &&
-      (tool === 'magic_fill' || tool === 'rect_3click' || tool === 'fill_over');
-    targetSelect.hidden = !showTarget;
     targetSelect.value = draft.targetFillLayer;
 
     const drafting = draft.draftPoints.length > 0;
