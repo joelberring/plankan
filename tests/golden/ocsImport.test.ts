@@ -684,4 +684,158 @@ describe('OCS (extrusion) handling in CAD import', () => {
     expect(cycle.length).toBe(1);
     expect(cycle[0].properties.entity_type).toBe('INSERT');
   });
+
+  it('DXF & DWG: MTEXT with extrusion (0,0,-1) keeps WCS coordinates and flips OCS rotation without double-flipping WCS direction', () => {
+    const dxf = [
+      '0', 'SECTION',
+      '2', 'ENTITIES',
+      // MTEXT with group 50 rotation in OCS + extrusion (0,0,-1): coords stay WCS, rot flips 30 -> 150
+      '0', 'MTEXT',
+      '8', 'OvrigtLag',
+      '10', '142420', '20', '6582387', '30', '0',
+      '40', '2.5',
+      '50', '30',
+      '1', 'MtextRot50',
+      '210', '0', '220', '0', '230', '-1',
+      // MTEXT with WCS direction vector (11/21) pointing (-cos30, sin30) + extrusion (0,0,-1): angle stays 150
+      '0', 'MTEXT',
+      '8', 'OvrigtLag',
+      '10', '142430', '20', '6582390', '30', '0',
+      '11', String(-Math.cos(Math.PI / 6)), '21', String(Math.sin(Math.PI / 6)), '31', '0',
+      '40', '2.0',
+      '1', 'MtextWcsDir',
+      '210', '0', '220', '0', '230', '-1',
+      // MTEXT with no 50/11 + extrusion (0,0,-1): default 0 flips to 180, coords stay WCS
+      '0', 'MTEXT',
+      '8', 'OvrigtLag',
+      '10', '142440', '20', '6582395', '30', '0',
+      '40', '1.8',
+      '1', 'MtextDefaultRot',
+      '210', '0', '220', '0', '230', '-1',
+      '0', 'ENDSEC',
+      '0', 'EOF',
+      '',
+    ].join('\n');
+
+    const dxfRes = parseDxfToGrundkarta(dxf, {});
+    const m1 = dxfRes.layers.gk_ovrigt.find((f) => f.properties.text === 'MtextRot50');
+    const m2 = dxfRes.layers.gk_ovrigt.find((f) => f.properties.text === 'MtextWcsDir');
+    const m3 = dxfRes.layers.gk_ovrigt.find((f) => f.properties.text === 'MtextDefaultRot');
+    expect(m1?.geometry).toEqual({ type: 'Point', coordinates: [142420, 6582387] });
+    expect(m1?.properties.rotation_deg).toBeCloseTo(150, 6);
+    expect(m2?.geometry).toEqual({ type: 'Point', coordinates: [142430, 6582390] });
+    expect(m2?.properties.rotation_deg).toBeCloseTo(150, 6);
+    expect(m3?.geometry).toEqual({ type: 'Point', coordinates: [142440, 6582395] });
+    expect(m3?.properties.rotation_deg).toBeCloseTo(180, 6);
+
+    const dwgDb = {
+      tables: { BLOCK_RECORD: { entries: [] } },
+      entities: [
+        {
+          type: 'MTEXT',
+          layer: 'OvrigtLag',
+          insertionPoint: { x: 142420, y: 6582387, z: 0 },
+          textHeight: 2.5,
+          rotation: Math.PI / 6,
+          text: 'DwgMtextRot',
+          extrusionDirection: { x: 0, y: 0, z: -1 },
+        },
+        {
+          type: 'MTEXT',
+          layer: 'OvrigtLag',
+          insertionPoint: { x: 142430, y: 6582390, z: 0 },
+          direction: { x: -Math.cos(Math.PI / 6), y: Math.sin(Math.PI / 6), z: 0 },
+          textHeight: 2.0,
+          text: 'DwgMtextDir',
+          extrusionDirection: { x: 0, y: 0, z: -1 },
+        },
+      ],
+    } as unknown as DwgDatabase;
+
+    const dwgRes = convertDwgDatabaseToGrundkarta(dwgDb, {});
+    const dm1 = dwgRes.layers.gk_ovrigt.find((f) => f.properties.text === 'DwgMtextRot');
+    const dm2 = dwgRes.layers.gk_ovrigt.find((f) => f.properties.text === 'DwgMtextDir');
+    expect(dm1?.geometry).toEqual({ type: 'Point', coordinates: [142420, 6582387] });
+    expect(dm1?.properties.rotation_deg).toBeCloseTo(150, 6);
+    expect(dm2?.geometry).toEqual({ type: 'Point', coordinates: [142430, 6582390] });
+    expect(dm2?.properties.rotation_deg).toBeCloseTo(150, 6);
+  });
+
+  it('DXF & DWG: mirrored INSERT scale (sx < 0) mirrors geometry and flips child TEXT rotation', () => {
+    const dxf = [
+      '0', 'SECTION', '2', 'BLOCKS',
+      '0', 'BLOCK', '2', 'MIRROR_BLK', '10', '0', '20', '0',
+      '0', 'LINE', '8', '0', '10', '2', '20', '1', '11', '6', '21', '1',
+      '0', 'TEXT', '8', '0', '10', '4', '20', '3', '40', '2', '50', '30', '1', 'MirroredChild',
+      '0', 'ENDBLK',
+      '0', 'ENDSEC',
+      '0', 'SECTION', '2', 'ENTITIES',
+      '0', 'INSERT', '8', 'OvrigtLag', '2', 'MIRROR_BLK',
+      '10', '100', '20', '200', '41', '-1', '42', '1', '50', '10',
+      '0', 'ENDSEC',
+      '0', 'EOF',
+      '',
+    ].join('\n');
+
+    const dxfRes = parseDxfToGrundkarta(dxf, {});
+    const dxfText = dxfRes.layers.gk_ovrigt.find((f) => f.properties.text === 'MirroredChild');
+    // (4 * -1, 3 * 1) = (-4, 3) rotated by 10 deg around (100, 200)
+    const cos10 = Math.cos((10 * Math.PI) / 180);
+    const sin10 = Math.sin((10 * Math.PI) / 180);
+    expect(
+      maxDeviation(dxfText!, [[100 - 4 * cos10 - 3 * sin10, 200 - 4 * sin10 + 3 * cos10]]),
+    ).toBeLessThan(1e-6);
+    // sx < 0 mirrors 30 -> 150, then + 10 -> 160
+    expect(dxfText?.properties.rotation_deg).toBeCloseTo(160, 6);
+
+    const dwgDb = {
+      tables: {
+        BLOCK_RECORD: {
+          entries: [
+            {
+              name: 'MIRROR_BLK',
+              basePoint: { x: 0, y: 0, z: 0 },
+              entities: [
+                {
+                  type: 'LINE',
+                  layer: '0',
+                  startPoint: { x: 2, y: 1, z: 0 },
+                  endPoint: { x: 6, y: 1, z: 0 },
+                },
+                {
+                  type: 'TEXT',
+                  layer: '0',
+                  startPoint: { x: 4, y: 3, z: 0 },
+                  endPoint: { x: 0, y: 0, z: 0 },
+                  halign: 0,
+                  valign: 0,
+                  textHeight: 2,
+                  rotation: (30 * Math.PI) / 180,
+                  text: 'MirroredChild',
+                },
+              ],
+            },
+          ],
+        },
+      },
+      entities: [
+        {
+          type: 'INSERT',
+          layer: 'OvrigtLag',
+          name: 'MIRROR_BLK',
+          insertionPoint: { x: 100, y: 200, z: 0 },
+          xScale: -1,
+          yScale: 1,
+          rotation: (10 * Math.PI) / 180,
+        },
+      ],
+    } as unknown as DwgDatabase;
+
+    const dwgRes = convertDwgDatabaseToGrundkarta(dwgDb, {});
+    const dwgText = dwgRes.layers.gk_ovrigt.find((f) => f.properties.text === 'MirroredChild');
+    expect(
+      maxDeviation(dwgText!, [[100 - 4 * cos10 - 3 * sin10, 200 - 4 * sin10 + 3 * cos10]]),
+    ).toBeLessThan(1e-6);
+    expect(dwgText?.properties.rotation_deg).toBeCloseTo(160, 6);
+  });
 });

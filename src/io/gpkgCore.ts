@@ -121,6 +121,24 @@ function toScalar(v: SqlValue): string | number | null {
   return String(v);
 }
 
+function roundHojdM(v: number): number {
+  const r = Math.round(v * 1000) / 1000;
+  return Object.is(r, -0) ? 0 : r;
+}
+
+function parseRoundedHojd(val: unknown): number | null {
+  if (typeof val === 'number') {
+    return Number.isFinite(val) ? roundHojdM(val) : null;
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim().replace(',', '.');
+    if (trimmed === '') return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? roundHojdM(n) : null;
+  }
+  return null;
+}
+
 function queryRows(db: Database, sql: string, params?: SqlValue[]): Record<string, SqlValue>[] {
   const stmt = db.prepare(sql, params);
   const rows: Record<string, SqlValue>[] = [];
@@ -255,7 +273,12 @@ export async function loadGpkgWithWasm(
         }
         const properties: Record<string, string | number | null> = {};
         for (const col of columns) {
-          properties[col.name] = toScalar(row[col.name]);
+          const scalar = toScalar(row[col.name]);
+          if (tableName === 'gk_hojdkurvor' && col.name === 'hojd' && typeof scalar === 'number') {
+            properties[col.name] = Number.isFinite(scalar) ? roundHojdM(scalar) : null;
+          } else {
+            properties[col.name] = scalar;
+          }
         }
         features.push({ fid, geometry, properties });
       }
@@ -496,7 +519,16 @@ export async function exportGpkgWithWasm(
               for (let ci = 0; ci < colCount; ci += 1) {
                 const col = layer.columns[ci];
                 const rawVal = feat.properties[col.name];
-                vals.push(rawVal === undefined ? col.defaultValue : rawVal);
+                const val = rawVal === undefined ? col.defaultValue : rawVal;
+                if (
+                  tableName === 'gk_hojdkurvor' &&
+                  col.name === 'hojd' &&
+                  col.sqlType.toUpperCase() === 'REAL'
+                ) {
+                  vals.push(parseRoundedHojd(val));
+                } else {
+                  vals.push(val);
+                }
               }
               stmt.run(vals);
             }
@@ -658,7 +690,7 @@ export function grundkartaImportToGpkgDoc(result: GrundkartaImportResult): GpkgD
     if (primaryField) {
       columns.push({
         name: primaryField,
-        sqlType: 'TEXT',
+        sqlType: tableName === 'gk_hojdkurvor' && primaryField === 'hojd' ? 'REAL' : 'TEXT',
         notNull: false,
         defaultValue: null,
         primaryKey: false,
@@ -688,7 +720,9 @@ export function grundkartaImportToGpkgDoc(result: GrundkartaImportResult): GpkgD
       const props: Record<string, string | number | null> = {};
       for (const col of columns) {
         const val = feat.properties[col.name];
-        if (val === undefined || val === null) props[col.name] = null;
+        if (col.name === 'hojd' && col.sqlType === 'REAL') {
+          props[col.name] = parseRoundedHojd(val);
+        } else if (val === undefined || val === null) props[col.name] = null;
         else if (typeof val === 'boolean') props[col.name] = val ? 1 : 0;
         else props[col.name] = val;
       }

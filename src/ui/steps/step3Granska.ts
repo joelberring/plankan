@@ -1,23 +1,39 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  Copy,
   createElement,
   Crosshair,
+  Download,
   PenTool,
   RefreshCw,
+  Wrench,
   XCircle,
 } from 'lucide';
 import {
   NEUTRAL_PROFILE_ID,
   CATALOG_ATTRIBUTION,
   chooseBestScale,
+  computePlanKeyFigures,
+  extractPlanMetadata,
   formatera,
+  formateraHogst,
+  formatKeyFiguresClipboardTable,
+  formatKeyFiguresCsv,
+  repairPlanTopology,
   validateDetaljplan,
+  type EngineFeature,
+  type PlanKeyFiguresReport,
   type PlanLayersMap,
+  type PlanMetadata,
+  type PlanProject,
+  type TopologyRepairResult,
   type ValidationIssue,
   type ValidationReport,
   type ValidationSeverity,
 } from '../../engine';
+import { saveBinaryFile } from '../../io/files';
+import { getCachedEngineFeaturesForGpkgLayer, type GpkgDocument } from '../../io/gpkg';
 import { CanvasBackend } from '../../render/canvasBackend';
 import {
   computePlanBounds,
@@ -43,7 +59,9 @@ function makeIcon(iconNode: Parameters<typeof createElement>[0], size = 16): SVG
 export interface Step3State {
   readonly planLayers: PlanLayersMap;
   readonly grundkartaLayers: readonly GrundkartaLayerRenderItem[];
+  readonly grundkartaDoc?: GpkgDocument | null;
   readonly planFileName: string | null;
+  readonly planMetadata?: PlanMetadata | null;
   readonly crs: string;
   readonly profileId?: string;
   readonly viewCenter: { e: number; n: number };
@@ -51,6 +69,8 @@ export interface Step3State {
   readonly scaleDenominator: number;
   readonly focusedIssue: ValidationIssue | null;
   readonly labelPositions?: LabelPositionOverrides;
+  readonly collapsedPanelSections?: Set<string>;
+  readonly feedback?: { readonly kind: 'ok' | 'err'; readonly message: string } | null;
 }
 
 export interface Step3Callbacks {
@@ -58,12 +78,42 @@ export interface Step3Callbacks {
   readonly onOpenInEditor: (issue: ValidationIssue | null) => void;
   readonly onGoToBlad: () => void;
   readonly onRevalidate: () => void;
+  readonly onApplyRepairedProject?: (project: PlanProject, result: TopologyRepairResult) => void;
+  readonly onFeedback?: (feedback: { kind: 'ok' | 'err'; message: string } | null) => void;
 }
 
 function severityLabel(sev: ValidationSeverity): string {
   if (sev === 'ERROR') return 'Fel';
   if (sev === 'WARNING') return 'Varning';
   return 'Info';
+}
+
+function fallbackPlanMetadata(crs: string): PlanMetadata {
+  return {
+    plan_uuid: '00000000-0000-4000-8000-000000000000',
+    kommunkod: null,
+    kommunnamn: null,
+    plannamn: 'Detaljplan',
+    diarienummer: null,
+    aktbeteckning: null,
+    lagrum: 'PBL (2010:900)',
+    status: null,
+    skede: null,
+    datum_paborjad: null,
+    datum_beslut: null,
+    datum_laga_kraft: null,
+    genomforandetid_ar: 10,
+    huvudmannaskap: null,
+    crs_plan: crs,
+    crs_hojd: 'RH 2000',
+    grundkarta_datum: null,
+    upprattad_av: null,
+    katalog_release: '7 (20251201)',
+    stadsdel: null,
+    planchef: null,
+    planhandlaggare: null,
+    kartingenjor: null,
+  };
 }
 
 function overlayForIssue(
@@ -135,6 +185,24 @@ function overlayForIssue(
   };
 }
 
+function collectGrundkartaTableFeatures(
+  grundkartaDoc: GpkgDocument | null | undefined,
+  grundkartaLayers: readonly GrundkartaLayerRenderItem[],
+  tableName: string,
+): EngineFeature[] {
+  const raw = grundkartaDoc?.layers[tableName];
+  if (raw) {
+    return [...getCachedEngineFeaturesForGpkgLayer(raw)];
+  }
+  const out: EngineFeature[] = [];
+  for (const item of grundkartaLayers) {
+    if (item.tableName === tableName) {
+      out.push(...item.features);
+    }
+  }
+  return out;
+}
+
 export function renderStep3Granska(
   railEl: HTMLElement,
   stageEl: HTMLElement,
@@ -146,14 +214,41 @@ export function renderStep3Granska(
   stageEl.replaceChildren();
   panelEl.replaceChildren();
 
-  const report: ValidationReport = validateDetaljplan(
-    state.planLayers,
+  let activeLayers: PlanLayersMap = state.planLayers;
+  let report: ValidationReport = validateDetaljplan(
+    activeLayers,
     state.crs,
     state.planFileName ?? 'detaljplan.gpkg',
   );
 
   let activeSeverityFilter: 'ALL' | ValidationSeverity = 'ALL';
   let localFocused: ValidationIssue | null = state.focusedIssue ?? report.issues[0] ?? null;
+
+  // Key figures interactive settings
+  let floorHeightM = 3.0;
+  let apartmentSizeM2 = 70;
+  let adjacentBufferM = 25;
+
+  const gkFastighetsgranser = collectGrundkartaTableFeatures(
+    state.grundkartaDoc,
+    state.grundkartaLayers,
+    'gk_fastighetsgranser',
+  );
+  const gkFastighetstexter = collectGrundkartaTableFeatures(
+    state.grundkartaDoc,
+    state.grundkartaLayers,
+    'gk_fastighetstexter',
+  );
+  const gkOvrigtText = collectGrundkartaTableFeatures(
+    state.grundkartaDoc,
+    state.grundkartaLayers,
+    'gk_ovrigt',
+  );
+  const gkHojdkurvor = collectGrundkartaTableFeatures(
+    state.grundkartaDoc,
+    state.grundkartaLayers,
+    'gk_hojdkurvor',
+  );
 
   // Left quick rail
   const revalidateBtn = document.createElement('button');
@@ -187,6 +282,16 @@ export function renderStep3Granska(
 
   const actions = document.createElement('div');
   actions.className = 'pv-btn-row';
+
+  const autoRepairBtn = document.createElement('button');
+  autoRepairBtn.type = 'button';
+  autoRepairBtn.className = 'pv-btn pv-btn-sm';
+  autoRepairBtn.setAttribute('data-testid', 'granska-auto-repair-btn');
+  autoRepairBtn.title = I18N_SV.step3.autoRepairTooltip;
+  autoRepairBtn.disabled =
+    activeLayers.planomrade.length === 0 && activeLayers.anvandningsomrade.length === 0;
+  autoRepairBtn.append(makeIcon(Wrench, 14), document.createTextNode(I18N_SV.step3.autoRepairBtn));
+
   const recheckBtn = document.createElement('button');
   recheckBtn.type = 'button';
   recheckBtn.className = 'pv-btn pv-btn-sm';
@@ -200,55 +305,75 @@ export function renderStep3Granska(
   toBladBtn.textContent = 'Gå till 5. Blad & PDF →';
   toBladBtn.addEventListener('click', () => callbacks.onGoToBlad());
 
-  actions.append(recheckBtn, toBladBtn);
+  actions.append(autoRepairBtn, recheckBtn, toBladBtn);
   headerRow.append(title, actions);
   card.appendChild(headerRow);
 
+  // Repair / step feedback banner inside stage card
+  const repairSummaryEl = document.createElement('div');
+  repairSummaryEl.setAttribute('data-testid', 'granska-repair-summary');
+  repairSummaryEl.setAttribute('role', 'status');
+  const setRepairBanner = (kind: 'ok' | 'err' | null, text: string | null): void => {
+    if (!kind || !text) {
+      repairSummaryEl.hidden = true;
+      repairSummaryEl.textContent = '';
+      repairSummaryEl.className = '';
+      return;
+    }
+    repairSummaryEl.hidden = false;
+    repairSummaryEl.className =
+      kind === 'ok' ? 'pv-workflow-tip pv-mt-sm' : 'pv-non-binding-stamp pv-mt-sm';
+    repairSummaryEl.textContent = text;
+  };
+  if (state.feedback) {
+    setRepairBanner(state.feedback.kind, state.feedback.message);
+  } else {
+    setRepairBanner(null, null);
+  }
+
   // Traffic-light banner
   const traffic = document.createElement('div');
-  const statusKind =
-    report.error_count > 0 ? 'red' : report.warning_count > 0 ? 'amber' : 'green';
-  traffic.className = `pv-traffic-light is-${statusKind}`;
   traffic.setAttribute('data-testid', 'validation-traffic-light');
-  traffic.setAttribute('data-status', statusKind);
-
-  const icon =
-    statusKind === 'green'
-      ? makeIcon(CheckCircle2, 22)
-      : statusKind === 'amber'
-        ? makeIcon(AlertTriangle, 22)
-        : makeIcon(XCircle, 22);
-
   const trafficBody = document.createElement('div');
   const trafficTitle = document.createElement('strong');
   trafficTitle.className = 'pv-traffic-title';
-  trafficTitle.textContent =
-    statusKind === 'green'
-      ? 'Godkänd — Plankartan uppfyller samtliga PBL- och NGP v4.1-kontroller'
-      : statusKind === 'amber'
-        ? `Godkänd med ${report.warning_count} varning(ar)`
-        : `${report.error_count} fel hindrar godkännande (${report.warning_count} varningar)`;
-
   const trafficSub = document.createElement('div');
   trafficSub.className = 'pv-traffic-stats';
-  trafficSub.textContent =
-    `Fel: ${report.error_count}  •  Varningar: ${report.warning_count}  •  Info: ${report.info_count}  •  ` +
-    `1-till-1-tabell: ${report.summary.is_1to1_consistent ? 'Överensstämmer' : 'Avvikelse'} ` +
-    `(${report.summary.map_signatures_count}/${report.summary.table_signatures_count})  •  ${CATALOG_ATTRIBUTION}`;
-
   trafficBody.append(trafficTitle, trafficSub);
-  traffic.append(icon, trafficBody);
-  card.appendChild(traffic);
+
+  const renderTrafficLight = (): void => {
+    const statusKind =
+      report.error_count > 0 ? 'red' : report.warning_count > 0 ? 'amber' : 'green';
+    traffic.className = `pv-traffic-light is-${statusKind}`;
+    traffic.setAttribute('data-status', statusKind);
+
+    const icon =
+      statusKind === 'green'
+        ? makeIcon(CheckCircle2, 22)
+        : statusKind === 'amber'
+          ? makeIcon(AlertTriangle, 22)
+          : makeIcon(XCircle, 22);
+
+    trafficTitle.textContent =
+      statusKind === 'green'
+        ? 'Godkänd — Plankartan uppfyller samtliga PBL- och NGP v4.1-kontroller'
+        : statusKind === 'amber'
+          ? `Godkänd med ${report.warning_count} varning(ar)`
+          : `${report.error_count} fel hindrar godkännande (${report.warning_count} varningar)`;
+
+    trafficSub.textContent =
+      `Fel: ${report.error_count}  •  Varningar: ${report.warning_count}  •  Info: ${report.info_count}  •  ` +
+      `1-till-1-tabell: ${report.summary.is_1to1_consistent ? 'Överensstämmer' : 'Avvikelse'} ` +
+      `(${report.summary.map_signatures_count}/${report.summary.table_signatures_count})  •  ${CATALOG_ATTRIBUTION}`;
+
+    traffic.replaceChildren(icon, trafficBody);
+  };
+  renderTrafficLight();
+  card.append(traffic, repairSummaryEl);
 
   // Filter row
   const filterRow = document.createElement('div');
   filterRow.className = 'pv-filter-row';
-  const filters: Array<{ id: 'ALL' | ValidationSeverity; label: string }> = [
-    { id: 'ALL', label: `Alla (${report.issues.length})` },
-    { id: 'ERROR', label: `Fel (${report.error_count})` },
-    { id: 'WARNING', label: `Varningar (${report.warning_count})` },
-    { id: 'INFO', label: `Info (${report.info_count})` },
-  ];
 
   const issueListEl = document.createElement('div');
   issueListEl.className = 'pv-issue-list';
@@ -296,7 +421,7 @@ export function renderStep3Granska(
       centerN = localFocused.y;
       scale = Math.min(scale, 500);
     } else {
-      const bounds = computePlanBounds(state.planLayers);
+      const bounds = computePlanBounds(activeLayers);
       if (bounds) {
         centerE = 0.5 * (bounds[0] + bounds[2]);
         centerN = 0.5 * (bounds[1] + bounds[3]);
@@ -323,7 +448,7 @@ export function renderStep3Granska(
     renderMapToPainter(
       painter,
       {
-        planLayers: state.planLayers,
+        planLayers: activeLayers,
         grundkartaLayers: state.grundkartaLayers,
         profileId: state.profileId ?? NEUTRAL_PROFILE_ID,
         showGrid: true,
@@ -331,7 +456,7 @@ export function renderStep3Granska(
         showPlanLabels: true,
         showGrundkartaLabels: false,
         labelPositions: state.labelPositions,
-        cadOverlay: overlayForIssue(state.planLayers, localFocused),
+        cadOverlay: overlayForIssue(activeLayers, localFocused),
       },
       vp,
     );
@@ -455,25 +580,461 @@ export function renderStep3Granska(
     }
   };
 
-  for (const f of filters) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = activeSeverityFilter === f.id ? 'pv-btn pv-btn-sm is-toggled' : 'pv-btn pv-btn-sm';
-    btn.textContent = f.label;
-    btn.addEventListener('click', () => {
-      activeSeverityFilter = f.id;
-      for (const child of Array.from(filterRow.children)) {
-        child.classList.remove('is-toggled');
-      }
-      btn.classList.add('is-toggled');
-      renderIssueRows();
-    });
-    filterRow.appendChild(btn);
-  }
+  const renderFilterButtons = (): void => {
+    filterRow.replaceChildren();
+    const filters: Array<{ id: 'ALL' | ValidationSeverity; label: string }> = [
+      { id: 'ALL', label: `Alla (${report.issues.length})` },
+      { id: 'ERROR', label: `Fel (${report.error_count})` },
+      { id: 'WARNING', label: `Varningar (${report.warning_count})` },
+      { id: 'INFO', label: `Info (${report.info_count})` },
+    ];
+    for (const f of filters) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className =
+        activeSeverityFilter === f.id ? 'pv-btn pv-btn-sm is-toggled' : 'pv-btn pv-btn-sm';
+      btn.textContent = f.label;
+      btn.addEventListener('click', () => {
+        activeSeverityFilter = f.id;
+        for (const child of Array.from(filterRow.children)) {
+          child.classList.remove('is-toggled');
+        }
+        btn.classList.add('is-toggled');
+        renderIssueRows();
+      });
+      filterRow.appendChild(btn);
+    }
+  };
 
+  renderFilterButtons();
   renderIssueRows();
   card.append(filterRow, issueListEl);
   stageEl.appendChild(card);
+
+  // Key Figures & Affected Properties Card (flat 0px collapsible panel)
+  const kfCard = document.createElement('section');
+  kfCard.className = 'pv-card pv-mt-md';
+  kfCard.setAttribute('data-testid', 'granska-key-figures');
+
+  const kfHeader = document.createElement('div');
+  kfHeader.className = 'pv-layer-header-row';
+
+  const kfTitle = document.createElement('h3');
+  kfTitle.className = 'pv-card-title';
+  kfTitle.textContent = I18N_SV.step3.keyFiguresHeading;
+
+  const kfHeaderActions = document.createElement('div');
+  kfHeaderActions.className = 'pv-btn-row';
+
+  const copyTableBtn = document.createElement('button');
+  copyTableBtn.type = 'button';
+  copyTableBtn.className = 'pv-btn pv-btn-sm';
+  copyTableBtn.setAttribute('data-testid', 'kf-copy-table-btn');
+  copyTableBtn.append(makeIcon(Copy, 14), document.createTextNode(I18N_SV.step3.copyTableBtn));
+
+  const downloadCsvBtn = document.createElement('button');
+  downloadCsvBtn.type = 'button';
+  downloadCsvBtn.className = 'pv-btn pv-btn-sm';
+  downloadCsvBtn.setAttribute('data-testid', 'kf-download-csv-btn');
+  downloadCsvBtn.append(
+    makeIcon(Download, 14),
+    document.createTextNode(I18N_SV.step3.downloadCsvBtn),
+  );
+
+  let kfCollapsed = state.collapsedPanelSections?.has('step3:keyfigures') ?? false;
+  const kfToggleBtn = document.createElement('button');
+  kfToggleBtn.type = 'button';
+  kfToggleBtn.className = 'pv-btn pv-btn-sm';
+  kfToggleBtn.setAttribute('data-testid', 'kf-collapse-btn');
+
+  kfHeaderActions.append(copyTableBtn, downloadCsvBtn, kfToggleBtn);
+  kfHeader.append(kfTitle, kfHeaderActions);
+  kfCard.appendChild(kfHeader);
+
+  const kfBody = document.createElement('div');
+
+  const syncKfCollapse = (): void => {
+    kfToggleBtn.setAttribute('aria-expanded', String(!kfCollapsed));
+    kfToggleBtn.textContent = kfCollapsed ? 'Visa ▼' : 'Fäll in ▲';
+    kfBody.hidden = kfCollapsed;
+  };
+  syncKfCollapse();
+  kfToggleBtn.addEventListener('click', () => {
+    kfCollapsed = !kfCollapsed;
+    if (state.collapsedPanelSections) {
+      if (kfCollapsed) state.collapsedPanelSections.add('step3:keyfigures');
+      else state.collapsedPanelSections.delete('step3:keyfigures');
+    }
+    syncKfCollapse();
+  });
+
+  // Inline adjustable controls
+  const controlsBar = document.createElement('div');
+  controlsBar.className = 'pv-controls-inline';
+
+  const makeNumericControl = (
+    id: string,
+    labelText: string,
+    testId: string,
+    initialValue: number,
+    min: number,
+    max: number,
+    step: number,
+    onValue: (n: number) => void,
+  ): HTMLInputElement => {
+    const field = document.createElement('div');
+    field.className = 'pv-field';
+    const lbl = document.createElement('label');
+    lbl.htmlFor = id;
+    lbl.textContent = labelText;
+    const inp = document.createElement('input');
+    inp.id = id;
+    inp.type = 'number';
+    inp.className = 'pv-num-input';
+    inp.setAttribute('data-testid', testId);
+    inp.min = String(min);
+    inp.max = String(max);
+    inp.step = String(step);
+    inp.value = String(initialValue);
+    const handle = (): void => {
+      const parsed = Number(inp.value);
+      if (Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+        onValue(parsed);
+      }
+    };
+    inp.addEventListener('input', handle);
+    inp.addEventListener('change', handle);
+    field.append(lbl, inp);
+    controlsBar.appendChild(field);
+    return inp;
+  };
+
+  const kpiGridEl = document.createElement('div');
+  kpiGridEl.className = 'pv-kpi-grid';
+  kpiGridEl.setAttribute('data-testid', 'kf-kpi-grid');
+
+  const kfFeedbackEl = document.createElement('div');
+  kfFeedbackEl.hidden = true;
+  kfFeedbackEl.setAttribute('role', 'status');
+
+  const usageWrapEl = document.createElement('div');
+  const affectedWrapEl = document.createElement('div');
+
+  const kfAttrib = document.createElement('p');
+  kfAttrib.className = 'pv-attrib pv-mt-sm';
+  kfAttrib.textContent = CATALOG_ATTRIBUTION;
+
+  let currentKfReport: PlanKeyFiguresReport = computePlanKeyFigures(activeLayers, {
+    floorHeightM,
+    apartmentSizeM2,
+    adjacentBufferM,
+    gkFastighetsgranser,
+    gkFastighetstexter,
+    gkOvrigtText,
+    gkHojdkurvor,
+  });
+
+  const renderKeyFiguresContent = (): void => {
+    currentKfReport = computePlanKeyFigures(activeLayers, {
+      floorHeightM,
+      apartmentSizeM2,
+      adjacentBufferM,
+      gkFastighetsgranser,
+      gkFastighetstexter,
+      gkOvrigtText,
+      gkHojdkurvor,
+    });
+    const r = currentKfReport;
+
+    // 1. KPI cards
+    kpiGridEl.replaceChildren();
+    const kpiItems: ReadonlyArray<{
+      readonly label: string;
+      readonly value: string;
+      readonly sub?: string;
+    }> = [
+      {
+        label: 'Planområde',
+        value: `${formatera(r.planAreaM2, 1)} m²`,
+        sub: `${formatera(r.planAreaHa, 4)} ha`,
+      },
+      { label: 'Kvartersmark', value: `${formatera(r.kvartersmarkM2, 1)} m²` },
+      { label: 'Allmän plats', value: `${formatera(r.allmanPlatsM2, 1)} m²` },
+      { label: 'Byggbar yta', value: `${formatera(r.buildableAreaM2, 1)} m²` },
+      { label: 'Prickmark', value: `${formatera(r.prickmarkM2, 1)} m²` },
+      { label: 'Korsmark', value: `${formatera(r.korsmarkM2, 1)} m²` },
+      { label: 'Max BYA', value: `${formatera(r.allowedByaM2, 1)} m²` },
+      {
+        label: 'Uppskattad BTA',
+        value: `${formatera(r.estimatedBtaM2, 1)} m²`,
+        sub: `Volym ${formatera(r.estimatedVolumeM3, 0)} m³`,
+      },
+      {
+        label: 'e-tal (BTA/BYA)',
+        value: `${r.exploateringstalBta !== null ? formatera(r.exploateringstalBta, 2) : '–'} / ${r.exploateringstalBya !== null ? formatera(r.exploateringstalBya, 2) : '–'}`,
+      },
+      {
+        label: 'Uppskattade bostäder',
+        value: `${r.estimatedDwellingCount} st`,
+        sub: `à ${formateraHogst(r.apartmentSizeM2, 0)} m²`,
+      },
+      { label: 'Grönyteandel', value: `${formatera(r.greenSharePct, 1)} %` },
+    ];
+
+    for (const item of kpiItems) {
+      const cardEl = document.createElement('div');
+      cardEl.className = 'pv-kpi-card';
+      const lblEl = document.createElement('span');
+      lblEl.className = 'pv-kpi-label';
+      lblEl.textContent = item.label;
+      const valEl = document.createElement('span');
+      valEl.className = 'pv-kpi-value';
+      valEl.textContent = item.value;
+      cardEl.append(lblEl, valEl);
+      if (item.sub) {
+        const subEl = document.createElement('span');
+        subEl.className = 'pv-kpi-sub';
+        subEl.textContent = item.sub;
+        cardEl.appendChild(subEl);
+      }
+      kpiGridEl.appendChild(cardEl);
+    }
+
+    // 2. Usage breakdown table
+    usageWrapEl.replaceChildren();
+    const usageHeading = document.createElement('h4');
+    usageHeading.className = 'pv-panel-subheading';
+    usageHeading.textContent = I18N_SV.step3.usageBreakdownHeading;
+    usageWrapEl.appendChild(usageHeading);
+
+    if (r.usageBreakdown.length === 0) {
+      const emptyUsage = document.createElement('p');
+      emptyUsage.className = 'pv-muted';
+      emptyUsage.textContent = 'Inga ritade användningsområden ännu.';
+      usageWrapEl.appendChild(emptyUsage);
+    } else {
+      const table = document.createElement('table');
+      table.className = 'pv-table-compact';
+      table.setAttribute('data-testid', 'kf-usage-table');
+      const thead = document.createElement('thead');
+      const hTr = document.createElement('tr');
+      for (const [colLabel, isNum] of [
+        ['Beteckning', false],
+        ['Användningsform', false],
+        ['Area (m²)', true],
+        ['Area (ha)', true],
+        ['Andel (%)', true],
+      ] as const) {
+        const th = document.createElement('th');
+        th.textContent = colLabel;
+        if (isNum) th.className = 'is-num';
+        hTr.appendChild(th);
+      }
+      thead.appendChild(hTr);
+      table.appendChild(thead);
+
+      const tbody = document.createElement('tbody');
+      for (const u of r.usageBreakdown) {
+        const tr = document.createElement('tr');
+        const tdBet = document.createElement('td');
+        tdBet.className = 'pv-mono';
+        tdBet.textContent = u.beteckning;
+        const tdForm = document.createElement('td');
+        tdForm.textContent = u.anvandningsform;
+        const tdM2 = document.createElement('td');
+        tdM2.className = 'is-num';
+        tdM2.textContent = formatera(u.areaM2, 1);
+        const tdHa = document.createElement('td');
+        tdHa.className = 'is-num';
+        tdHa.textContent = formatera(u.areaHa, 4);
+        const tdPct = document.createElement('td');
+        tdPct.className = 'is-num';
+        tdPct.textContent = `${formatera(u.sharePct, 1)} %`;
+        tr.append(tdBet, tdForm, tdM2, tdHa, tdPct);
+        tbody.appendChild(tr);
+      }
+      table.appendChild(tbody);
+      usageWrapEl.appendChild(table);
+    }
+
+    // 3. Affected properties table (5 kap. 9 § PBL)
+    affectedWrapEl.replaceChildren();
+    const affectedHeading = document.createElement('h4');
+    affectedHeading.className = 'pv-panel-subheading';
+    affectedHeading.textContent = `${I18N_SV.step3.affectedPropertiesHeading} (5 kap. 9 § PBL)`;
+    affectedWrapEl.appendChild(affectedHeading);
+
+    if (r.affectedProperties.length === 0) {
+      const emptyProps = document.createElement('p');
+      emptyProps.className = 'pv-muted';
+      emptyProps.textContent = I18N_SV.step3.noAffectedProperties;
+      affectedWrapEl.appendChild(emptyProps);
+    } else {
+      const table = document.createElement('table');
+      table.className = 'pv-table-compact';
+      table.setAttribute('data-testid', 'kf-affected-table');
+      const thead = document.createElement('thead');
+      const hTr = document.createElement('tr');
+      for (const [colLabel, isNum] of [
+        [I18N_SV.step3.affectedColProperty, false],
+        [I18N_SV.step3.affectedColRelation, false],
+        ['Avstånd (m)', true],
+        [I18N_SV.step3.affectedColArea, true],
+        [I18N_SV.step3.affectedColShare, true],
+        [I18N_SV.step3.affectedColUsage, false],
+      ] as const) {
+        const th = document.createElement('th');
+        th.textContent = colLabel;
+        if (isNum) th.className = 'is-num';
+        hTr.appendChild(th);
+      }
+      thead.appendChild(hTr);
+      table.appendChild(thead);
+
+      const tbody = document.createElement('tbody');
+      for (const p of r.affectedProperties) {
+        const tr = document.createElement('tr');
+        const tdProp = document.createElement('td');
+        tdProp.className = 'pv-mono';
+        tdProp.textContent = p.fastighetsbeteckning;
+        const tdRel = document.createElement('td');
+        tdRel.textContent =
+          p.relation === 'inom_planomrade'
+            ? I18N_SV.step3.relationInside
+            : I18N_SV.step3.relationNeighbor;
+        const tdDist = document.createElement('td');
+        tdDist.className = 'is-num';
+        tdDist.textContent =
+          p.relation === 'inom_planomrade' ? '0' : formateraHogst(p.minDistanceM, 1);
+        const tdArea = document.createElement('td');
+        tdArea.className = 'is-num';
+        tdArea.textContent = formatera(p.affectedAreaM2, 1);
+        const tdShare = document.createElement('td');
+        tdShare.className = 'is-num';
+        tdShare.textContent = `${formatera(p.shareOfPlanPct, 1)} %`;
+        const tdUsage = document.createElement('td');
+        tdUsage.className = 'pv-mono';
+        tdUsage.textContent = p.usageCodes.length > 0 ? p.usageCodes.join(', ') : '–';
+        tr.append(tdProp, tdRel, tdDist, tdArea, tdShare, tdUsage);
+        tbody.appendChild(tr);
+      }
+      table.appendChild(tbody);
+      affectedWrapEl.appendChild(table);
+    }
+  };
+
+  makeNumericControl(
+    'pv-kf-floor-height',
+    I18N_SV.step3.floorHeightLabel,
+    'kf-floor-height',
+    floorHeightM,
+    1.5,
+    10,
+    0.1,
+    (val) => {
+      floorHeightM = val;
+      renderKeyFiguresContent();
+    },
+  );
+  makeNumericControl(
+    'pv-kf-apartment-size',
+    I18N_SV.step3.apartmentSizeLabel,
+    'kf-apartment-size',
+    apartmentSizeM2,
+    15,
+    500,
+    5,
+    (val) => {
+      apartmentSizeM2 = val;
+      renderKeyFiguresContent();
+    },
+  );
+  makeNumericControl(
+    'pv-kf-adjacent-buffer',
+    I18N_SV.step3.adjacentBufferLabel,
+    'kf-adjacent-buffer',
+    adjacentBufferM,
+    0,
+    500,
+    5,
+    (val) => {
+      adjacentBufferM = val;
+      renderKeyFiguresContent();
+    },
+  );
+
+  renderKeyFiguresContent();
+  kfBody.append(controlsBar, kfFeedbackEl, kpiGridEl, usageWrapEl, affectedWrapEl, kfAttrib);
+  kfCard.appendChild(kfBody);
+  stageEl.appendChild(kfCard);
+
+  const setKfFeedback = (kind: 'ok' | 'err' | null, message: string | null): void => {
+    if (!kind || !message) {
+      kfFeedbackEl.hidden = true;
+      kfFeedbackEl.textContent = '';
+      kfFeedbackEl.className = '';
+      return;
+    }
+    kfFeedbackEl.hidden = false;
+    kfFeedbackEl.className =
+      kind === 'ok' ? 'pv-workflow-tip pv-mt-sm' : 'pv-non-binding-stamp pv-mt-sm';
+    kfFeedbackEl.textContent = message;
+  };
+
+  copyTableBtn.addEventListener('click', () => {
+    void (async () => {
+      const { html, tsv } = formatKeyFiguresClipboardTable(currentKfReport);
+      try {
+        if (
+          typeof navigator !== 'undefined' &&
+          navigator.clipboard &&
+          typeof navigator.clipboard.write === 'function' &&
+          typeof ClipboardItem !== 'undefined'
+        ) {
+          const htmlBlob = new Blob([html], { type: 'text/html' });
+          const textBlob = new Blob([tsv], { type: 'text/plain' });
+          await navigator.clipboard.write([
+            new ClipboardItem({
+              'text/html': htmlBlob,
+              'text/plain': textBlob,
+            }),
+          ]);
+        } else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(tsv);
+        } else {
+          throw new Error('Urklipp saknas i webbläsaren.');
+        }
+        setKfFeedback('ok', I18N_SV.step3.copyTableSuccess);
+        callbacks.onFeedback?.({ kind: 'ok', message: I18N_SV.step3.copyTableSuccess });
+      } catch (err: unknown) {
+        try {
+          if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(tsv);
+            setKfFeedback('ok', I18N_SV.step3.copyTableSuccess);
+            callbacks.onFeedback?.({ kind: 'ok', message: I18N_SV.step3.copyTableSuccess });
+            return;
+          }
+        } catch {
+          // Fall through
+        }
+        const msg = err instanceof Error ? err.message : String(err);
+        setKfFeedback('err', `${I18N_SV.step3.copyTableErrorPrefix}${msg}`);
+        callbacks.onFeedback?.({
+          kind: 'err',
+          message: `${I18N_SV.step3.copyTableErrorPrefix}${msg}`,
+        });
+      }
+    })();
+  });
+
+  downloadCsvBtn.addEventListener('click', () => {
+    void (async () => {
+      const csvText = `\uFEFF${formatKeyFiguresCsv(currentKfReport)}`;
+      const bytes = new TextEncoder().encode(csvText);
+      const baseName = (state.planFileName ?? 'detaljplan').replace(/\.(gpkg|geojson|json)$/i, '');
+      await saveBinaryFile(bytes, `${baseName}_nyckeltal.csv`, 'CSV-tabell (.csv)', '.csv');
+    })();
+  });
 
   // Right panel: Preview map + Layer summary
   panelEl.appendChild(previewCard);
@@ -487,31 +1048,78 @@ export function renderStep3Granska(
 
   const kv = document.createElement('div');
   kv.className = 'pv-kv-grid';
-  const rows: Array<[string, string]> = [
-    ['Planområde', String(report.summary.planomrade_count)],
-    ['Användningsområden', String(report.summary.anvandningsomrade_count)],
-    ['Egenskapsområden', String(report.summary.egenskapsomrade_count)],
-    ['Egenskapslinjer', String(report.summary.egenskapslinje_count)],
-    ['Egenskapspunkter', String(report.summary.egenskapspunkt_count)],
-    ['Adm. bestämmelser', String(report.summary.administrativ_bestammelse_count)],
-    ['1-till-1 (karta / tabell)', `${report.summary.map_signatures_count} / ${report.summary.table_signatures_count}`],
-    ['Koordinatsystem', report.crs],
-  ];
-  for (const [k, v] of rows) {
-    const kEl = document.createElement('div');
-    kEl.className = 'pv-kv-key';
-    kEl.textContent = k;
-    const vEl = document.createElement('div');
-    vEl.className = 'pv-kv-val';
-    vEl.textContent = v;
-    kv.append(kEl, vEl);
-  }
+  const renderSummaryKv = (): void => {
+    kv.replaceChildren();
+    const rows: Array<[string, string]> = [
+      ['Planområde', String(report.summary.planomrade_count)],
+      ['Användningsområden', String(report.summary.anvandningsomrade_count)],
+      ['Egenskapsområden', String(report.summary.egenskapsomrade_count)],
+      ['Egenskapslinjer', String(report.summary.egenskapslinje_count)],
+      ['Egenskapspunkter', String(report.summary.egenskapspunkt_count)],
+      ['Adm. bestämmelser', String(report.summary.administrativ_bestammelse_count)],
+      [
+        '1-till-1 (karta / tabell)',
+        `${report.summary.map_signatures_count} / ${report.summary.table_signatures_count}`,
+      ],
+      ['Koordinatsystem', report.crs],
+    ];
+    for (const [k, v] of rows) {
+      const kEl = document.createElement('div');
+      kEl.className = 'pv-kv-key';
+      kEl.textContent = k;
+      const vEl = document.createElement('div');
+      vEl.className = 'pv-kv-val';
+      vEl.textContent = v;
+      kv.append(kEl, vEl);
+    }
+  };
+  renderSummaryKv();
   summaryCard.appendChild(kv);
   const attrib = document.createElement('p');
   attrib.className = 'pv-attrib pv-mt-sm';
   attrib.textContent = CATALOG_ATTRIBUTION;
   summaryCard.appendChild(attrib);
   panelEl.appendChild(summaryCard);
+
+  autoRepairBtn.addEventListener('click', () => {
+    const meta =
+      state.planMetadata ??
+      extractPlanMetadata(activeLayers.planomrade) ??
+      fallbackPlanMetadata(state.crs);
+    const result = repairPlanTopology({
+      crs: state.crs,
+      metadata: meta,
+      layers: activeLayers,
+    });
+    const totalChanges =
+      result.snappedNodes + result.clippedOverlaps + result.filledGaps + result.removedSlivers;
+    const summaryMsg =
+      totalChanges > 0
+        ? `${I18N_SV.step3.autoRepairSuccessPrefix}${result.snappedNodes} snappade noder, ${result.clippedOverlaps} klippta överlapp, ${result.filledGaps} fyllda luckor, ${result.removedSlivers} borttagna rester.`
+        : I18N_SV.step3.autoRepairNoChanges;
+
+    activeLayers = result.project.layers;
+    report = validateDetaljplan(
+      activeLayers,
+      state.crs,
+      state.planFileName ?? 'detaljplan.gpkg',
+    );
+    localFocused = report.issues[0] ?? null;
+
+    renderTrafficLight();
+    renderFilterButtons();
+    renderIssueRows();
+    renderSummaryKv();
+    renderKeyFiguresContent();
+    schedulePreview();
+    setRepairBanner('ok', summaryMsg);
+
+    if (callbacks.onApplyRepairedProject) {
+      callbacks.onApplyRepairedProject(result.project, result);
+    } else {
+      callbacks.onFeedback?.({ kind: 'ok', message: summaryMsg });
+    }
+  });
 
   const resizeObserver = new ResizeObserver(() => schedulePreview());
   resizeObserver.observe(previewViewport);

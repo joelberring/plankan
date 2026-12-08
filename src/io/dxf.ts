@@ -745,6 +745,11 @@ function flagsOfBody(body: readonly DxfPair[]): number {
   return numProp(body, 70) ?? 0;
 }
 
+function roundElevationM(v: number): number {
+  const r = Math.round(v * 1000) / 1000;
+  return Object.is(r, -0) ? 0 : r;
+}
+
 function elevationOfBodies(...bodies: (readonly DxfPair[] | undefined)[]): number | undefined {
   for (const body of bodies) {
     if (!body) continue;
@@ -851,11 +856,13 @@ function decodeRawEntity(
         })()
       : ent.body;
   const z = elevationOfBodies(elevBody) ?? 0;
+  const rawWcsHeight = ocs.tilted ? null : ocs.wcsZ(0, 0, z);
+  const wcsHeight = rawWcsHeight !== null ? roundElevationM(rawWcsHeight) : null;
   return items.map((item) =>
     mapOcsItem(
       item,
       (pt) => ocs.toWcs(pt[0], pt[1], z),
-      ocs.tilted ? null : ocs.wcsZ(0, 0, z),
+      wcsHeight,
       ocs.flipped,
     ),
   );
@@ -937,10 +944,24 @@ function decodeRawEntityPlanar(
         : (body.find(([c]) => c === 1)?.[1] ?? '');
     const text = cleanDxfText(rawText);
     const heightM = numProp(body, 40) ?? null;
-    let rotDeg = numProp(body, 50);
+    const rawRot50 = numProp(body, 50);
+    let rotDeg = rawRot50;
+    let rotFromWcsDir = false;
     if (rotDeg === undefined && type === 'MTEXT' && p11) {
       if (Math.hypot(p11[0], p11[1]) > 1e-9) {
         rotDeg = (Math.atan2(p11[1], p11[0]) * 180) / Math.PI;
+        rotFromWcsDir = true;
+      }
+    }
+    if (type === 'MTEXT' && !rotFromWcsDir) {
+      const mtextOcs = ocsTransform({
+        x: numProp(body, 210) ?? 0,
+        y: numProp(body, 220) ?? 0,
+        z: numProp(body, 230) ?? 1,
+      });
+      if (mtextOcs?.flipped) {
+        const flippedRot = Math.round((180 - (rotDeg ?? 0)) * 1e9) / 1e9;
+        rotDeg = Object.is(flippedRot, -0) ? 0 : flippedRot;
       }
     }
     return [
@@ -1034,7 +1055,16 @@ function decodeRawEntityPlanar(
               props.text_height_m = props.text_height_m * Math.abs(sy);
             }
             if (typeof props.rotation_deg === 'number') {
-              props.rotation_deg = props.rotation_deg + rotDeg;
+              let childRot = props.rotation_deg;
+              if (sx < 0 && sy >= 0) {
+                childRot = 180 - childRot;
+              } else if (sx >= 0 && sy < 0) {
+                childRot = -childRot;
+              } else if (sx < 0 && sy < 0) {
+                childRot = childRot + 180;
+              }
+              const combinedRot = Math.round((childRot + rotDeg) * 1e9) / 1e9;
+              props.rotation_deg = Object.is(combinedRot, -0) ? 0 : combinedRot;
             }
             out.push({
               ...item,
@@ -1063,7 +1093,10 @@ function decodeRawEntityPlanar(
         properties: {
           dxf_layer: dxfLayer,
           entity_type: 'LINE',
-          elevation: elevationOfBodies(body) ?? null,
+          elevation: (() => {
+            const rawElev = elevationOfBodies(body);
+            return rawElev !== undefined ? roundElevationM(rawElev) : null;
+          })(),
         },
       },
     ];
@@ -1182,7 +1215,8 @@ function decodeRawEntityPlanar(
     }
     const open = openRing(points);
     const isClosed = closedFlag || open.length < points.length;
-    const elev = elevationOfBodies(body) ?? null;
+    const rawElev = elevationOfBodies(body);
+    const elev = rawElev !== undefined ? roundElevationM(rawElev) : null;
     const targetGroup = classifyDxfLayerToGrundkarta(dxfLayer);
     const treatAsArea =
       isClosed &&
@@ -1250,7 +1284,8 @@ function decodeRawEntityPlanar(
     }
     const open = openRing(points);
     const isClosed = closedFlag || open.length < points.length;
-    const elev = elevationOfBodies(body, firstVertBody) ?? null;
+    const rawElev = elevationOfBodies(body, firstVertBody);
+    const elev = rawElev !== undefined ? roundElevationM(rawElev) : null;
     const targetGroup = classifyDxfLayerToGrundkarta(dxfLayer);
     const treatAsArea =
       isClosed &&
@@ -1512,7 +1547,7 @@ export function parseDxfToGrundkarta(
       } else if (group === 'gk_hojdkurvor' && props.hojd === undefined) {
         props.hojd =
           props.elevation !== null && props.elevation !== undefined
-            ? String(props.elevation)
+            ? String(roundElevationM(Number(props.elevation)))
             : props.text !== undefined
               ? String(props.text)
               : '';

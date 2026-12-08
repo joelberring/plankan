@@ -462,8 +462,9 @@ test('Round 2 layout & ergonomics: 0 clipped CAD rail tools (1440x900 & 1100x800
       }
       return { ok: clipped.length === 0, clipped, total: btns.length };
     });
-    expect(check.total, `${label}: expected all 26 CAD tools`).toBe(26);
+    expect(check.total, `${label}: expected all 27 CAD tools`).toBe(27);
     expect(check.clipped, `${label}: clipped tools in rail`).toEqual([]);
+    await expect(page.getByTestId('tool-pipette')).toBeVisible();
     await expect(page.getByTestId('tool-move_label')).toBeVisible();
     await expect(page.getByTestId('tool-measure')).toBeVisible();
     await expect(page.getByTestId('tool-delete')).toBeVisible();

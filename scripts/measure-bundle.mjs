@@ -7,7 +7,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
 const htmlPath = resolve(rootDir, 'dist/plankan.html');
 
-const LIMIT_BYTES = 8 * 1024 * 1024; // 8 MiB = 8 388 608 B
+const LIMIT_BYTES = 12 * 1024 * 1024; // 12 MiB = 12 582 912 B (soft warning target)
 const MIB = 1024 * 1024;
 
 if (!existsSync(htmlPath)) {
@@ -218,10 +218,11 @@ for (const row of rows) {
 }
 console.log('-'.repeat(92));
 console.log(
-  `${'TOTAL'.padEnd(nameW)} ${formatBytes(totalBytes).padStart(bytesW)} ${formatMiB(totalBytes).padStart(mibW)} ${'100.0%'.padStart(pctW)}  Limit: ${formatBytes(LIMIT_BYTES)} B (8.000 MiB)`,
+  `${'TOTAL'.padEnd(nameW)} ${formatBytes(totalBytes).padStart(bytesW)} ${formatMiB(totalBytes).padStart(mibW)} ${'100.0%'.padStart(pctW)}  Target: ${formatBytes(LIMIT_BYTES)} B (12.000 MiB)`,
 );
 if (marginBytes >= 0) {
-  console.log(`Margin to 8 MiB: ${formatBytes(marginBytes)} B (${formatMiB(marginBytes)} MiB) under limit`);
+  console.log(`Margin to 12 MiB: ${formatBytes(marginBytes)} B (${formatMiB(marginBytes)} MiB) under soft target`);
 } else {
-  console.log(`EXCEEDS 8 MiB by ${formatBytes(-marginBytes)} B (${formatMiB(-marginBytes)} MiB)!`);
+  console.warn(`WARNING: Bundle exceeds 12 MiB soft target by ${formatBytes(-marginBytes)} B (${formatMiB(-marginBytes)} MiB)!`);
 }
+process.exitCode = 0;

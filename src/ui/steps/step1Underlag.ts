@@ -1,4 +1,4 @@
-import { createElement, FilePlus2, FolderOpen, Layers, Maximize2, Save, Timer, ZoomIn, ZoomOut } from 'lucide';
+import { createElement, FileJson, FilePlus2, FolderOpen, Layers, Maximize2, Save, Timer, ZoomIn, ZoomOut } from 'lucide';
 import {
   NEUTRAL_PROFILE_ID,
   BoverketCatalog,
@@ -7,6 +7,8 @@ import {
   formatProvisions,
   getProfile,
   gpkgLayersToEngineLayers,
+  isSweref99Epsg,
+  parseEpsgCode,
   SWEREF99_ZONER,
   validateDetaljplan,
   type PlanLayersMap,
@@ -24,6 +26,7 @@ import {
   loadGpkg,
   type GpkgDocument,
 } from '../../io/gpkg';
+import { importDetaljplanNgpV4 } from '../../io/ngpImport';
 import { openBinaryFile, saveBinaryFile, usesDownloadFallback } from '../../io/files';
 import { setElementTooltip } from '../tooltip';
 import {
@@ -72,6 +75,7 @@ export interface Step1State {
   viewOrigin: { e: number; n: number };
   scaleDenominator: number;
   crs: string;
+  catalog?: BoverketCatalog;
   profileId?: string;
   autoFitGrundkarta?: boolean;
   isDetailCollapsed?: boolean;
@@ -127,6 +131,51 @@ function emptyPlanLayers(): PlanLayersMap {
   };
 }
 
+function tryNormalizeSweref99(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const match = /EPSG[:/]+(?:\d+[:/]+)?(\d{4,6})$/i.exec(trimmed);
+  const normalized = match ? `EPSG:${match[1]}` : trimmed.toUpperCase();
+  try {
+    const code = parseEpsgCode(normalized);
+    return isSweref99Epsg(code) ? `EPSG:${code}` : null;
+  } catch {
+    return null;
+  }
+}
+
+function detectNgpTargetCrs(jsonText: string, activeCrs: string): string {
+  try {
+    const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+    if (parsed && typeof parsed === 'object') {
+      const crsObj = parsed.crs as { properties?: { name?: unknown } } | undefined;
+      const fromCrs = tryNormalizeSweref99(crsObj?.properties?.name);
+      if (fromCrs) return fromCrs;
+
+      const metaObj = parsed.planmetadata as { crs_plan?: unknown } | undefined;
+      const fromMeta = tryNormalizeSweref99(metaObj?.crs_plan);
+      if (fromMeta) return fromMeta;
+
+      if (Array.isArray(parsed.features)) {
+        for (const f of parsed.features) {
+          if (!f || typeof f !== 'object') continue;
+          const props = (f as { properties?: Record<string, unknown> }).properties;
+          if (!props) continue;
+          const typ = String(props.objekt_typ ?? props.featureType ?? props.objekttyp ?? '').toLowerCase();
+          if (typ.includes('planomr') || props.plan_uuid) {
+            const fromFeature = tryNormalizeSweref99(props.crs_plan);
+            if (fromFeature) return fromFeature;
+          }
+        }
+      }
+    }
+  } catch {
+    // Let importDetaljplanNgpV4 surface JSON parse errors clearly
+  }
+  return tryNormalizeSweref99(activeCrs) ?? 'EPSG:3011';
+}
+
 export function renderStep1Underlag(
   railEl: HTMLElement,
   stageEl: HTMLElement,
@@ -138,10 +187,48 @@ export function renderStep1Underlag(
   stageEl.replaceChildren();
   panelEl.replaceChildren();
 
+  const importNgpGeojsonBytes = async (bytes: Uint8Array, fileName: string): Promise<void> => {
+    const rawText = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
+    const catalog = state.catalog ?? BoverketCatalog.load();
+    const targetCrs = detectNgpTargetCrs(rawText, state.crs);
+    const result = importDetaljplanNgpV4(rawText, { targetCrs, catalog });
+    const gpkgBytes = await exportGpkg(result.doc);
+    const lowerName = fileName.toLowerCase();
+    const outName = lowerName.endsWith('.geojson')
+      ? fileName.replace(/\.geojson$/i, '.gpkg')
+      : lowerName.endsWith('.json')
+        ? fileName.replace(/\.json$/i, '.gpkg')
+        : `${fileName}.gpkg`;
+    callbacks.onPlanLoaded(result.doc, outName, gpkgBytes);
+
+    const unknownPart =
+      result.unknownProvisionCodes.length > 0
+        ? ` ${I18N_SV.step1.importNgpUnknownCodesPrefix}${result.unknownProvisionCodes.join(', ')}.`
+        : '';
+    const extraWarning =
+      result.unknownProvisionCodes.length === 0 && result.warnings.length > 0
+        ? ` (${result.warnings[0]})`
+        : '';
+    callbacks.onFeedback({
+      kind: 'ok',
+      message: `${I18N_SV.step1.importNgpSuccessPrefix}${fileName} (${result.importedCount} objekt, ${result.targetCrs}).${unknownPart}${extraWarning}`,
+    });
+  };
+
   const handleOpenPlan = async (): Promise<void> => {
+    let isNgpFile = false;
     try {
-      const opened = await openBinaryFile(['.gpkg'], 'Planprojekt (.gpkg)');
+      const opened = await openBinaryFile(
+        ['.gpkg', '.geojson', '.json'],
+        'Planprojekt (.gpkg, .geojson)',
+      );
       if (!opened) return;
+      const lower = opened.name.toLowerCase();
+      if (lower.endsWith('.geojson') || lower.endsWith('.json')) {
+        isNgpFile = true;
+        await importNgpGeojsonBytes(opened.bytes, opened.name);
+        return;
+      }
       const doc = await loadGpkg(opened.bytes);
       if (isGrundkartaGpkg(doc) && !isPlanGpkg(doc)) {
         callbacks.onFeedback({ kind: 'err', message: I18N_SV.step1.wrongFileGrundkarta });
@@ -150,9 +237,27 @@ export function renderStep1Underlag(
       callbacks.onPlanLoaded(doc, opened.name, opened.bytes);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
+      const prefix = isNgpFile ? I18N_SV.step1.importNgpErrorPrefix : I18N_SV.step1.loadErrorPrefix;
       callbacks.onFeedback({
         kind: 'err',
-        message: `${I18N_SV.step1.loadErrorPrefix}${msg}`,
+        message: `${prefix}${msg}`,
+      });
+    }
+  };
+
+  const handleOpenNgp = async (): Promise<void> => {
+    try {
+      const opened = await openBinaryFile(
+        ['.geojson', '.json'],
+        'NGP v4.1 Detaljplan (.geojson, .json)',
+      );
+      if (!opened) return;
+      await importNgpGeojsonBytes(opened.bytes, opened.name);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      callbacks.onFeedback({
+        kind: 'err',
+        message: `${I18N_SV.step1.importNgpErrorPrefix}${msg}`,
       });
     }
   };
@@ -941,7 +1046,7 @@ export function renderStep1Underlag(
 
   if (state.planDoc) {
     // F1 Engine Summary Card
-    const cat = BoverketCatalog.load();
+    const cat = state.catalog ?? BoverketCatalog.load();
     const profile = getProfile(state.profileId ?? NEUTRAL_PROFILE_ID);
     const planMeta = extractPlanMetadata(planLayers.planomrade);
     const docCrs = getDocumentCrsString(state.planDoc) ?? planMeta?.crs_plan ?? 'EPSG:3011';
@@ -1053,6 +1158,13 @@ export function renderStep1Underlag(
   openBtn.append(makeIcon(FolderOpen), document.createTextNode(I18N_SV.step1.openPlanBtn));
   openBtn.addEventListener('click', () => void handleOpenPlan());
 
+  const ngpBtn = document.createElement('button');
+  ngpBtn.type = 'button';
+  ngpBtn.className = 'pv-btn';
+  ngpBtn.setAttribute('data-testid', 'open-ngp-btn');
+  ngpBtn.append(makeIcon(FileJson), document.createTextNode(I18N_SV.step1.importNgpBtn));
+  ngpBtn.addEventListener('click', () => void handleOpenNgp());
+
   const saveBtn = document.createElement('button');
   saveBtn.type = 'button';
   saveBtn.className = 'pv-btn';
@@ -1084,7 +1196,7 @@ export function renderStep1Underlag(
   saveGkBtn.append(makeIcon(Save), document.createTextNode('Spara grundkarta (.gpkg)'));
   saveGkBtn.addEventListener('click', () => void handleSaveGrundkarta());
 
-  btnRow.append(newBtn, openBtn, saveBtn, gkBtn, addUnderlayBtn, saveGkBtn);
+  btnRow.append(newBtn, openBtn, ngpBtn, saveBtn, gkBtn, addUnderlayBtn, saveGkBtn);
 
   // CAD Grundkarta import controls (DWG/DXF/GPKG, SWEREF 99 + RT 90 source CRS, Web Worker progress)
   const dxfBox = document.createElement('div');

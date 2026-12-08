@@ -593,13 +593,19 @@ function distToPolygonBoundaryMm(px: number, py: number, poly: PaperPolygon): nu
 }
 
 /** Pole-of-inaccessibility interior label point (handles L-shaped polygons like GATA). */
-function polygonLabelPointMm(poly: PaperPolygon): PaperPoint {
+function polygonLabelCandidateMm(poly: PaperPolygon): {
+  readonly point: PaperPoint;
+  readonly dist: number;
+  readonly box: PaperBBox;
+} {
   const bbox = paperPolyBBox(poly);
   const cx = 0.5 * (bbox.minX + bbox.maxX);
   const cy = 0.5 * (bbox.minY + bbox.maxY);
   const w = bbox.maxX - bbox.minX;
   const h = bbox.maxY - bbox.minY;
-  if (w <= 0 || h <= 0) return [cx, cy];
+  if (w <= 0 || h <= 0) {
+    return { point: [cx, cy], dist: -1, box: bbox };
+  }
 
   let bestX = cx;
   let bestY = cy;
@@ -607,7 +613,7 @@ function polygonLabelPointMm(poly: PaperPolygon): PaperPoint {
     ? distToPolygonBoundaryMm(cx, cy, poly)
     : -1;
 
-  const steps = 8;
+  const steps = 12;
   for (let ix = 1; ix < steps; ix++) {
     const px = bbox.minX + (w * ix) / steps;
     for (let iy = 1; iy < steps; iy++) {
@@ -622,29 +628,60 @@ function polygonLabelPointMm(poly: PaperPolygon): PaperPoint {
     }
   }
 
-  // Local refinement around best point
-  let stepX = w / (steps * 2);
-  let stepY = h / (steps * 2);
-  for (let iter = 0; iter < 3; iter++) {
-    for (const dx of [-stepX, 0, stepX]) {
-      for (const dy of [-stepY, 0, stepY]) {
-        if (dx === 0 && dy === 0) continue;
-        const px = bestX + dx;
-        const py = bestY + dy;
+  // Recursive 2-step refinement around the best interior point
+  const refine = (
+    curX: number,
+    curY: number,
+    curDist: number,
+    halfX: number,
+    halfY: number,
+    depth: number,
+  ): readonly [number, number, number] => {
+    if (depth <= 0 || (halfX <= 1e-6 && halfY <= 1e-6)) {
+      return [curX, curY, curDist];
+    }
+    let nx = curX;
+    let ny = curY;
+    let nd = curDist;
+    const subSteps = 2;
+    for (let ix = -subSteps; ix <= subSteps; ix++) {
+      const px = curX + (halfX * ix) / subSteps;
+      for (let iy = -subSteps; iy <= subSteps; iy++) {
+        if (ix === 0 && iy === 0) continue;
+        const py = curY + (halfY * iy) / subSteps;
         if (!pointInPaperPolygon(px, py, poly)) continue;
         const d = distToPolygonBoundaryMm(px, py, poly);
-        if (d > bestDist) {
-          bestDist = d;
-          bestX = px;
-          bestY = py;
+        if (d > nd) {
+          nd = d;
+          nx = px;
+          ny = py;
         }
       }
     }
-    stepX *= 0.5;
-    stepY *= 0.5;
-  }
+    return refine(nx, ny, nd, halfX * 0.5, halfY * 0.5, depth - 1);
+  };
 
-  return [bestX, bestY];
+  [bestX, bestY, bestDist] = refine(bestX, bestY, bestDist, w / steps, h / steps, 2);
+
+  return { point: [bestX, bestY], dist: bestDist, box: bbox };
+}
+
+function polygonLabelPointMm(poly: PaperPolygon): PaperPoint {
+  return polygonLabelCandidateMm(poly).point;
+}
+
+function multiPolygonLabelPointMm(polys: readonly PaperPolygon[]): {
+  readonly point: PaperPoint;
+  readonly polyBox: PaperBBox;
+} {
+  let best = polygonLabelCandidateMm(polys[0]);
+  for (let i = 1; i < polys.length; i++) {
+    const cand = polygonLabelCandidateMm(polys[i]);
+    if (cand.dist > best.dist) {
+      best = cand;
+    }
+  }
+  return { point: best.point, polyBox: best.box };
 }
 
 function propStr(val: PropertyScalar | undefined): string {
@@ -1157,13 +1194,13 @@ export function computePlacedPlanLabels(
       const key = uid
         ? `anv:${uid}`
         : `anv:${idx}:${Math.round(wb[0] * 10)}:${Math.round(wb[1] * 10)}`;
-      const [lx, ly] = polygonLabelPointMm(polys[0]);
+      const best = multiPolygonLabelPointMm(polys);
       anvLabelQueue.push({
         key,
-        x: lx,
-        y: ly,
+        x: best.point[0],
+        y: best.point[1],
         text: labelTxt,
-        polyBox: paperPolyBBox(polys[0]),
+        polyBox: best.polyBox,
       });
     }
   });
@@ -1190,12 +1227,12 @@ export function computePlacedPlanLabels(
       if (existing) {
         existing.tokens.add(subBet);
       } else {
-        const [lx, ly] = polygonLabelPointMm(polys[0]);
+        const best = multiPolygonLabelPointMm(polys);
         egLabelBuckets.set(bucketKey, {
-          x: lx,
-          y: ly,
+          x: best.point[0],
+          y: best.point[1],
           tokens: new Set([subBet]),
-          polyBox: paperPolyBBox(polys[0]),
+          polyBox: best.polyBox,
         });
       }
     }

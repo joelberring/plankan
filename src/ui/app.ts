@@ -10,6 +10,7 @@ import {
   type Kommun,
   build3dEnvelope,
   createDefaultStudioDocument,
+  createPlanTemplateProject,
   DEFAULT_EXISTING_BUILDING_HEIGHT_M,
   DEFAULT_STUDIO_STYLE_ID,
   defaultStudioCaptionTitle,
@@ -19,6 +20,7 @@ import {
   gpkgLayersToEngineLayers,
   listIllustrationStyles,
   parseStudioDocument,
+  PLAN_TEMPLATES,
   PlanarGraph,
   SOL_DATE_PRESETS,
   SOL_DEFAULT_HOURS,
@@ -29,6 +31,7 @@ import {
   type PageOrientation,
   type PlanLayersMap,
   type PlanMetadata,
+  type PlanTemplateId,
   type PropertyScalar,
   type SectionLineDef,
   type SheetDisplayOptions,
@@ -62,10 +65,12 @@ import {
   clearCadUnderlaysCache,
   clearPlanDraft,
   createDefaultExtraLayerToggles,
+  decodeDraftSourceDocxBytes,
   loadCadUnderlaysCache,
   loadGrundkartaCache,
   loadPlanDraft,
   loadSolstudieOverrides,
+  sanitizePlanbeskrivningDraft,
   saveCadUnderlaysCache,
   saveGrundkartaCache,
   savePlanDraft,
@@ -125,9 +130,14 @@ import {
   buildGrundkartaItemsForSheet,
   buildPlanProjectForSheet,
   renderStep4Blad,
+  type SolstudieMode,
   type Step4TabId,
 } from './steps/step4Blad';
-import { buildDeliveryZipBytes, renderStep5Leverera } from './steps/step5Leverera';
+import {
+  buildDeliveryZipBytes,
+  renderStep5Leverera,
+  type PlanbeskrivningUiState,
+} from './steps/step5Leverera';
 import { DrawController } from './tools/drawController';
 import { installGlobalTooltip, setElementTooltip, type TooltipController } from './tooltip';
 import {
@@ -211,6 +221,9 @@ export interface AppState {
   solstudieDates: string[];
   solstudieHours: Array<number | string>;
   solstudieOverrides: SolstudieOverridesRecord;
+  solstudieMode: SolstudieMode;
+  solstudieSunHoursDate: string;
+  planbeskrivningState: PlanbeskrivningUiState | null;
   planDoc: GpkgDocument | null;
   planFileName: string | null;
   planMetadata: PlanMetadata;
@@ -361,6 +374,9 @@ interface TaraAppSnapshot {
   readonly extraLayerToggles: ExtraLayerToggles;
   readonly activeLegendItemId: string | null;
   readonly labelPositions: LabelPositionOverrides;
+  readonly solstudieMode: SolstudieMode;
+  readonly solstudieSunHoursDate: string;
+  readonly planbeskrivningState: PlanbeskrivningUiState | null;
   readonly pendingDraft: PlanDraftRecord | null;
   readonly feedback: { kind: 'ok' | 'err'; message: string; step?: StepId } | null;
 }
@@ -424,6 +440,9 @@ export class PlanverktygetApp {
         buildingHeightById: {},
         demolishedBuildingIds: [],
       },
+      solstudieMode: 'matrix',
+      solstudieSunHoursDate: '2027-06-21',
+      planbeskrivningState: null,
       planDoc: null,
       planFileName: null,
       planMetadata: createDefaultPlanMetadata('EPSG:3011'),
@@ -615,6 +634,23 @@ export class PlanverktygetApp {
         ? parseStudioDocument(JSON.stringify(draft.illustrationStudio))
         : createDefaultStudioDocument(this.state.planMetadata.plannamn);
       this.state.illustrationStyleId = this.state.illustrationStudio.studioStyleId;
+      this.state.solstudieMode =
+        draft.solstudieMode === 'sunhours' ? 'sunhours' : 'matrix';
+      this.state.solstudieSunHoursDate =
+        typeof draft.solstudieSunHoursDate === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(draft.solstudieSunHoursDate)
+          ? draft.solstudieSunHoursDate
+          : '2027-06-21';
+      const sanitizedPb = sanitizePlanbeskrivningDraft(draft.planbeskrivningState ?? null);
+      this.state.planbeskrivningState = sanitizedPb
+        ? {
+            sections: sanitizedPb.sections,
+            sourceDocxBytes: decodeDraftSourceDocxBytes(sanitizedPb.sourceDocxBytes),
+            sourceFileName: sanitizedPb.sourceFileName,
+            readinessReport: sanitizedPb.readinessReport,
+            docMeta: sanitizedPb.docMeta ?? null,
+          }
+        : null;
       this.autosaveFileHandle = null;
       this.state.legendBrowserUi = createDefaultLegendBrowserUiState();
 
@@ -812,6 +848,17 @@ export class PlanverktygetApp {
       sectionLines: this.state.sectionLines,
       activeSectionId: this.state.activeSectionId,
       illustrationStudio: this.state.illustrationStudio,
+      solstudieMode: this.state.solstudieMode,
+      solstudieSunHoursDate: this.state.solstudieSunHoursDate,
+      planbeskrivningState: this.state.planbeskrivningState
+        ? sanitizePlanbeskrivningDraft({
+            sections: this.state.planbeskrivningState.sections,
+            sourceDocxBytes: this.state.planbeskrivningState.sourceDocxBytes,
+            sourceFileName: this.state.planbeskrivningState.sourceFileName,
+            readinessReport: this.state.planbeskrivningState.readinessReport,
+            docMeta: this.state.planbeskrivningState.docMeta ?? null,
+          })
+        : null,
     };
   }
 
@@ -1058,6 +1105,10 @@ export class PlanverktygetApp {
       solstudieDates: this.state.solstudieDates,
       solstudieHours: this.state.solstudieHours,
       solstudieOverrides: this.state.solstudieOverrides,
+      sectionLines: this.state.sectionLines,
+      activeSectionId: this.state.activeSectionId,
+      illustrationStudio: this.state.illustrationStudio,
+      planbeskrivningState: this.state.planbeskrivningState,
       feedback: this.state.feedback,
     });
     return res.zipBytes;
@@ -1424,11 +1475,13 @@ export class PlanverktygetApp {
     this.state.planLegend = [];
     this.state.extraLayerToggles = createDefaultExtraLayerToggles();
     this.state.legendBrowserUi = createDefaultLegendBrowserUiState();
-    this.state.extraLayerToggles = createDefaultExtraLayerToggles();
     this.state.activeLegendItemId = null;
     this.state.labelPositions = {};
     this.state.sectionLines = [];
     this.state.activeSectionId = null;
+    this.state.planbeskrivningState = null;
+    this.state.solstudieMode = 'matrix';
+    this.state.solstudieSunHoursDate = '2027-06-21';
     this.state.illustrationStudio = createDefaultStudioDocument(meta.plannamn);
     this.state.illustrationStyleId = this.state.illustrationStudio.studioStyleId;
     this.autosaveFileHandle = null;
@@ -1439,6 +1492,86 @@ export class PlanverktygetApp {
       kind: 'ok',
       message: 'Ny tom detaljplan skapad. Välj bestämmelser till teckenförklaringen och klicka sedan «Rita på kartan».',
       step: 2,
+    };
+    this.scheduleDraftSave();
+    this.render();
+  }
+
+  private createNewPlanFromTemplate(choice: {
+    readonly templateId: PlanTemplateId;
+    readonly kommun: Kommun;
+    readonly crs: string;
+    readonly profileId: string;
+    readonly plannamn: string;
+  }): void {
+    if (choice.templateId === 'tom') {
+      this.createNewEmptyPlan(choice);
+      return;
+    }
+
+    const catalog = BoverketCatalog.load();
+    const plannamn = choice.plannamn.trim() || 'Ny detaljplan';
+    const project = createPlanTemplateProject(choice.templateId, {
+      crs: choice.crs,
+      plannamn,
+      kommunkod: choice.kommun.kod,
+      kommun: choice.kommun.namn,
+      katalog: catalog,
+      genomforandetidAr: 10,
+    });
+
+    this.state.crs = project.crs;
+    this.state.sheetConfig = { ...this.state.sheetConfig, profileId: choice.profileId };
+    this.state.planMetadata = project.metadata ?? {
+      ...createDefaultPlanMetadata(project.crs),
+      kommunkod: choice.kommun.kod,
+      kommunnamn: choice.kommun.namn,
+      plannamn,
+    };
+
+    const emptyDoc = createEmptyPlanGpkg(project.crs);
+    this.state.planDoc = syncEngineLayersToGpkgDoc(emptyDoc, project.layers, project.crs);
+    this.state.planFileName = `${choice.templateId}.gpkg`;
+    this.state.focusedIssue = null;
+    this.state.planLegend = derivePlanLegendFromLayers(project.layers, catalog);
+    this.state.extraLayerToggles = createDefaultExtraLayerToggles();
+    this.state.legendBrowserUi = createDefaultLegendBrowserUiState();
+    this.state.activeLegendItemId = null;
+    this.state.labelPositions = {};
+    this.state.sectionLines = [];
+    this.state.activeSectionId = null;
+    this.state.planbeskrivningState = null;
+    this.state.solstudieMode = 'matrix';
+    this.state.solstudieSunHoursDate = '2027-06-21';
+    this.state.illustrationStudio = createDefaultStudioDocument(this.state.planMetadata.plannamn);
+    this.state.illustrationStyleId = this.state.illustrationStudio.studioStyleId;
+    this.autosaveFileHandle = null;
+
+    const graph = PlanarGraph.buildFromPlanProject(project);
+    this.cadController = new DrawController(graph, this.collectGrundkartaFeatures());
+
+    const bounds = computePlanBounds(project.layers);
+    if (bounds) {
+      const cx = 0.5 * (bounds[0] + bounds[2]);
+      const cy = 0.5 * (bounds[1] + bounds[3]);
+      this.state.viewCenter = { e: cx, n: cy };
+      this.state.viewOrigin = { e: cx, n: cy };
+      this.state.cursorCoord = { n: cy, e: cx };
+      this.state.scaleDenominator = chooseMapFitScale(
+        Math.max(40, bounds[2] - bounds[0]),
+        Math.max(40, bounds[3] - bounds[1]),
+        220,
+        150,
+      );
+    }
+
+    this.state.pendingDraft = null;
+    this.state.activeStep = 3;
+    const tplMeta = PLAN_TEMPLATES.find((t) => t.id === choice.templateId);
+    this.state.feedback = {
+      kind: 'ok',
+      message: `Planmall «${tplMeta?.label ?? choice.templateId}» skapad (${this.state.planLegend.length} bestämmelser). Redo att rita, granska eller exportera.`,
+      step: 3,
     };
     this.scheduleDraftSave();
     this.render();
@@ -1890,6 +2023,7 @@ export class PlanverktygetApp {
 
     let crsSel: HTMLSelectElement | null = null;
     let nameInp: HTMLInputElement | null = null;
+    let selectedTemplateId: PlanTemplateId = 'tom';
     if (isNew) {
       nameInp = document.createElement('input');
       nameInp.type = 'text';
@@ -1912,6 +2046,56 @@ export class PlanverktygetApp {
         crsSel.appendChild(opt);
       }
       body.appendChild(field('Koordinatsystem', crsSel, 'pv-new-plan-crs'));
+
+      const tplWrap = document.createElement('div');
+      tplWrap.className = 'pv-field';
+      const tplLbl = document.createElement('label');
+      tplLbl.textContent = I18N_SV.step1.templateLabel;
+
+      const tplGrid = document.createElement('div');
+      tplGrid.className = 'pv-template-grid';
+      tplGrid.setAttribute('role', 'radiogroup');
+      tplGrid.setAttribute('aria-label', I18N_SV.step1.templatesHeading);
+      tplGrid.setAttribute('data-testid', 'new-plan-template-grid');
+
+      const tplButtons: Array<{ id: PlanTemplateId; btn: HTMLButtonElement }> = [];
+      const syncTemplateSelection = (): void => {
+        for (const entry of tplButtons) {
+          const active = entry.id === selectedTemplateId;
+          entry.btn.className = active ? 'pv-template-card is-selected' : 'pv-template-card';
+          entry.btn.setAttribute('aria-checked', String(active));
+        }
+      };
+
+      for (const tpl of PLAN_TEMPLATES) {
+        const cardBtn = document.createElement('button');
+        cardBtn.type = 'button';
+        cardBtn.className =
+          tpl.id === selectedTemplateId ? 'pv-template-card is-selected' : 'pv-template-card';
+        cardBtn.setAttribute('role', 'radio');
+        cardBtn.setAttribute('aria-checked', String(tpl.id === selectedTemplateId));
+        cardBtn.setAttribute('data-testid', `new-plan-template-${tpl.id}`);
+
+        const cardTitle = document.createElement('span');
+        cardTitle.className = 'pv-template-card-title';
+        cardTitle.textContent = tpl.label;
+
+        const cardDesc = document.createElement('span');
+        cardDesc.className = 'pv-template-card-desc';
+        cardDesc.textContent = tpl.description;
+
+        cardBtn.append(cardTitle, cardDesc);
+        cardBtn.addEventListener('click', () => {
+          selectedTemplateId = tpl.id;
+          syncTemplateSelection();
+        });
+
+        tplButtons.push({ id: tpl.id, btn: cardBtn });
+        tplGrid.appendChild(cardBtn);
+      }
+
+      tplWrap.append(tplLbl, tplGrid);
+      body.appendChild(tplWrap);
     }
 
     const profileSel = document.createElement('select');
@@ -1954,7 +2138,8 @@ export class PlanverktygetApp {
       this.state.kommunDialog = null;
       if (isNew && crsSel) {
         if (!crsSel.value) return;
-        this.createNewEmptyPlan({
+        this.createNewPlanFromTemplate({
+          templateId: selectedTemplateId,
           kommun,
           crs: crsSel.value,
           profileId: profileSel.value,
@@ -2134,6 +2319,9 @@ export class PlanverktygetApp {
       extraLayerToggles: { ...this.state.extraLayerToggles },
       activeLegendItemId: this.state.activeLegendItemId,
       labelPositions: { ...this.state.labelPositions },
+      solstudieMode: this.state.solstudieMode,
+      solstudieSunHoursDate: this.state.solstudieSunHoursDate,
+      planbeskrivningState: this.state.planbeskrivningState,
       pendingDraft: this.state.pendingDraft,
       feedback: this.state.feedback ? { ...this.state.feedback } : null,
     };
@@ -2170,6 +2358,9 @@ export class PlanverktygetApp {
     this.state.extraLayerToggles = createDefaultExtraLayerToggles();
     this.state.activeLegendItemId = null;
     this.state.labelPositions = {};
+    this.state.solstudieMode = 'matrix';
+    this.state.solstudieSunHoursDate = '2027-06-21';
+    this.state.planbeskrivningState = null;
     this.state.focusedIssue = null;
     this.state.pendingDraft = null;
     this.state.viewCenter = { ...TARA_VIEW_CENTER };
@@ -2297,6 +2488,9 @@ export class PlanverktygetApp {
       this.state.extraLayerToggles = { ...snap.extraLayerToggles };
       this.state.activeLegendItemId = snap.activeLegendItemId;
       this.state.labelPositions = snap.labelPositions;
+      this.state.solstudieMode = snap.solstudieMode;
+      this.state.solstudieSunHoursDate = snap.solstudieSunHoursDate;
+      this.state.planbeskrivningState = snap.planbeskrivningState;
       this.state.pendingDraft = snap.pendingDraft;
       this.state.feedback = snap.feedback;
       this.gkSnapDirty = false;
@@ -2445,6 +2639,7 @@ export class PlanverktygetApp {
           viewOrigin: this.state.viewOrigin,
           scaleDenominator: this.state.scaleDenominator,
           crs: this.state.crs,
+          catalog: BoverketCatalog.load(),
           profileId: this.state.sheetConfig.profileId,
           autoFitGrundkarta: this.pendingAutoFitGrundkarta,
           isDetailCollapsed: this.state.isUnderlagDetailCollapsed,
@@ -2489,6 +2684,9 @@ export class PlanverktygetApp {
             this.state.labelPositions = {};
             this.state.sectionLines = [];
             this.state.activeSectionId = null;
+            this.state.planbeskrivningState = null;
+            this.state.solstudieMode = 'matrix';
+            this.state.solstudieSunHoursDate = '2027-06-21';
             this.state.illustrationStudio = createDefaultStudioDocument(
               this.state.planMetadata.plannamn,
             );
@@ -2832,7 +3030,9 @@ export class PlanverktygetApp {
         {
           planLayers,
           grundkartaLayers: gkItems,
+          grundkartaDoc: this.state.grundkartaDoc,
           planFileName: this.state.planFileName,
+          planMetadata: this.state.planMetadata,
           crs: this.state.crs,
           profileId: this.state.sheetConfig.profileId,
           viewCenter: this.state.viewCenter,
@@ -2840,6 +3040,8 @@ export class PlanverktygetApp {
           scaleDenominator: this.state.scaleDenominator,
           focusedIssue: this.state.focusedIssue,
           labelPositions: this.state.labelPositions,
+          collapsedPanelSections: this.state.collapsedPanelSections,
+          feedback: this.feedbackForStep(4),
         },
         {
           onFocusIssue: (issue) => {
@@ -2860,6 +3062,41 @@ export class PlanverktygetApp {
             this.render();
           },
           onRevalidate: () => {
+            this.render();
+          },
+          onFeedback: (feedback) => {
+            this.state.feedback = feedback ? { ...feedback, step: 4 } : null;
+          },
+          onApplyRepairedProject: (project, result) => {
+            this.cadController.recordMutation('Auto-laga topologi', () => {
+              const rebuilt = PlanarGraph.buildFromPlanProject(project);
+              this.cadController.graph.restoreSnapshot(rebuilt.snapshot());
+              return true;
+            });
+            this.cadController.setSelection(null);
+            this.state.focusedIssue = null;
+            this.state.planDoc = syncEngineLayersToGpkgDoc(
+              this.state.planDoc,
+              project.layers,
+              this.state.crs,
+            );
+            const derived = derivePlanLegendFromLayers(project.layers, BoverketCatalog.load());
+            const existingSigs = new Set(this.state.planLegend.map((i) => legendSignature(i)));
+            const newlyAdded = derived.filter((item) => !existingSigs.has(legendSignature(item)));
+            if (newlyAdded.length > 0) {
+              this.state.planLegend = [...this.state.planLegend, ...newlyAdded];
+            }
+            const totalChanges =
+              result.snappedNodes +
+              result.clippedOverlaps +
+              result.filledGaps +
+              result.removedSlivers;
+            const summaryMsg =
+              totalChanges > 0
+                ? `${I18N_SV.step3.autoRepairSuccessPrefix}${result.snappedNodes} snappade noder, ${result.clippedOverlaps} klippta överlapp, ${result.filledGaps} fyllda luckor, ${result.removedSlivers} borttagna rester.`
+                : I18N_SV.step3.autoRepairNoChanges;
+            this.state.feedback = { kind: 'ok', message: summaryMsg, step: 4 };
+            this.scheduleDraftSave();
             this.render();
           },
         },
@@ -2888,6 +3125,8 @@ export class PlanverktygetApp {
           solstudieDates: this.state.solstudieDates,
           solstudieHours: this.state.solstudieHours,
           solstudieOverrides: this.state.solstudieOverrides,
+          solstudieMode: this.state.solstudieMode,
+          solstudieSunHoursDate: this.state.solstudieSunHoursDate,
           sectionLines: this.state.sectionLines,
           activeSectionId: this.state.activeSectionId,
         },
@@ -2952,6 +3191,14 @@ export class PlanverktygetApp {
             };
             void saveSolstudieOverrides(this.state.solstudieOverrides).catch(() => {});
           },
+          onSolstudieModeChanged: (mode) => {
+            this.state.solstudieMode = mode;
+            this.scheduleDraftSave();
+          },
+          onSolstudieSunHoursDateChanged: (dateIso) => {
+            this.state.solstudieSunHoursDate = dateIso;
+            this.scheduleDraftSave();
+          },
         },
       );
     } else if (this.state.activeStep === 6) {
@@ -2969,11 +3216,15 @@ export class PlanverktygetApp {
           sheetConfig: this.state.sheetConfig,
           displayOptions: this.state.sheetDisplayOptions,
           illustrationStyleId: this.legacyIllustrationStyleId(),
+          illustrationStudio: this.state.illustrationStudio,
           volumeStyleId: this.state.volumeStyleId,
           solstudieDates: this.state.solstudieDates,
           solstudieHours: this.state.solstudieHours,
           solstudieOverrides: this.state.solstudieOverrides,
           labelPositions: this.state.labelPositions,
+          sectionLines: this.state.sectionLines,
+          activeSectionId: this.state.activeSectionId,
+          planbeskrivningState: this.state.planbeskrivningState,
           feedback: this.feedbackForStep(6),
         },
         {
@@ -2989,6 +3240,10 @@ export class PlanverktygetApp {
             this.state.planFileName = fileName;
             this.updateStatusSaved(formatTimeHHMM(new Date()));
             void savePlanDraft(this.buildDraftRecord(savedBytes, fileName));
+          },
+          onPlanbeskrivningChanged: (next) => {
+            this.state.planbeskrivningState = next;
+            this.scheduleDraftSave();
           },
         },
       );

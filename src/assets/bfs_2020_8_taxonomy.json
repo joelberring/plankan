@@ -1,0 +1,1315 @@
+{
+  "version": "BFS 2020:8",
+  "title": "Boverkets föreskrifter och allmänna råd om planbeskrivning",
+  "kalla": "Källa: Boverket, Planbestämmelsekatalogen",
+  "themes": [
+    {
+      "id": "detaljplanens_syfte",
+      "namn": "Detaljplanens syfte",
+      "kod": "BFS2020_8_T1",
+      "ordning": 1,
+      "obligatorisk": true,
+      "lagstod": "PBL 4 kap. 33 §, BFS 2020:8 2 kap.",
+      "beskrivning": "Redovisning av syftet med detaljplanen och vad planen ska möjliggöra.",
+      "rubrikmonster": [
+        "^(?:\\d+\\.?\\s*)?(?:detalj)?planens\\s+syfte\\b",
+        "^(?:\\d+\\.?\\s*)?syfte(?:\\s+och\\s+bakgrund)?$",
+        "\\bsyfte\\b"
+      ],
+      "nyckelord": [
+        "syfte",
+        "syftar till",
+        "huvudsyfte",
+        "ändamål",
+        "möjliggöra"
+      ],
+      "groups": [
+        {
+          "id": "syfte",
+          "namn": "Syfte",
+          "kod": "BFS2020_8_T1_G1",
+          "beskrivning": "Detaljplanens övergripande syfte och mål.",
+          "rubrikmonster": [
+            "^(?:\\d+\\.?\\s*)?(?:detalj)?planens\\s+syfte\\b",
+            "^(?:\\d+\\.?\\s*)?syfte\\b"
+          ],
+          "nyckelord": [
+            "syfte",
+            "syftar till",
+            "huvudsyfte",
+            "möjliggöra",
+            "ändamål"
+          ],
+          "subgroups": []
+        }
+      ]
+    },
+    {
+      "id": "beskrivning_av_detaljplanen",
+      "namn": "Beskrivning av detaljplanen",
+      "kod": "BFS2020_8_T2",
+      "ordning": 2,
+      "obligatorisk": true,
+      "lagstod": "PBL 4 kap. 33 §, BFS 2020:8 2 kap.",
+      "beskrivning": "Beskrivning av detaljplanens innehåll, omfattning, genomförandetid och utformning.",
+      "rubrikmonster": [
+        "beskrivning\\s+av\\s+(?:detalj)?planen",
+        "planförslag(?:et)?",
+        "bebyggelseförslag",
+        "markanvändning"
+      ],
+      "nyckelord": [
+        "detaljplan",
+        "planförslag",
+        "planområde",
+        "markanvändning",
+        "bebyggelse",
+        "utformning"
+      ],
+      "groups": [
+        {
+          "id": "hela_detaljplan",
+          "namn": "Hela detaljplan",
+          "kod": "BFS2020_8_T2_G1",
+          "beskrivning": "Övergripande beskrivning som gäller hela detaljplanen, läge och areal.",
+          "rubrikmonster": [
+            "hela\\s+(?:detalj)?plan(?:en)?",
+            "planområdets\\s+läge",
+            "översiktlig\\s+beskrivning",
+            "beskrivning\\s+av\\s+detaljplanen$"
+          ],
+          "nyckelord": [
+            "hela detaljplanen",
+            "planområdet",
+            "belägenhet",
+            "areal",
+            "hektar",
+            "översikt"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "genomforandetid",
+          "namn": "Genomförandetid",
+          "kod": "BFS2020_8_T2_G2",
+          "beskrivning": "Uppgift om detaljplanens genomförandetid (5–15 år enligt PBL 4 kap. 21 §).",
+          "rubrikmonster": [
+            "genomförandetid",
+            "planens\\s+genomförandetid"
+          ],
+          "nyckelord": [
+            "genomförandetid",
+            "genomförandetiden",
+            "laga kraft",
+            "5 år",
+            "10 år",
+            "15 år"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "allman_plats",
+          "namn": "Allmän plats",
+          "kod": "BFS2020_8_T2_G3",
+          "beskrivning": "Beskrivning av allmänna platser såsom gata, park, torg och natur samt huvudmannaskap.",
+          "rubrikmonster": [
+            "allmän(?:na)?\\s+plats(?:er)?",
+            "gator?\\s+och\\s+park(?:er)?",
+            "gata\\s+och\\s+natur"
+          ],
+          "nyckelord": [
+            "allmän plats",
+            "GATA",
+            "PARK",
+            "NATUR",
+            "TORG",
+            "lokalgata",
+            "parkmark"
+          ],
+          "subgroups": [
+            {
+              "id": "huvudmannaskap",
+              "namn": "Huvudmannaskap",
+              "kod": "BFS2020_8_T2_G3_S1",
+              "beskrivning": "Huvudmannaskap för allmän plats (kommunalt eller enskilt).",
+              "rubrikmonster": [
+                "huvudmannaskap.*allmän",
+                "allmän.*huvudmannaskap",
+                "^huvudmannaskap$"
+              ],
+              "nyckelord": [
+                "huvudmannaskap",
+                "huvudman",
+                "kommunalt huvudmannaskap",
+                "enskilt huvudmannaskap",
+                "allmän plats"
+              ]
+            },
+            {
+              "id": "anvandning_och_utformning",
+              "namn": "Användning och utformning",
+              "kod": "BFS2020_8_T2_G3_S2",
+              "beskrivning": "Utformning och användning av gata, park, torg och naturmark.",
+              "rubrikmonster": [
+                "användning\\s+och\\s+utformning.*allmän",
+                "utformning\\s+av\\s+allmän"
+              ],
+              "nyckelord": [
+                "utformning",
+                "gaturum",
+                "trottoar",
+                "plantering",
+                "lekplats",
+                "grönstråk",
+                "dagvattenstråk"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "kvartersmark",
+          "namn": "Kvartersmark",
+          "kod": "BFS2020_8_T2_G4",
+          "beskrivning": "Beskrivning av kvartersmark, bostäder, centrum, handel och bebyggelsens utformning.",
+          "rubrikmonster": [
+            "kvartersmark",
+            "ny\\s+bebyggelse",
+            "bebyggelse\\s+och\\s+gestaltning",
+            "bostäder\\s+och\\s+centrum"
+          ],
+          "nyckelord": [
+            "kvartersmark",
+            "bostäder",
+            "centrumverksamhet",
+            "byggrätt",
+            "kvarter",
+            "gestaltning",
+            "våningar"
+          ],
+          "subgroups": [
+            {
+              "id": "huvudmannaskap",
+              "namn": "Huvudmannaskap",
+              "kod": "BFS2020_8_T2_G4_S1",
+              "beskrivning": "Ansvar och rådighet inom kvartersmark.",
+              "rubrikmonster": [
+                "huvudmannaskap.*kvartersmark",
+                "kvartersmark.*huvudmannaskap"
+              ],
+              "nyckelord": [
+                "huvudmannaskap",
+                "kvartersmark",
+                "fastighetsägare"
+              ]
+            },
+            {
+              "id": "bebyggelse_och_utformning",
+              "namn": "Bebyggelse och utformning",
+              "kod": "BFS2020_8_T2_G4_S2",
+              "beskrivning": "Bebyggelsens placering, höjd, takform, fasadmaterial och friytor.",
+              "rubrikmonster": [
+                "bebyggelse\\s+och\\s+utformning",
+                "gestaltning\\s+och\\s+utformning",
+                "arkitektur\\s+och\\s+utformning"
+              ],
+              "nyckelord": [
+                "bebyggelse",
+                "utformning",
+                "nockhöjd",
+                "totalhöjd",
+                "takvinkel",
+                "sadeltag",
+                "sadeltak",
+                "fasad",
+                "gård",
+                "komplementbyggnad"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "vattenomrade",
+          "namn": "Vattenområde",
+          "kod": "BFS2020_8_T2_G5",
+          "beskrivning": "Beskrivning av vattenområden och bryggor eller hamnanläggningar.",
+          "rubrikmonster": [
+            "vattenområde"
+          ],
+          "nyckelord": [
+            "vattenområde",
+            "öppet vatten",
+            "småbåtshamn",
+            "brygga"
+          ],
+          "subgroups": [
+            {
+              "id": "huvudmannaskap",
+              "namn": "Huvudmannaskap",
+              "kod": "BFS2020_8_T2_G5_S1",
+              "beskrivning": "Huvudmannaskap för vattenområde.",
+              "rubrikmonster": [
+                "huvudmannaskap.*vatten",
+                "vatten.*huvudmannaskap"
+              ],
+              "nyckelord": [
+                "huvudmannaskap",
+                "vattenområde"
+              ]
+            },
+            {
+              "id": "anvandning",
+              "namn": "Användning",
+              "kod": "BFS2020_8_T2_G5_S2",
+              "beskrivning": "Användning av vattenområde.",
+              "rubrikmonster": [
+                "användning.*vatten"
+              ],
+              "nyckelord": [
+                "vattenområde",
+                "vattenanvändning"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "befintligt",
+          "namn": "Befintligt",
+          "kod": "BFS2020_8_T2_G6",
+          "beskrivning": "Beskrivning av befintlig bebyggelse, vegetation, markförhållanden och nuläge.",
+          "rubrikmonster": [
+            "befintlig(?:a|t)?(?:\\s+förhållanden|\\s+bebyggelse|\\s+situation)?",
+            "nuläge(?:sbeskrivning)?"
+          ],
+          "nyckelord": [
+            "befintlig",
+            "befintliga",
+            "nuläge",
+            "idag",
+            "nuvarande",
+            "angränsande fastigheter"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "varfor_andring_valts",
+          "namn": "Varför ändring av detaljplan valts",
+          "kod": "BFS2020_8_T2_G7",
+          "beskrivning": "Skäl för att ändra befintlig detaljplan istället för att upprätta ny.",
+          "rubrikmonster": [
+            "varför\\s+ändring\\s+av\\s+detaljplan",
+            "skäl\\s+för\\s+ändring\\s+av\\s+detaljplan"
+          ],
+          "nyckelord": [
+            "ändring av detaljplan",
+            "gällande detaljplan",
+            "tillägg",
+            "ändring valts"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "arendeinformation",
+          "namn": "Ärendeinformation",
+          "kod": "BFS2020_8_T2_G8",
+          "beskrivning": "Uppgifter om handläggning, diarienummer, aktbeteckning, planprocess och tidplan.",
+          "rubrikmonster": [
+            "ärendeinformation",
+            "administrativa\\s+uppgifter",
+            "handlingar\\s+och\\s+process",
+            "planprocess(?:en)?"
+          ],
+          "nyckelord": [
+            "diarienummer",
+            "aktbeteckning",
+            "planprocess",
+            "samråd",
+            "granskning",
+            "antagande",
+            "handläggning",
+            "planförfarande"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "annat",
+          "namn": "Annat",
+          "kod": "BFS2020_8_T2_G9",
+          "beskrivning": "Övrig beskrivning av detaljplanen.",
+          "rubrikmonster": [
+            "övrig\\s+beskrivning\\s+av\\s+detaljplanen"
+          ],
+          "nyckelord": [
+            "övrigt",
+            "detaljplanen i övrigt"
+          ],
+          "subgroups": []
+        }
+      ]
+    },
+    {
+      "id": "motiv_till_reglering",
+      "namn": "Motiv till detaljplanens reglering",
+      "kod": "BFS2020_8_T3",
+      "ordning": 3,
+      "obligatorisk": true,
+      "lagstod": "PBL 4 kap. 33 §, BFS 2020:8 2 kap.",
+      "beskrivning": "Motiv och skäl för detaljplanens användnings-, egenskaps- och administrativa bestämmelser.",
+      "rubrikmonster": [
+        "motiv\\s+till\\s+(?:detaljplanens\\s+)?reglering",
+        "motiv\\s+till\\s+planbestämmelser",
+        "planbestämmelser\\s+och\\s+motiv",
+        "skäl\\s+för\\s+reglering"
+      ],
+      "nyckelord": [
+        "motiv",
+        "reglering",
+        "planbestämmelse",
+        "bestämmelse",
+        "motiveras",
+        "regleras"
+      ],
+      "groups": [
+        {
+          "id": "motiv_till_reglering",
+          "namn": "Motiv till reglering",
+          "kod": "BFS2020_8_T3_G1",
+          "beskrivning": "Motivering till enskilda planbestämmelser på plankartan.",
+          "rubrikmonster": [
+            "motiv\\s+till\\s+(?:detaljplanens\\s+)?reglering",
+            "motiv\\s+till\\s+bestämmelser"
+          ],
+          "nyckelord": [
+            "motiv",
+            "reglering",
+            "motiveras",
+            "planbestämmelse",
+            "säkerställa"
+          ],
+          "subgroups": [
+            {
+              "id": "anvandningsbestammelser",
+              "namn": "Användningsbestämmelser",
+              "kod": "BFS2020_8_T3_G1_S1",
+              "beskrivning": "Motiv till användningsbestämmelser (t.ex. B, C, GATA, PARK, NATUR).",
+              "rubrikmonster": [
+                "motiv.*användningsbestämmelser",
+                "^användningsbestämmelser$"
+              ],
+              "nyckelord": [
+                "användningsbestämmelse",
+                "användningsbestämmelser",
+                "primär användning",
+                "kvartersmark",
+                "allmän plats"
+              ]
+            },
+            {
+              "id": "egenskapsbestammelser",
+              "namn": "Egenskapsbestämmelser",
+              "kod": "BFS2020_8_T3_G1_S2",
+              "beskrivning": "Motiv till egenskapsbestämmelser (t.ex. e₁, h₁, f₁, prickmark, korsmark, utfartsförbud, höjdsättning).",
+              "rubrikmonster": [
+                "motiv.*egenskapsbestämmelser",
+                "^egenskapsbestämmelser$"
+              ],
+              "nyckelord": [
+                "egenskapsbestämmelse",
+                "egenskapsbestämmelser",
+                "prickmark",
+                "korsmark",
+                "utfartsförbud",
+                "byggnadsarea",
+                "nockhöjd",
+                "totalhöjd",
+                "utformning",
+                "höjdsättning",
+                "RH 2000"
+              ]
+            },
+            {
+              "id": "administrativa_bestammelser",
+              "namn": "Administrativa bestämmelser",
+              "kod": "BFS2020_8_T3_G1_S3",
+              "beskrivning": "Motiv till administrativa bestämmelser (t.ex. utökad lovplikt a₁, villkor för startbesked).",
+              "rubrikmonster": [
+                "motiv.*administrativa\\s+bestämmelser",
+                "^administrativa\\s+bestämmelser$"
+              ],
+              "nyckelord": [
+                "administrativ bestämmelse",
+                "administrativa bestämmelser",
+                "lovplikt",
+                "bygglov",
+                "a₁"
+              ]
+            },
+            {
+              "id": "allmant_motiv",
+              "namn": "Allmänt motiv",
+              "kod": "BFS2020_8_T3_G1_S4",
+              "beskrivning": "Allmänna motiv till planens regleringsgrad och utformning.",
+              "rubrikmonster": [
+                "allmän(?:t|na)?\\s+motiv"
+              ],
+              "nyckelord": [
+                "allmänt motiv",
+                "regleringsgrad",
+                "proportionerlig"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "genomforandefragor",
+      "namn": "Genomförandefrågor",
+      "kod": "BFS2020_8_T4",
+      "ordning": 4,
+      "obligatorisk": true,
+      "lagstod": "PBL 4 kap. 33 §, BFS 2020:8 2 kap.",
+      "beskrivning": "Organisatoriska, fastighetsrättsliga, tekniska och ekonomiska genomförandefrågor.",
+      "rubrikmonster": [
+        "genomförandefrågor",
+        "planens\\s+genomförande",
+        "^genomförande$"
+      ],
+      "nyckelord": [
+        "genomförande",
+        "fastighetsbildning",
+        "exploatör",
+        "exploateringsavtal",
+        "planavgift",
+        "inlösen",
+        "ledningsrätt"
+      ],
+      "groups": [
+        {
+          "id": "mark_och_utrymmesforvarv",
+          "namn": "Mark- och utrymmesförvärv",
+          "kod": "BFS2020_8_T4_G1",
+          "beskrivning": "Markförvärv, skyldighet eller rätt till inlösen samt markavstående.",
+          "rubrikmonster": [
+            "mark-?\\s*och\\s+utrymmesförvärv",
+            "markförvärv"
+          ],
+          "nyckelord": [
+            "markförvärv",
+            "utrymmesförvärv",
+            "inlösen",
+            "marköverföring",
+            "markavstående"
+          ],
+          "subgroups": [
+            {
+              "id": "skyldighet_inloesen",
+              "namn": "Skyldighet till inlösen",
+              "kod": "BFS2020_8_T4_G1_S1",
+              "beskrivning": "Kommunens skyldighet att lösa in mark för allmän plats.",
+              "rubrikmonster": [
+                "skyldighet.*inlösen"
+              ],
+              "nyckelord": [
+                "skyldighet till inlösen",
+                "inlösenskyldighet",
+                "PBL 14 kap"
+              ]
+            },
+            {
+              "id": "ratt_till_inloesen",
+              "namn": "Rätt till inlösen",
+              "kod": "BFS2020_8_T4_G1_S2",
+              "beskrivning": "Rätt till inlösen av allmän plats eller mark.",
+              "rubrikmonster": [
+                "rätt.*inlösen"
+              ],
+              "nyckelord": [
+                "rätt till inlösen",
+                "inlösenrätt"
+              ]
+            },
+            {
+              "id": "markavstaende",
+              "namn": "Markavstående",
+              "kod": "BFS2020_8_T4_G1_S3",
+              "beskrivning": "Markavstående och ersättningsfri överlåtelse.",
+              "rubrikmonster": [
+                "markavstående"
+              ],
+              "nyckelord": [
+                "markavstående",
+                "avstå mark"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "fastighetsrattsliga_fragor",
+          "namn": "Fastighetsrättsliga frågor",
+          "kod": "BFS2020_8_T4_G2",
+          "beskrivning": "Fastighetsbildning, avstyckning, fastighetsreglering, servitut, gemensamhetsanläggningar och ledningsrätt.",
+          "rubrikmonster": [
+            "fastighetsrättsliga\\s+frågor",
+            "fastighetsbildning(?:sfrågor)?",
+            "fastighetsindelning"
+          ],
+          "nyckelord": [
+            "fastighetsrättsliga",
+            "fastighetsbildning",
+            "fastighetsreglering",
+            "avstyckning",
+            "servitut",
+            "ledningsrätt",
+            "gemensamhetsanläggning",
+            "lantmäteriförrättning"
+          ],
+          "subgroups": [
+            {
+              "id": "fastighetsindelningsbestammelser",
+              "namn": "Fastighetsindelningsbestämmelser",
+              "kod": "BFS2020_8_T4_G2_S1",
+              "beskrivning": "Fastighetsindelningsbestämmelser enligt PBL 4 kap. 18 §.",
+              "rubrikmonster": [
+                "fastighetsindelningsbestämmelser"
+              ],
+              "nyckelord": [
+                "fastighetsindelningsbestämmelser",
+                "tomtindelning"
+              ]
+            },
+            {
+              "id": "forandrad_fastighetsindelning",
+              "namn": "Förändrad fastighetsindelning",
+              "kod": "BFS2020_8_T4_G2_S2",
+              "beskrivning": "Förändring av fastighetsgränser, avstyckning och fastighetsreglering.",
+              "rubrikmonster": [
+                "förändrad\\s+fastighetsindelning"
+              ],
+              "nyckelord": [
+                "fastighetsindelning",
+                "avstyckning",
+                "fastighetsreglering",
+                "sammanläggning"
+              ]
+            },
+            {
+              "id": "rattigheter",
+              "namn": "Rättigheter",
+              "kod": "BFS2020_8_T4_G2_S3",
+              "beskrivning": "Servitut, ledningsrätt, gemensamhetsanläggning och nyttjanderätt.",
+              "rubrikmonster": [
+                "^rättigheter$",
+                "servitut\\s+och\\s+ledningsrätt"
+              ],
+              "nyckelord": [
+                "servitut",
+                "ledningsrätt",
+                "gemensamhetsanläggning",
+                "rättigheter"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tekniska_fragor",
+          "namn": "Tekniska frågor",
+          "kod": "BFS2020_8_T4_G3",
+          "beskrivning": "Tekniska åtgärder, utbyggnad av gator, parker och vatten/avlopp (VA).",
+          "rubrikmonster": [
+            "tekniska\\s+frågor",
+            "teknisk\\s+försörjning"
+          ],
+          "nyckelord": [
+            "tekniska frågor",
+            "teknisk försörjning",
+            "vatten och avlopp",
+            "dagvattenanläggning",
+            "utbyggnad",
+            "fjärrvärme",
+            "el och tele"
+          ],
+          "subgroups": [
+            {
+              "id": "tekniska_atgarder",
+              "namn": "Tekniska åtgärder",
+              "kod": "BFS2020_8_T4_G3_S1",
+              "beskrivning": "Markberedning, schaktning, ledningsflytt och dagvattenmagasin.",
+              "rubrikmonster": [
+                "tekniska\\s+åtgärder"
+              ],
+              "nyckelord": [
+                "tekniska åtgärder",
+                "ledningsflytt",
+                "dagvattenmagasin",
+                "grundläggning"
+              ]
+            },
+            {
+              "id": "utbyggnad_allman_plats",
+              "namn": "Utbyggnad allmän plats",
+              "kod": "BFS2020_8_T4_G3_S2",
+              "beskrivning": "Utbyggnad av allmänna gator, gång- och cykelbanor samt park.",
+              "rubrikmonster": [
+                "utbyggnad.*allmän\\s+plats"
+              ],
+              "nyckelord": [
+                "utbyggnad av allmän plats",
+                "gatuutbyggnad",
+                "parkutbyggnad"
+              ]
+            },
+            {
+              "id": "va",
+              "namn": "VA (Vatten och avlopp)",
+              "kod": "BFS2020_8_T4_G3_S3",
+              "beskrivning": "Anslutning till kommunalt vatten, spillvatten och dagvatten.",
+              "rubrikmonster": [
+                "^(?:va|vatten\\s+och\\s+avlopp)\\b",
+                "\\bva-?försörjning\\b"
+              ],
+              "nyckelord": [
+                "vatten och avlopp",
+                "VA",
+                "spillvatten",
+                "dricksvatten",
+                "dagvattenledning",
+                "verksamhetsområde"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "ekonomiska_fragor",
+          "namn": "Ekonomiska frågor",
+          "kod": "BFS2020_8_T4_G4",
+          "beskrivning": "Planekonomisk bedömning, planavgift, gatukostnader och ersättningsanspråk.",
+          "rubrikmonster": [
+            "ekonomiska\\s+frågor",
+            "ekonomi\\s+och\\s+planavgift"
+          ],
+          "nyckelord": [
+            "ekonomiska frågor",
+            "planavgift",
+            "planekonomisk",
+            "plankostnadsavtal",
+            "gatukostnad",
+            "ersättningsanspråk"
+          ],
+          "subgroups": [
+            {
+              "id": "planekonomisk_bedomning",
+              "namn": "Planekonomisk bedömning",
+              "kod": "BFS2020_8_T4_G4_S1",
+              "beskrivning": "Bedömning av planens ekonomiska konsekvenser för kommun och exploatör.",
+              "rubrikmonster": [
+                "planekonomisk\\s+bedömning"
+              ],
+              "nyckelord": [
+                "planekonomisk bedömning",
+                "investeringskostnad",
+                "kostnadsfördelning"
+              ]
+            },
+            {
+              "id": "planavgift",
+              "namn": "Planavgift",
+              "kod": "BFS2020_8_T4_G4_S2",
+              "beskrivning": "Uttag av planavgift vid bygglov eller reglering via plankostnadsavtal.",
+              "rubrikmonster": [
+                "planavgift"
+              ],
+              "nyckelord": [
+                "planavgift",
+                "plankostnadsavtal",
+                "bygglovstaxa"
+              ]
+            },
+            {
+              "id": "ersattningsansprak",
+              "namn": "Ersättningsanspråk",
+              "kod": "BFS2020_8_T4_G4_S3",
+              "beskrivning": "Eventuella ersättningsanspråk enligt PBL 14 kap.",
+              "rubrikmonster": [
+                "ersättningsanspråk"
+              ],
+              "nyckelord": [
+                "ersättningsanspråk",
+                "skadestånd",
+                "ersättning"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "organisatoriska_fragor",
+          "namn": "Organisatoriska frågor",
+          "kod": "BFS2020_8_T4_G5",
+          "beskrivning": "Tidplan, ansvarsfördelning, exploateringsavtal och genomförandevillkor.",
+          "rubrikmonster": [
+            "organisatoriska\\s+frågor",
+            "ansvarsfördelning\\s+och\\s+tidplan"
+          ],
+          "nyckelord": [
+            "organisatoriska frågor",
+            "exploateringsavtal",
+            "tidplan",
+            "ansvarsfördelning",
+            "etappindelning"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "kulturvarden",
+          "namn": "Kulturvärden",
+          "kod": "BFS2020_8_T4_G6",
+          "beskrivning": "Genomförandefrågor kopplade till kulturmiljö och byggnadsvård.",
+          "rubrikmonster": [
+            "kulturvärden.*genomförande",
+            "^kulturvärden$"
+          ],
+          "nyckelord": [
+            "kulturvärden",
+            "antikvarisk",
+            "varsamhet",
+            "rivningsförbud"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "provning_annan_lagstiftning",
+          "namn": "Prövning enligt annan lagstiftning",
+          "kod": "BFS2020_8_T4_G7",
+          "beskrivning": "Tillstånd, dispenser och anmälningar enligt miljöbalken, kulturmiljölagen m.m.",
+          "rubrikmonster": [
+            "prövning\\s+enligt\\s+annan\\s+lagstiftning",
+            "annan\\s+lagstiftning"
+          ],
+          "nyckelord": [
+            "annan lagstiftning",
+            "miljöbalken",
+            "strandskyddsdispens",
+            "vattenverksamhet",
+            "kulturmiljölagen",
+            "fornlämning"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "upplysningar",
+          "namn": "Upplysningar",
+          "kod": "BFS2020_8_T4_G8",
+          "beskrivning": "Särskilda upplysningar till byggherre och fastighetsägare vid genomförande.",
+          "rubrikmonster": [
+            "^upplysningar$"
+          ],
+          "nyckelord": [
+            "upplysning",
+            "upplysningar",
+            "lovansökan"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "annat",
+          "namn": "Annat",
+          "kod": "BFS2020_8_T4_G9",
+          "beskrivning": "Övriga genomförandefrågor.",
+          "rubrikmonster": [
+            "övriga\\s+genomförandefrågor"
+          ],
+          "nyckelord": [
+            "övriga genomförandefrågor"
+          ],
+          "subgroups": []
+        }
+      ]
+    },
+    {
+      "id": "planeringsunderlag",
+      "namn": "Planeringsunderlag",
+      "kod": "BFS2020_8_T5",
+      "ordning": 5,
+      "obligatorisk": false,
+      "lagstod": "PBL 4 kap. 33 §, BFS 2020:8 2 kap.",
+      "beskrivning": "Redovisning av kommunala, regionala och särskilda utredningar som ligger till grund för planen.",
+      "rubrikmonster": [
+        "planeringsunderlag",
+        "utredningar\\s+och\\s+underlag",
+        "^utredningar$"
+      ],
+      "nyckelord": [
+        "planeringsunderlag",
+        "utredning",
+        "utredningar",
+        "översiktsplan",
+        "inventering"
+      ],
+      "groups": [
+        {
+          "id": "kommunala_underlag",
+          "namn": "Kommunala underlag",
+          "kod": "BFS2020_8_T5_G1",
+          "beskrivning": "Kommunala styrdokument, översiktsplan, program och riktlinjer.",
+          "rubrikmonster": [
+            "kommunala\\s+(?:planerings)?underlag"
+          ],
+          "nyckelord": [
+            "kommunalt underlag",
+            "översiktsplan",
+            "planprogram",
+            "grönstrukturplan"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "regionala_underlag",
+          "namn": "Regionala underlag",
+          "kod": "BFS2020_8_T5_G2",
+          "beskrivning": "Regionala utvecklingsplaner och länsstyrelsens underlag.",
+          "rubrikmonster": [
+            "regionala\\s+(?:planerings)?underlag"
+          ],
+          "nyckelord": [
+            "regionalt underlag",
+            "RUFS",
+            "länsstyrelsen"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "utredningar",
+          "namn": "Utredningar",
+          "kod": "BFS2020_8_T5_G3",
+          "beskrivning": "Tekniska och miljömässiga fackutredningar.",
+          "rubrikmonster": [
+            "utredningar",
+            "särskilda\\s+utredningar"
+          ],
+          "nyckelord": [
+            "utredning",
+            "utredningar",
+            "PM",
+            "rapport"
+          ],
+          "subgroups": [
+            {
+              "id": "dagvattenutredning",
+              "namn": "Dagvattenutredning",
+              "kod": "BFS2020_8_T5_G3_S1",
+              "beskrivning": "Utredning om dagvattenhantering, skyfall och rening.",
+              "rubrikmonster": [
+                "dagvattenutredning"
+              ],
+              "nyckelord": [
+                "dagvattenutredning",
+                "skyfallskartering",
+                "avrinningskoefficient",
+                "fördröjning"
+              ]
+            },
+            {
+              "id": "bullerutredning",
+              "namn": "Bullerutredning",
+              "kod": "BFS2020_8_T5_G3_S2",
+              "beskrivning": "Trafikbullerutredning och riktvärden vid fasad och uteplats.",
+              "rubrikmonster": [
+                "bullerutredning",
+                "trafikbullerutredning"
+              ],
+              "nyckelord": [
+                "bullerutredning",
+                "trafikbuller",
+                "ekvivalent ljudnivå",
+                "dBA"
+              ]
+            },
+            {
+              "id": "trafikutredning",
+              "namn": "Trafikutredning",
+              "kod": "BFS2020_8_T5_G3_S3",
+              "beskrivning": "Trafikanalys, parkeringsutredning och angöring.",
+              "rubrikmonster": [
+                "trafikutredning",
+                "parkeringsutredning"
+              ],
+              "nyckelord": [
+                "trafikutredning",
+                "trafikalstring",
+                "ÅDT",
+                "parkeringstal"
+              ]
+            },
+            {
+              "id": "geoteknisk_utredning",
+              "namn": "Geoteknisk utredning",
+              "kod": "BFS2020_8_T5_G3_S4",
+              "beskrivning": "Geoteknisk undersökning, stabilitet, radon och markföroreningar.",
+              "rubrikmonster": [
+                "geoteknisk\\s+utredning",
+                "miljöteknisk\\s+markundersökning"
+              ],
+              "nyckelord": [
+                "geoteknisk utredning",
+                "grundvatten",
+                "berg i dagen",
+                "lerdjup",
+                "radon"
+              ]
+            },
+            {
+              "id": "naturvardesinventering",
+              "namn": "Naturvärdesinventering",
+              "kod": "BFS2020_8_T5_G3_S5",
+              "beskrivning": "Naturvärdesinventering (NVI) och artskyddsutredning.",
+              "rubrikmonster": [
+                "naturvärdesinventering",
+                "artskyddsutredning"
+              ],
+              "nyckelord": [
+                "naturvärdesinventering",
+                "NVI",
+                "artskydd",
+                "ekologiska värden"
+              ]
+            },
+            {
+              "id": "kulturmiljoutredning",
+              "namn": "Kulturmiljöutredning",
+              "kod": "BFS2020_8_T5_G3_S6",
+              "beskrivning": "Antikvarisk förundersökning och kulturmiljöutredning.",
+              "rubrikmonster": [
+                "kulturmiljöutredning",
+                "antikvarisk\\s+utredning"
+              ],
+              "nyckelord": [
+                "kulturmiljöutredning",
+                "antikvarisk förundersökning",
+                "kulturhistoriskt värde"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "annat",
+          "namn": "Annat",
+          "kod": "BFS2020_8_T5_G4",
+          "beskrivning": "Övrigt planeringsunderlag.",
+          "rubrikmonster": [
+            "övrigt\\s+planeringsunderlag"
+          ],
+          "nyckelord": [
+            "övrigt underlag"
+          ],
+          "subgroups": []
+        }
+      ]
+    },
+    {
+      "id": "planeringsforutsattningar",
+      "namn": "Planeringsförutsättningar",
+      "kod": "BFS2020_8_T6",
+      "ordning": 6,
+      "obligatorisk": false,
+      "lagstod": "PBL 4 kap. 33 §, BFS 2020:8 2 kap.",
+      "beskrivning": "Redovisning av rådande planeringsförutsättningar, riksintressen, MKN, hälsa och säkerhet m.m.",
+      "rubrikmonster": [
+        "planeringsförutsättningar",
+        "förutsättningar\\s+för\\s+planläggning"
+      ],
+      "nyckelord": [
+        "planeringsförutsättningar",
+        "förutsättningar",
+        "riksintresse",
+        "miljökvalitetsnorm",
+        "hälsa och säkerhet",
+        "geoteknik"
+      ],
+      "groups": [
+        {
+          "id": "kommunala",
+          "namn": "Kommunala",
+          "kod": "BFS2020_8_T6_G1",
+          "beskrivning": "Kommunala planeringsförutsättningar, översiktsplan och gällande detaljplaner.",
+          "rubrikmonster": [
+            "kommunala\\s+förutsättningar",
+            "översiktsplan\\s+och\\s+gällande\\s+detaljplaner"
+          ],
+          "nyckelord": [
+            "kommunala",
+            "översiktsplan",
+            "gällande detaljplan",
+            "kommunala mål"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "regionala",
+          "namn": "Regionala",
+          "kod": "BFS2020_8_T6_G2",
+          "beskrivning": "Regionala mål och förutsättningar.",
+          "rubrikmonster": [
+            "regionala\\s+förutsättningar"
+          ],
+          "nyckelord": [
+            "regionala",
+            "regional utvecklingsplan"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "riksintressen",
+          "namn": "Riksintressen",
+          "kod": "BFS2020_8_T6_G3",
+          "beskrivning": "Riksintressen enligt 3 och 4 kap. miljöbalken.",
+          "rubrikmonster": [
+            "riksintressen?"
+          ],
+          "nyckelord": [
+            "riksintresse",
+            "riksintressen",
+            "3 kap. miljöbalken",
+            "4 kap. miljöbalken"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "miljokvalitetsnormer",
+          "namn": "Miljökvalitetsnormer",
+          "kod": "BFS2020_8_T6_G4",
+          "beskrivning": "Miljökvalitetsnormer (MKN) för vatten, luft och buller.",
+          "rubrikmonster": [
+            "miljökvalitetsnormer?",
+            "\\bmkn\\b"
+          ],
+          "nyckelord": [
+            "miljökvalitetsnormer",
+            "miljökvalitetsnorm",
+            "MKN",
+            "vattenförekomst",
+            "luftkvalitet"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "halsa_och_sakerhet",
+          "namn": "Hälsa och säkerhet",
+          "kod": "BFS2020_8_T6_G5",
+          "beskrivning": "Risk för översvämning, ras, skred, föroreningar, buller och olyckor.",
+          "rubrikmonster": [
+            "hälsa\\s+och\\s+säkerhet",
+            "risk\\s+och\\s+säkerhet",
+            "störningar\\s+och\\s+risker"
+          ],
+          "nyckelord": [
+            "hälsa och säkerhet",
+            "buller",
+            "översvämning",
+            "skyfall",
+            "förorenad mark",
+            "radon",
+            "farligt gods",
+            "riskbedömning"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "geotekniska_forhallanden",
+          "namn": "Geotekniska förhållanden",
+          "kod": "BFS2020_8_T6_G6",
+          "beskrivning": "Mark- och grundförhållanden, stabilitet och geoteknik.",
+          "rubrikmonster": [
+            "geotekniska\\s+förhållanden",
+            "mark-?\\s*och\\s+grundförhållanden"
+          ],
+          "nyckelord": [
+            "geotekniska förhållanden",
+            "geoteknik",
+            "markstabilitet",
+            "bärighet",
+            "berggrund",
+            "morän"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "natur_och_kulturvarden",
+          "namn": "Natur- och kulturvärden",
+          "kod": "BFS2020_8_T6_G7",
+          "beskrivning": "Naturvärden, biologisk mångfald, skyddade arter och kulturmiljövärden.",
+          "rubrikmonster": [
+            "natur-?\\s*och\\s+kulturvärden",
+            "naturmiljö\\s+och\\s+kulturmiljö"
+          ],
+          "nyckelord": [
+            "naturvärden",
+            "kulturvärden",
+            "biotop",
+            "ekologisk",
+            "skyddsvärda träd",
+            "fornlämning"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "trafik_och_infrastruktur",
+          "namn": "Trafik och infrastruktur",
+          "kod": "BFS2020_8_T6_G8",
+          "beskrivning": "Gatunät, kollektivtrafik, gång- och cykelvägar samt teknisk infrastruktur.",
+          "rubrikmonster": [
+            "trafik\\s+och\\s+infrastruktur",
+            "gator\\s+och\\s+trafik",
+            "kollektivtrafik\\s+och\\s+tillgänglighet"
+          ],
+          "nyckelord": [
+            "trafik",
+            "infrastruktur",
+            "kollektivtrafik",
+            "cykelväg",
+            "gångbana",
+            "angöring",
+            "parkering"
+          ],
+          "subgroups": []
+        }
+      ]
+    },
+    {
+      "id": "konsekvenser",
+      "namn": "Konsekvenser",
+      "kod": "BFS2020_8_T7",
+      "ordning": 7,
+      "obligatorisk": false,
+      "lagstod": "PBL 4 kap. 33 §, BFS 2020:8 2 kap.",
+      "beskrivning": "Bedömning av planens miljömässiga, sociala, ekonomiska och fastighetsrättsliga konsekvenser.",
+      "rubrikmonster": [
+        "konsekvenser",
+        "planens\\s+konsekvenser",
+        "konsekvensbedömning"
+      ],
+      "nyckelord": [
+        "konsekvenser",
+        "påverkan",
+        "effekter",
+        "betydande miljöpåverkan",
+        "konsekvensbeskrivning"
+      ],
+      "groups": [
+        {
+          "id": "miljokonsekvenser",
+          "namn": "Miljökonsekvenser",
+          "kod": "BFS2020_8_T7_G1",
+          "beskrivning": "Miljöbedömning, undersökning om betydande miljöpåverkan och miljökonsekvenser.",
+          "rubrikmonster": [
+            "miljökonsekvenser",
+            "miljöbedömning"
+          ],
+          "nyckelord": [
+            "miljökonsekvenser",
+            "miljöbedömning",
+            "miljöpåverkan",
+            "dagvattenpåverkan",
+            "klimatanpassning"
+          ],
+          "subgroups": [
+            {
+              "id": "undersokning_betydande_miljopaverkan",
+              "namn": "Undersökning om betydande miljöpåverkan",
+              "kod": "BFS2020_8_T7_G1_S1",
+              "beskrivning": "Ställningstagande om detaljplanen kan antas medföra betydande miljöpåverkan.",
+              "rubrikmonster": [
+                "undersökning\\s+om\\s+betydande\\s+miljöpåverkan",
+                "betydande\\s+miljöpåverkan"
+              ],
+              "nyckelord": [
+                "betydande miljöpåverkan",
+                "undersökning",
+                "strategisk miljöbedömning",
+                "behovsbedömning"
+              ]
+            },
+            {
+              "id": "miljokonsekvensbeskrivning",
+              "namn": "Miljökonsekvensbeskrivning",
+              "kod": "BFS2020_8_T7_G1_S2",
+              "beskrivning": "Sammanfattning av miljökonsekvensbeskrivning (MKB).",
+              "rubrikmonster": [
+                "miljökonsekvensbeskrivning",
+                "\\bmkb\\b"
+              ],
+              "nyckelord": [
+                "miljökonsekvensbeskrivning",
+                "MKB",
+                "nollalternativ"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "sociala_konsekvenser",
+          "namn": "Sociala konsekvenser",
+          "kod": "BFS2020_8_T7_G2",
+          "beskrivning": "Sociala effekter, barnperspektiv, trygghet, jämlikhet och tillgänglighet.",
+          "rubrikmonster": [
+            "sociala\\s+konsekvenser",
+            "barnkonsekvensanalys",
+            "barnperspektiv"
+          ],
+          "nyckelord": [
+            "sociala konsekvenser",
+            "barnperspektiv",
+            "barnkonventionen",
+            "trygghet",
+            "tillgänglighet",
+            "mötesplatser"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "ekonomiska_konsekvenser",
+          "namn": "Ekonomiska konsekvenser",
+          "kod": "BFS2020_8_T7_G3",
+          "beskrivning": "Ekonomiska konsekvenser av detaljplanens genomförande.",
+          "rubrikmonster": [
+            "ekonomiska\\s+konsekvenser"
+          ],
+          "nyckelord": [
+            "ekonomiska konsekvenser",
+            "driftkostnad",
+            "underhållskostnad"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "fastighetskonsekvenser",
+          "namn": "Fastighetskonsekvenser",
+          "kod": "BFS2020_8_T7_G4",
+          "beskrivning": "Konsekvenser för berörda fastigheter, grannar, servitut och fastighetsbildning.",
+          "rubrikmonster": [
+            "fastighetskonsekvenser",
+            "konsekvenser\\s+för\\s+fastigheter"
+          ],
+          "nyckelord": [
+            "fastighetskonsekvenser",
+            "berörda fastigheter",
+            "skuggning",
+            "insyn"
+          ],
+          "subgroups": []
+        },
+        {
+          "id": "ovriga_konsekvenser",
+          "namn": "Övriga konsekvenser",
+          "kod": "BFS2020_8_T7_G5",
+          "beskrivning": "Övriga konsekvenser som inte täcks av övriga grupper.",
+          "rubrikmonster": [
+            "övriga\\s+konsekvenser"
+          ],
+          "nyckelord": [
+            "övriga konsekvenser"
+          ],
+          "subgroups": []
+        }
+      ]
+    }
+  ]
+}

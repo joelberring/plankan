@@ -34,12 +34,14 @@ import {
   formatera,
   GEOM_TOL_M,
   getOverlappingFacesAtPoint,
+  getOverlappingFacesForFace,
   inspectCellProvisions,
   measurePath,
   mergeAdjacentFaces,
   OSNAP_TOGGLE_MODES,
   parallelOffsetPolyline,
   parseCadNumericInput,
+  parseDecimal,
   PlanarGraph,
   pointInFace2D,
   pointToSegmentDist,
@@ -79,6 +81,7 @@ import {
 
 export type CadTool =
   | 'select'
+  | 'pipette'
   | 'planomradesgrans'
   | 'anvandningsgrans'
   | 'egenskapsgrans'
@@ -123,6 +126,7 @@ export interface ActiveLegendMeta {
 
 export const CAD_TOOL_LABELS_SV: Readonly<Record<CadTool, string>> = {
   select: 'Markera',
+  pipette: 'Pipett',
   planomradesgrans: 'Plangräns',
   anvandningsgrans: 'Användningsgräns',
   egenskapsgrans: 'Egenskapsgräns',
@@ -156,6 +160,7 @@ export const CAD_TOOL_LABELS_SV: Readonly<Record<CadTool, string>> = {
 export const CAD_TOOL_HINTS_SV: Readonly<Record<CadTool, string>> = {
   select:
     'Markera: Klick/box (V→H blå hel inuti, H→V grön streckad korsande), Shift+klick, Backspace/Del raderar. Panorera med Space+dra / mittenknapp / högerdra.',
+  pipette: 'Klicka på en yta, linje eller punkt för att hämta dess bestämmelse.',
   planomradesgrans: 'Plangräns: Klicka hörn runt planområdet — klicka på startpunkten eller tryck Enter för att sluta och skapa planområdet.',
   anvandningsgrans: 'Användningsgräns: Klicka hörn, slutför med Enter eller klicka startpunkten. Välj sedan en användning i teckenförklaringen och klicka i ytorna.',
   egenskapsgrans: 'Egenskapsgräns: Klicka hörn för att avgränsa prickmark/höjd/egenskap — slutför med Enter eller klicka startpunkten.',
@@ -259,6 +264,55 @@ export interface IllustrationTextConfig {
   readonly text: string;
   readonly fontSizePt: number;
   readonly rotationDeg: number;
+}
+
+export interface VerticalBoundsRange {
+  readonly min: number | null;
+  readonly max: number | null;
+}
+
+export interface PickedProvisionResult {
+  readonly targetLayer: 'anvandningsomrade' | 'egenskapsomrade' | 'egenskapslinje' | 'egenskapspunkt';
+  readonly sourceKind: 'face' | 'edge' | 'point';
+  readonly sourceId: string;
+  readonly katalog_uuid: string;
+  readonly bestammelsekod: string;
+  readonly beteckning: string;
+  readonly formulering: string;
+  readonly anvandningsform: string | null;
+  readonly kategori: string | null;
+  readonly symbol_typ: string | null;
+  readonly farg_namn: string | null;
+  readonly parameter_json: string | null;
+  readonly varde_numeriskt: number | null;
+  readonly sekundar_anvandning: string | null;
+  readonly sekundar_katalog_uuid: string | null;
+  readonly sekundar_grans: boolean;
+  readonly vertikal_avgransning_min: number | null;
+  readonly vertikal_avgransning_max: number | null;
+  readonly properties: FeatureProperties;
+}
+
+export interface LegendMatchCriteria {
+  readonly targetLayer:
+    | 'anvandningsomrade'
+    | 'egenskapsomrade'
+    | 'egenskapslinje'
+    | 'egenskapspunkt'
+    | 'administrativ_bestammelse';
+  readonly katalogUuid?: string | null;
+  readonly beteckning?: string | null;
+  readonly formulering?: string | null;
+  readonly symbolTyp?: string | null;
+  readonly title?: string | null;
+}
+
+export interface StackedVerticalFaceInfo {
+  readonly id: string;
+  readonly beteckning: string;
+  readonly minZ: number | null;
+  readonly maxZ: number | null;
+  readonly hasVerticalBounds: boolean;
 }
 
 export interface HistoryEntry {
@@ -377,7 +431,12 @@ export class DrawController {
   private lastCadPickPreview: CadPickHit | null = null;
   private hoveredEdgeForLineAttach: Coord2D[] | null = null;
   private hoveredSelectSummary: string | null = null;
+  private hoveredPipetteSummary: string | null = null;
   private hoveredDeleteTarget: HoveredDeleteTarget | null = null;
+  private activeVerticalBounds: VerticalBoundsRange = { min: null, max: null };
+  private lastSelectClickPt: Coord2D | null = null;
+  private lastPickedProvision: PickedProvisionResult | null = null;
+  private onProvisionPickedCallback: ((picked: PickedProvisionResult) => void) | null = null;
 
   private draftPoints: Coord2D[] = [];
   private cursorPoint: Coord2D | null = null;
@@ -484,7 +543,182 @@ export class DrawController {
 
   public setSelection(selection: CadSelection | null): void {
     this.selectedItems = selection ? [selection] : [];
+    this.lastSelectClickPt = null;
     this.emit();
+  }
+
+  public setStatusMessage(kind: 'info' | 'err', text: string): void {
+    this.statusMessage = { kind, text };
+    this.emit();
+  }
+
+  public setOnProvisionPicked(cb: ((picked: PickedProvisionResult) => void) | null): void {
+    this.onProvisionPickedCallback = cb;
+  }
+
+  public getLastPickedProvision(): PickedProvisionResult | null {
+    return this.lastPickedProvision;
+  }
+
+  public getActiveVerticalBounds(): VerticalBoundsRange {
+    return { ...this.activeVerticalBounds };
+  }
+
+  public setActiveVerticalBounds(min: number | null, max: number | null): boolean {
+    if (min !== null && max !== null && min >= max) {
+      return false;
+    }
+    this.activeVerticalBounds = { min, max };
+    if (min === null && max === null) {
+      if (
+        'vertikal_avgransning_min' in this.defaultFillProps ||
+        'vertikal_avgransning_max' in this.defaultFillProps
+      ) {
+        this.defaultFillProps = {
+          ...this.defaultFillProps,
+          vertikal_avgransning_min: null,
+          vertikal_avgransning_max: null,
+        };
+      }
+    }
+    if (this.tool === 'magic_fill' && this.cursorPoint) {
+      this.refreshMagicFillPreviewAt(this.cursorPoint);
+    }
+    this.emit();
+    return true;
+  }
+
+  private applyVerticalBoundsToProps(
+    props: FeatureProperties,
+    layer: FaceLayerName,
+  ): FeatureProperties {
+    if (layer !== 'anvandningsomrade' && layer !== 'egenskapsomrade') {
+      return props;
+    }
+    if (this.activeVerticalBounds.min === null && this.activeVerticalBounds.max === null) {
+      return props;
+    }
+    return {
+      ...props,
+      vertikal_avgransning_min: this.activeVerticalBounds.min,
+      vertikal_avgransning_max: this.activeVerticalBounds.max,
+    };
+  }
+
+  public selectFeaturesForLegendItem(spec: LegendMatchCriteria): {
+    readonly matched: readonly CadSelection[];
+    readonly bbox: readonly [number, number, number, number] | null;
+  } {
+    const cleanStr = (v: unknown): string => (v === null || v === undefined ? '' : String(v).trim());
+    const targetKat = cleanStr(spec.katalogUuid);
+    const targetBet = cleanStr(spec.beteckning);
+    const targetForm = cleanStr(spec.formulering);
+    const targetSym = cleanStr(spec.symbolTyp).toLowerCase();
+
+    const matchesProps = (props: FeatureProperties, isAnv: boolean): boolean => {
+      const kat = cleanStr(props['katalog_uuid']);
+      const bet = isAnv
+        ? cleanStr(props['primar_beteckning']) || cleanStr(props['kombinerad_beteckning'])
+        : cleanStr(props['beteckning']);
+      const komb = isAnv ? cleanStr(props['kombinerad_beteckning']) : '';
+      const form = cleanStr(props['formulering']);
+      const sym = cleanStr(props['symbol_typ']).toLowerCase();
+
+      if (isAnv) {
+        const secBet = cleanStr(props['sekundar_anvandning']);
+        const secKat = cleanStr(props['sekundar_katalog_uuid']);
+        const matchesSec =
+          Boolean(secBet) &&
+          Boolean(targetBet) &&
+          secBet === targetBet &&
+          (!secKat || !targetKat || secKat === targetKat);
+        if (matchesSec) return true;
+      }
+
+      if (targetKat && kat === targetKat) {
+        if (targetBet && targetForm) {
+          return (bet === targetBet || komb === targetBet) && (!form || form === targetForm);
+        }
+        if (targetForm) return !form || form === targetForm;
+        if (targetBet) return bet === targetBet || komb === targetBet;
+        return true;
+      }
+
+      if (targetBet && targetForm) {
+        return (bet === targetBet || komb === targetBet) && form === targetForm;
+      }
+      if (targetSym && sym === targetSym) {
+        if (targetForm && form && form !== targetForm) return false;
+        if (targetBet && bet && bet !== targetBet) return false;
+        return true;
+      }
+      if (targetBet && (bet === targetBet || komb === targetBet)) {
+        return !targetForm || !form || form === targetForm;
+      }
+      if (targetForm && form === targetForm) {
+        return true;
+      }
+      return false;
+    };
+
+    const matched: CadSelection[] = [];
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const expandCoord = (x: number, y: number): void => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    };
+    const expandRing = (ring: readonly Coord2D[]): void => {
+      for (const [x, y] of ring) expandCoord(x, y);
+    };
+
+    if (spec.targetLayer === 'anvandningsomrade' || spec.targetLayer === 'egenskapsomrade') {
+      for (const face of this.graph.faces.values()) {
+        if (face.layer !== spec.targetLayer) continue;
+        if (!matchesProps(face.properties, spec.targetLayer === 'anvandningsomrade')) continue;
+        matched.push({ kind: 'face', id: face.id });
+        expandRing(face.outer);
+        for (const h of face.holes) expandRing(h);
+      }
+    } else if (spec.targetLayer === 'egenskapslinje') {
+      for (const edge of this.graph.edges.values()) {
+        if (!edge.roles.includes('egenskapslinje')) continue;
+        const provs = this.graph.getEdgeLineProvisions(edge.id);
+        if (!provs.some((pr) => matchesProps(pr, false))) continue;
+        matched.push({ kind: 'edge', id: edge.id });
+        expandRing(this.graph.getEdgePolyline(edge.id));
+      }
+    } else if (spec.targetLayer === 'egenskapspunkt') {
+      for (const pt of this.graph.points.values()) {
+        if (pt.layer !== 'egenskapspunkt') continue;
+        if (!matchesProps(pt.properties, false)) continue;
+        matched.push({ kind: 'point', id: pt.id });
+        expandCoord(pt.x, pt.y);
+      }
+    } else if (spec.targetLayer === 'administrativ_bestammelse') {
+      for (const af of this.graph.adminFeatures.values()) {
+        if (!matchesProps(af.properties, false)) continue;
+        matched.push({ kind: 'admin', id: af.id });
+        if (af.geometry?.type === 'MultiPolygon') {
+          for (const poly of af.geometry.coordinates) {
+            for (const ring of poly) {
+              for (const [x, y] of ring) expandCoord(x, y);
+            }
+          }
+        }
+      }
+    }
+
+    const bbox: readonly [number, number, number, number] | null =
+      Number.isFinite(minX) && Number.isFinite(minY) && Number.isFinite(maxX) && Number.isFinite(maxY)
+        ? [minX, minY, maxX, maxY]
+        : null;
+    return { matched, bbox };
   }
 
   public setSelectedItems(items: readonly CadSelection[]): void {
@@ -1468,7 +1702,7 @@ export class DrawController {
             nextPreview.outer,
             nextPreview.holes,
             this.targetFillLayer,
-            this.defaultFillProps,
+            this.applyVerticalBoundsToProps(this.defaultFillProps, this.targetFillLayer),
             {
               combineUse:
                 this.targetFillLayer === 'anvandningsomrade' && (this.combineUseMode || shiftKey),
@@ -1724,6 +1958,8 @@ export class DrawController {
       extraLabel = `Klicka på gränslinjen för ${this.activeLegendMeta.title}`;
     } else if (this.tool === 'delete' && this.hoveredDeleteTarget) {
       extraLabel = this.hoveredDeleteTarget.label;
+    } else if (this.tool === 'pipette') {
+      extraLabel = this.hoveredPipetteSummary ?? 'Pipett: klicka på en bestämmelse';
     } else if (this.tool === 'select' && this.hoveredSelectSummary) {
       extraLabel = this.hoveredSelectSummary;
     }
@@ -1830,8 +2066,239 @@ export class DrawController {
     if (ptId) return { kind: 'point', id: ptId };
     const edgeHit = this.hitTestEdge(rawPt, pickTolM);
     if (edgeHit) return { kind: 'edge', id: edgeHit.edgeId };
-    const faceId = this.hitTestFace(rawPt);
+    const faceId = this.hitTestFace(rawPt, undefined, true);
     if (faceId) return { kind: 'face', id: faceId };
+    return null;
+  }
+
+  private parseOptVerticalZ(val: unknown): number | null {
+    if (val === null || val === undefined || typeof val === 'boolean') return null;
+    if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+    if (typeof val === 'string') {
+      const t = val.trim();
+      if (!t) return null;
+      try {
+        const n = parseDecimal(t);
+        return Number.isFinite(n) ? n : null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  public getStackedUseFacesAt(pt: Coord2D): StackedVerticalFaceInfo[] {
+    const out: StackedVerticalFaceInfo[] = [];
+    for (const face of this.graph.faces.values()) {
+      if (face.layer !== 'anvandningsomrade') continue;
+      if (!pointInFace2D(pt[0], pt[1], face.outer, face.holes)) continue;
+      const minZ = this.parseOptVerticalZ(face.properties['vertikal_avgransning_min']);
+      const maxZ = this.parseOptVerticalZ(face.properties['vertikal_avgransning_max']);
+      const beteckning =
+        String(face.properties['kombinerad_beteckning'] ?? '').trim() ||
+        String(face.properties['primar_beteckning'] ?? '').trim();
+      out.push({
+        id: face.id,
+        beteckning,
+        minZ,
+        maxZ,
+        hasVerticalBounds: minZ !== null || maxZ !== null,
+      });
+    }
+    return out.sort((a, b) => {
+      const aMax = a.maxZ ?? Infinity;
+      const bMax = b.maxZ ?? Infinity;
+      if (aMax !== bMax) return bMax - aMax;
+      const aMin = a.minZ ?? -Infinity;
+      const bMin = b.minZ ?? -Infinity;
+      if (aMin !== bMin) return bMin - aMin;
+      return a.id.localeCompare(b.id);
+    });
+  }
+
+  public getOverlappingVerticalUseFacesAtSelection(): readonly StackedVerticalFaceInfo[] {
+    if (this.selection?.kind !== 'face') return [];
+    const face = this.graph.faces.get(this.selection.id);
+    if (!face) return [];
+    if (
+      this.lastSelectClickPt &&
+      pointInFace2D(this.lastSelectClickPt[0], this.lastSelectClickPt[1], face.outer, face.holes)
+    ) {
+      const atPt = this.getStackedUseFacesAt(this.lastSelectClickPt);
+      if (atPt.length > 1) return atPt;
+    }
+    const overlapping = getOverlappingFacesForFace(this.graph, face.id).filter(
+      (s) => s.layer === 'anvandningsomrade',
+    );
+    if (overlapping.length <= 1) return [];
+    const infos: StackedVerticalFaceInfo[] = [];
+    for (const ov of overlapping) {
+      const f = this.graph.faces.get(ov.id);
+      if (!f) continue;
+      const minZ = this.parseOptVerticalZ(f.properties['vertikal_avgransning_min']);
+      const maxZ = this.parseOptVerticalZ(f.properties['vertikal_avgransning_max']);
+      infos.push({
+        id: f.id,
+        beteckning: ov.beteckning,
+        minZ,
+        maxZ,
+        hasVerticalBounds: minZ !== null || maxZ !== null,
+      });
+    }
+    return infos.sort((a, b) => {
+      const aMax = a.maxZ ?? Infinity;
+      const bMax = b.maxZ ?? Infinity;
+      if (aMax !== bMax) return bMax - aMax;
+      const aMin = a.minZ ?? -Infinity;
+      const bMin = b.minZ ?? -Infinity;
+      if (aMin !== bMin) return bMin - aMin;
+      return a.id.localeCompare(b.id);
+    });
+  }
+
+  private formatVerticalLayerSpan(minZ: number | null, maxZ: number | null): string {
+    if (minZ === null && maxZ === null) return 'Markplan';
+    const fmt = (n: number): string => (n > 0 ? `+${formatera(n, 1)}` : formatera(n, 1));
+    if (minZ !== null && maxZ !== null) return `${fmt(minZ)}..${fmt(maxZ)} m`;
+    if (minZ !== null) return `från ${fmt(minZ)} m`;
+    return `till ${fmt(maxZ!)} m`;
+  }
+
+  public cycleSelectedVerticalLayer(): {
+    readonly id: string;
+    readonly beteckning: string;
+    readonly minZ: number | null;
+    readonly maxZ: number | null;
+    readonly index: number;
+    readonly total: number;
+  } | null {
+    const stack = this.getOverlappingVerticalUseFacesAtSelection();
+    if (stack.length <= 1) return null;
+    const curId = this.selection?.kind === 'face' ? this.selection.id : null;
+    const curIdx = curId ? stack.findIndex((s) => s.id === curId) : -1;
+    const nextIdx = (curIdx + 1) % stack.length;
+    const next = stack[nextIdx];
+    this.selectedItems = [{ kind: 'face', id: next.id }];
+    this.statusMessage = {
+      kind: 'info',
+      text: `Skikt ${nextIdx + 1}/${stack.length}: ${next.beteckning || 'Användning'} (${this.formatVerticalLayerSpan(next.minZ, next.maxZ)})`,
+    };
+    this.emit();
+    return {
+      id: next.id,
+      beteckning: next.beteckning,
+      minZ: next.minZ,
+      maxZ: next.maxZ,
+      index: nextIdx,
+      total: stack.length,
+    };
+  }
+
+  private hasProvisionProps(
+    layer: 'anvandningsomrade' | 'egenskapsomrade' | 'egenskapslinje' | 'egenskapspunkt',
+    props: FeatureProperties,
+  ): boolean {
+    const hasStr = (k: string): boolean => String(props[k] ?? '').trim().length > 0;
+    if (layer === 'anvandningsomrade') {
+      return (
+        hasStr('katalog_uuid') ||
+        hasStr('primar_beteckning') ||
+        hasStr('kombinerad_beteckning') ||
+        hasStr('formulering')
+      );
+    }
+    return hasStr('katalog_uuid') || hasStr('beteckning') || hasStr('formulering') || hasStr('symbol_typ');
+  }
+
+  private extractPickedFromProps(
+    targetLayer: 'anvandningsomrade' | 'egenskapsomrade' | 'egenskapslinje' | 'egenskapspunkt',
+    sourceKind: 'face' | 'edge' | 'point',
+    sourceId: string,
+    props: FeatureProperties,
+  ): PickedProvisionResult {
+    const s = (k: string): string => {
+      const v = props[k];
+      return v === null || v === undefined ? '' : String(v).trim();
+    };
+    const sOpt = (k: string): string | null => {
+      const t = s(k);
+      return t ? t : null;
+    };
+    const beteckning =
+      targetLayer === 'anvandningsomrade'
+        ? s('primar_beteckning') || s('kombinerad_beteckning')
+        : s('beteckning');
+    return {
+      targetLayer,
+      sourceKind,
+      sourceId,
+      katalog_uuid: s('katalog_uuid'),
+      bestammelsekod: s('bestammelsekod'),
+      beteckning,
+      formulering: s('formulering'),
+      anvandningsform: sOpt('anvandningsform'),
+      kategori: sOpt('kategori'),
+      symbol_typ: sOpt('symbol_typ'),
+      farg_namn: sOpt('farg_namn'),
+      parameter_json: sOpt('parameter_json'),
+      varde_numeriskt: this.parseOptVerticalZ(props['varde_numeriskt']),
+      sekundar_anvandning: sOpt('sekundar_anvandning'),
+      sekundar_katalog_uuid: sOpt('sekundar_katalog_uuid'),
+      sekundar_grans: Number(props['sekundar_grans'] ?? 0) === 1,
+      vertikal_avgransning_min: this.parseOptVerticalZ(props['vertikal_avgransning_min']),
+      vertikal_avgransning_max: this.parseOptVerticalZ(props['vertikal_avgransning_max']),
+      properties: { ...props },
+    };
+  }
+
+  public pickProvisionAt(rawPt: Coord2D, pickTolM = 2.5): PickedProvisionResult | null {
+    const ptId = this.hitTestPoint(rawPt, pickTolM);
+    if (ptId) {
+      const pt = this.graph.points.get(ptId);
+      if (pt && pt.layer === 'egenskapspunkt' && this.hasProvisionProps('egenskapspunkt', pt.properties)) {
+        return this.extractPickedFromProps('egenskapspunkt', 'point', pt.id, pt.properties);
+      }
+    }
+
+    const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+    if (edgeHit) {
+      const edge = this.graph.edges.get(edgeHit.edgeId);
+      if (edge && edge.roles.includes('egenskapslinje')) {
+        const provs = this.graph.getEdgeLineProvisions(edge.id);
+        for (const pr of provs) {
+          if (this.hasProvisionProps('egenskapslinje', pr)) {
+            return this.extractPickedFromProps('egenskapslinje', 'edge', edge.id, pr);
+          }
+        }
+      }
+    }
+
+    for (const face of this.graph.faces.values()) {
+      if (face.layer !== 'egenskapsomrade') continue;
+      if (!pointInFace2D(rawPt[0], rawPt[1], face.outer, face.holes)) continue;
+      if (this.hasProvisionProps('egenskapsomrade', face.properties)) {
+        return this.extractPickedFromProps('egenskapsomrade', 'face', face.id, face.properties);
+      }
+    }
+
+    const stackedUse = this.getStackedUseFacesAt(rawPt);
+    if (stackedUse.length > 0) {
+      const preferredId =
+        this.selection?.kind === 'face' && stackedUse.some((s) => s.id === this.selection!.id)
+          ? this.selection.id
+          : stackedUse[0].id;
+      const orderedIds = [
+        preferredId,
+        ...stackedUse.map((s) => s.id).filter((id) => id !== preferredId),
+      ];
+      for (const fid of orderedIds) {
+        const face = this.graph.faces.get(fid);
+        if (face && this.hasProvisionProps('anvandningsomrade', face.properties)) {
+          return this.extractPickedFromProps('anvandningsomrade', 'face', face.id, face.properties);
+        }
+      }
+    }
+
     return null;
   }
 
@@ -2075,7 +2542,41 @@ export class DrawController {
     return null;
   }
 
-  private hitTestFace(pt: Coord2D, preferredLayer?: FaceLayerName): string | null {
+  private hitTestFace(
+    pt: Coord2D,
+    preferredLayer?: FaceLayerName,
+    cycleIfSelected = false,
+  ): string | null {
+    if (cycleIfSelected) {
+      const anvStack = this.getStackedUseFacesAt(pt);
+      const egAtPt = Array.from(this.graph.faces.values()).filter(
+        (f) => f.layer === 'egenskapsomrade' && pointInFace2D(pt[0], pt[1], f.outer, f.holes),
+      );
+      if (preferredLayer === 'anvandningsomrade' && anvStack.length > 0) {
+        if (this.selection?.kind === 'face') {
+          const curIdx = anvStack.findIndex((s) => s.id === this.selection!.id);
+          if (curIdx >= 0 && anvStack.length > 1) {
+            return anvStack[(curIdx + 1) % anvStack.length].id;
+          }
+        }
+        return anvStack[0].id;
+      }
+      if (!preferredLayer && anvStack.length > 1) {
+        if (this.selection?.kind === 'face') {
+          const anvIdx = anvStack.findIndex((s) => s.id === this.selection!.id);
+          if (anvIdx >= 0) {
+            return anvStack[(anvIdx + 1) % anvStack.length].id;
+          }
+          const egIdx = egAtPt.findIndex((f) => f.id === this.selection!.id);
+          if (egIdx >= 0) {
+            if (egIdx + 1 < egAtPt.length) return egAtPt[egIdx + 1].id;
+            return anvStack[0].id;
+          }
+        }
+        return egAtPt.length > 0 ? egAtPt[0].id : anvStack[0].id;
+      }
+    }
+
     const order: FaceLayerName[] = preferredLayer
       ? [preferredLayer, 'egenskapsomrade', 'anvandningsomrade', 'planomrade', 'illustration_yta']
       : ['egenskapsomrade', 'anvandningsomrade', 'planomrade', 'illustration_yta'];
@@ -2122,7 +2623,7 @@ export class DrawController {
           this.lastMagicPreview.outer,
           this.lastMagicPreview.holes,
           this.targetFillLayer,
-          this.defaultFillProps,
+          this.applyVerticalBoundsToProps(this.defaultFillProps, this.targetFillLayer),
           {
             combineUse:
               this.targetFillLayer === 'anvandningsomrade' &&
@@ -2204,10 +2705,24 @@ export class DrawController {
     this.lastCadPickPreview = null;
     this.hoveredEdgeForLineAttach = null;
     this.hoveredSelectSummary = null;
+    this.hoveredPipetteSummary = null;
     this.hoveredDeleteTarget = null;
     if (this.tool === 'select') {
       const pickTolM = this.pickToleranceM(meterPerPx, modifiers);
       this.hoveredSelectSummary = this.inspectHoveredObjectsForSelect(rawPt, pickTolM);
+    } else if (this.tool === 'pipette') {
+      const pickTolM = this.pickToleranceM(meterPerPx, modifiers);
+      const hoveredPick = this.pickProvisionAt(rawPt, pickTolM);
+      if (hoveredPick) {
+        const lbl =
+          hoveredPick.beteckning ||
+          formatSymbolTypLabelSv(hoveredPick.symbol_typ ?? '') ||
+          hoveredPick.formulering;
+        this.hoveredPipetteSummary =
+          hoveredPick.formulering && hoveredPick.formulering !== lbl
+            ? `Pipett: ${lbl} — ${hoveredPick.formulering}`
+            : `Pipett: ${lbl}`;
+      }
     } else if (this.tool === 'delete') {
       const pickTolM = this.pickToleranceM(meterPerPx, modifiers);
       this.hoveredDeleteTarget = this.resolveDeleteTargetAt(rawPt, pickTolM);
@@ -2230,7 +2745,7 @@ export class DrawController {
           this.lastMagicPreview.outer,
           this.lastMagicPreview.holes,
           this.targetFillLayer,
-          this.defaultFillProps,
+          this.applyVerticalBoundsToProps(this.defaultFillProps, this.targetFillLayer),
           {
             combineUse:
               this.targetFillLayer === 'anvandningsomrade' &&
@@ -2361,6 +2876,57 @@ export class DrawController {
       };
     }
 
+    // 0b. Pipette tool: pick provision from existing face/edge/point
+    if (this.tool === 'pipette') {
+      const picked = this.pickProvisionAt(rawPt, pickTolM);
+      if (!picked) {
+        this.statusMessage = {
+          kind: 'err',
+          text: 'Ingen bestämmelse hittades på klickad plats.',
+        };
+        this.emit();
+        return;
+      }
+      this.lastPickedProvision = picked;
+      const displayLabel =
+        picked.beteckning ||
+        formatSymbolTypLabelSv(picked.symbol_typ ?? '') ||
+        picked.formulering;
+      if (this.onProvisionPickedCallback) {
+        this.onProvisionPickedCallback(picked);
+        if (!this.statusMessage || this.statusMessage.kind !== 'info') {
+          this.statusMessage = {
+            kind: 'info',
+            text: `Hämtade bestämmelse med pipett: ${displayLabel}`,
+          };
+          this.emit();
+        }
+      } else {
+        this.activateLegendPlacement(
+          {
+            id: picked.katalog_uuid || picked.beteckning || picked.sourceId,
+            title: displayLabel,
+            formulering: picked.formulering,
+            targetLayer: picked.targetLayer,
+            anvandningsform: picked.anvandningsform,
+          },
+          this.freshFeatureProps(picked.properties),
+        );
+        if (picked.vertikal_avgransning_min !== null || picked.vertikal_avgransning_max !== null) {
+          this.activeVerticalBounds = {
+            min: picked.vertikal_avgransning_min,
+            max: picked.vertikal_avgransning_max,
+          };
+        }
+        this.statusMessage = {
+          kind: 'info',
+          text: `Hämtade bestämmelse med pipett: ${displayLabel}`,
+        };
+        this.emit();
+      }
+      return;
+    }
+
     // 1. Select / Ctrl+click point edit / Alt+drag copy
     if (this.tool === 'select') {
       if (modifiers?.alt) {
@@ -2412,11 +2978,16 @@ export class DrawController {
             if (illLineHit) {
               hit = { kind: 'illustration_linje', id: illLineHit };
             } else {
-              const faceHit = this.hitTestFace(rawPt);
+              const faceHit = this.hitTestFace(rawPt, undefined, !modifiers?.shift);
               if (faceHit) hit = { kind: 'face', id: faceHit };
             }
           }
         }
+      }
+      if (hit?.kind === 'face') {
+        this.lastSelectClickPt = [rawPt[0], rawPt[1]];
+      } else {
+        this.lastSelectClickPt = null;
       }
       if (modifiers?.shift) {
         if (hit) {
@@ -2426,6 +2997,17 @@ export class DrawController {
         }
       } else {
         this.selectedItems = hit ? [hit] : [];
+        if (hit?.kind === 'face') {
+          const stack = this.getStackedUseFacesAt(rawPt);
+          const hitIdx = stack.findIndex((s) => s.id === hit!.id);
+          if (stack.length > 1 && hitIdx >= 0) {
+            const cur = stack[hitIdx];
+            this.statusMessage = {
+              kind: 'info',
+              text: `Skikt ${hitIdx + 1}/${stack.length}: ${cur.beteckning || 'Användning'} (${this.formatVerticalLayerSpan(cur.minZ, cur.maxZ)})`,
+            };
+          }
+        }
         this.emit();
       }
       return;
@@ -2637,7 +3219,10 @@ export class DrawController {
             this.targetFillLayer,
             preview.outer,
             preview.holes,
-            this.freshFeatureProps(this.defaultFillProps),
+            this.applyVerticalBoundsToProps(
+              this.freshFeatureProps(this.defaultFillProps),
+              this.targetFillLayer,
+            ),
             { toggleIfSame: true, combineUse },
           );
           if (!applied.ok) {
@@ -2759,7 +3344,10 @@ export class DrawController {
             this.rectTargetLayer,
             rect,
             [],
-            this.freshFeatureProps(this.defaultFillProps),
+            this.applyVerticalBoundsToProps(
+              this.freshFeatureProps(this.defaultFillProps),
+              this.rectTargetLayer,
+            ),
             { toggleIfSame: false },
           );
           if (applied.faceId) {
@@ -3428,7 +4016,10 @@ export class DrawController {
             this.targetFillLayer,
             preview.outer,
             preview.holes,
-            this.freshFeatureProps(properties),
+            this.applyVerticalBoundsToProps(
+              this.freshFeatureProps(properties),
+              this.targetFillLayer,
+            ),
             { toggleIfSame: Boolean(this.activeLegendMeta) },
           );
           if (!applied.ok) return false;
@@ -3447,7 +4038,10 @@ export class DrawController {
           this.graph,
           pt,
           this.targetFillLayer,
-          this.freshFeatureProps(properties),
+          this.applyVerticalBoundsToProps(
+            this.freshFeatureProps(properties),
+            this.targetFillLayer,
+          ),
           tol,
           true,
         );
@@ -3565,7 +4159,10 @@ export class DrawController {
                 this.rectTargetLayer,
                 rect,
                 [],
-                this.freshFeatureProps(this.defaultFillProps),
+                this.applyVerticalBoundsToProps(
+                  this.freshFeatureProps(this.defaultFillProps),
+                  this.rectTargetLayer,
+                ),
                 { toggleIfSame: false },
               );
               if (applied.faceId) {
@@ -3766,7 +4363,10 @@ export class DrawController {
       }
       const activeTitle = this.activeLegendMeta?.title;
       return this.recordMutation(activeTitle ? `Rita ${activeTitle}` : 'Fyll över', () => {
-        const props = this.freshFeatureProps(this.defaultFillProps);
+        const props = this.applyVerticalBoundsToProps(
+          this.freshFeatureProps(this.defaultFillProps),
+          this.targetFillLayer,
+        );
         if (!this.fillOverClipsSameLayer || this.targetFillLayer === 'egenskapsomrade') {
           const applied = applyProvisionToCell(
             this.graph,
@@ -3839,6 +4439,7 @@ export class DrawController {
       this.lastCadPickPreview !== null ||
       this.hoveredEdgeForLineAttach !== null ||
       this.hoveredSelectSummary !== null ||
+      this.hoveredPipetteSummary !== null ||
       this.hoveredDeleteTarget !== null ||
       this.lastRectPreview !== null ||
       this.lastOffsetPreview !== null ||
@@ -3855,6 +4456,7 @@ export class DrawController {
     this.lastCadPickPreview = null;
     this.hoveredEdgeForLineAttach = null;
     this.hoveredSelectSummary = null;
+    this.hoveredPipetteSummary = null;
     this.hoveredDeleteTarget = null;
     this.lastRectPreview = null;
     this.lastOffsetPreview = null;
@@ -3891,6 +4493,7 @@ export class DrawController {
     this.lastCadPickPreview = null;
     this.hoveredEdgeForLineAttach = null;
     this.hoveredSelectSummary = null;
+    this.hoveredPipetteSummary = null;
     this.hoveredDeleteTarget = null;
     this.lastRectPreview = null;
     this.lastOffsetPreview = null;
@@ -4124,6 +4727,9 @@ export class DrawController {
     switch (lower) {
       case 'q':
         this.setTool('select');
+        return true;
+      case 'i':
+        this.setTool('pipette');
         return true;
       case 'w':
         this.setTool('anvandningsgrans');

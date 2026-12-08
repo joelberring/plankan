@@ -5,6 +5,7 @@ import {
   createElement,
   Crosshair,
   FilePlus2,
+  Focus,
   Import,
   Layers,
   Magnet,
@@ -22,11 +23,14 @@ import {
   ZoomOut,
 } from 'lucide';
 import {
+  BoverketCatalog,
   NEUTRAL_PROFILE_ID,
   formatera,
   getOverlappingFacesForFace,
   GRID_STEP_OPTIONS_M,
+  inferEgenskapSymbol,
   OSNAP_TOGGLE_MODES,
+  parseDecimal,
   POLAR_STEP_OPTIONS,
   SNAP_MODE_LABELS_SV,
   SWEREF99_ZONER,
@@ -64,7 +68,10 @@ import { renderBoundarySwatchSvg, renderLegendSwatchSvg } from '../legend/legend
 import {
   buildFeaturePropsFromLegendItem,
   countLegendItemUsage,
+  extractInitialParamsFromFormulering,
+  extractSubscriptIndexFromBeteckning,
   legendItemDisplayTitle,
+  legendSignature,
   type PlanLegendItem,
 } from '../legend/planLegend';
 import {
@@ -82,6 +89,7 @@ import {
   type ArcSubMode,
   type CadSelection,
   type DrawController,
+  type PickedProvisionResult,
   type TransformSubMode,
 } from '../tools/drawController';
 import { createNumericInputBar } from '../tools/numericInput';
@@ -1946,6 +1954,16 @@ export function renderStep2Rita(
     setNumericBarCollapsed(!numericBarCollapsed);
   });
 
+  const cycleLayerBtn = document.createElement('button');
+  cycleLayerBtn.type = 'button';
+  cycleLayerBtn.className = 'pv-btn pv-btn-sm';
+  cycleLayerBtn.setAttribute('data-testid', 'rita-zlayer-cycle-btn');
+  cycleLayerBtn.textContent = I18N_SV.step2.zLayerCycleBtn;
+  cycleLayerBtn.hidden = true;
+  cycleLayerBtn.addEventListener('click', () => {
+    controller.cycleSelectedVerticalLayer();
+  });
+
   const deleteSelectionBtn = document.createElement('button');
   deleteSelectionBtn.type = 'button';
   deleteSelectionBtn.className = 'pv-btn pv-btn-sm pv-btn-warn';
@@ -1956,6 +1974,7 @@ export function renderStep2Rita(
   });
 
   draftActionsEl.append(
+    cycleLayerBtn,
     deleteSelectionBtn,
     bridgeGapsBtn,
     finishDraftBtn,
@@ -2307,18 +2326,41 @@ export function renderStep2Rita(
   let activePanelTab: 'teckenforklaring' | 'objekt' | 'lager' =
     state.hasFocusedIssue || state.highlightPoint ? 'objekt' : 'teckenforklaring';
   let activeLegendId: string | null = state.activeLegendItemId ?? null;
+  let focusedLegendId: string | null = null;
+  let settingFocusSelection = false;
+  let extraLegendItems: PlanLegendItem[] = [];
   let layerPanelImportRole: BoundaryRole = 'egenskapsgrans';
   const planLayerVis: PlanLayerVisibility = createDefaultPlanLayerVisibility();
 
+  const initialBounds = controller.getActiveVerticalBounds();
+  let zLayerMinText = initialBounds.min !== null ? formatera(initialBounds.min, 1) : '';
+  let zLayerMaxText = initialBounds.max !== null ? formatera(initialBounds.max, 1) : '';
+  let zLayerErrorMsg: string | null = null;
+
+  const getAllLegendItems = (): PlanLegendItem[] => {
+    const base = state.planLegend ?? [];
+    if (extraLegendItems.length === 0) return [...base];
+    const seen = new Set(base.map((i) => legendSignature(i)));
+    const merged = [...base];
+    for (const ex of extraLegendItems) {
+      const sig = legendSignature(ex);
+      if (!seen.has(sig)) {
+        seen.add(sig);
+        merged.push(ex);
+      }
+    }
+    return merged;
+  };
+
   const findActiveLegendItem = (): PlanLegendItem | null => {
-    if (!activeLegendId || !state.planLegend) return null;
-    return state.planLegend.find((i) => i.id === activeLegendId) ?? null;
+    if (!activeLegendId) return null;
+    return getAllLegendItems().find((i) => i.id === activeLegendId) ?? null;
   };
 
   const syncActiveLegendBanner = (): void => {
     const activeMeta = controller.getActiveLegendMeta();
     const item = activeMeta
-      ? (state.planLegend?.find((i) => i.id === activeMeta.id) ?? findActiveLegendItem())
+      ? (getAllLegendItems().find((i) => i.id === activeMeta.id) ?? findActiveLegendItem())
       : null;
     if (!item || !activeMeta || activeMeta.id !== item.id) {
       activeLegendBanner.hidden = true;
@@ -2460,6 +2502,7 @@ export function renderStep2Rita(
     }
 
     activeLegendId = item.id;
+    focusedLegendId = null;
     callbacks.onSelectLegendItem?.(item.id);
     controller.activateLegendPlacement(
       {
@@ -2474,6 +2517,157 @@ export function renderStep2Rita(
     syncActiveLegendBanner();
     syncPanel();
   };
+
+  const parsePickedParams = (rawJson: string | null): Record<string, string> => {
+    if (!rawJson) return {};
+    try {
+      const parsed = JSON.parse(rawJson) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        if (v !== null && v !== undefined) out[k] = String(v);
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  };
+
+  const findOrCreateLegendItemFromPicked = (picked: PickedProvisionResult): PlanLegendItem => {
+    const all = getAllLegendItems();
+    const found = all.find((item) => {
+      if (item.targetLayer !== picked.targetLayer) return false;
+      if (picked.katalog_uuid && item.katalogUuid === picked.katalog_uuid) {
+        if (picked.beteckning && item.beteckning !== picked.beteckning) return false;
+        if (picked.formulering && item.formulering && item.formulering !== picked.formulering) {
+          return false;
+        }
+        return true;
+      }
+      if (picked.beteckning && picked.formulering) {
+        return item.beteckning === picked.beteckning && item.formulering === picked.formulering;
+      }
+      if (picked.symbol_typ && picked.formulering) {
+        return item.symbolTyp === picked.symbol_typ && item.formulering === picked.formulering;
+      }
+      return false;
+    });
+    if (found) return found;
+
+    const catalog = BoverketCatalog.load();
+    const entry = picked.katalog_uuid
+      ? catalog.getByUuid(picked.katalog_uuid)
+      : picked.bestammelsekod
+        ? catalog.getByCode(picked.bestammelsekod)
+        : null;
+    const resolvedForm = picked.formulering || entry?.bestammelseformulering || '';
+    const jsonParams = parsePickedParams(picked.parameter_json);
+    const params =
+      Object.keys(jsonParams).length > 0
+        ? jsonParams
+        : entry
+          ? extractInitialParamsFromFormulering(entry, resolvedForm, catalog)
+          : {};
+    const subscriptIndex =
+      entry && entry.beteckning.includes('#')
+        ? extractSubscriptIndexFromBeteckning(picked.beteckning, entry.beteckning.split('#')[0])
+        : null;
+    const sym =
+      picked.symbol_typ ||
+      (picked.targetLayer === 'anvandningsomrade'
+        ? null
+        : inferEgenskapSymbol({
+            symbol_typ: entry?.symbol,
+            bestammelsekod: picked.bestammelsekod || entry?.bestammelsekod,
+            formulering: resolvedForm,
+            kategori: picked.kategori || entry?.kategori,
+            beteckning: picked.beteckning,
+          }));
+    const newItem: PlanLegendItem = {
+      id: `pipette-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      katalogUuid: picked.katalog_uuid || entry?.uuid || '',
+      bestammelsekod: picked.bestammelsekod || entry?.bestammelsekod || '',
+      bestammelsetyp:
+        entry?.bestammelsetyp ??
+        (picked.targetLayer === 'anvandningsomrade'
+          ? 'Användningsbestämmelse'
+          : 'Egenskapsbestämmelse'),
+      anvandningsform: picked.anvandningsform ?? entry?.anvandningsform ?? null,
+      kategori:
+        picked.kategori ??
+        entry?.kategori ??
+        (picked.targetLayer === 'anvandningsomrade' ? 'Användning' : 'Egenskapsbestämmelser'),
+      geometrityp: entry?.geometrityp ?? (picked.targetLayer === 'egenskapslinje' ? 'Linje' : picked.targetLayer === 'egenskapspunkt' ? 'Punkt' : 'Yta'),
+      targetLayer: picked.targetLayer,
+      beteckning: picked.beteckning,
+      formulering: resolvedForm,
+      fargNamn: picked.farg_namn ?? entry?.farg ?? null,
+      symbolTyp: sym || null,
+      vardeNumeriskt: picked.varde_numeriskt,
+      sekundarGrans: picked.sekundar_grans,
+      isPlanWide: false,
+      params,
+      subscriptIndex,
+    };
+    extraLegendItems = [...extraLegendItems, newItem];
+    return newItem;
+  };
+
+  controller.setOnProvisionPicked((picked) => {
+    const item = findOrCreateLegendItemFromPicked(picked);
+    if (picked.vertikal_avgransning_min !== null || picked.vertikal_avgransning_max !== null) {
+      const okBounds = controller.setActiveVerticalBounds(
+        picked.vertikal_avgransning_min,
+        picked.vertikal_avgransning_max,
+      );
+      if (okBounds) {
+        zLayerMinText =
+          picked.vertikal_avgransning_min !== null
+            ? formatera(picked.vertikal_avgransning_min, 1)
+            : '';
+        zLayerMaxText =
+          picked.vertikal_avgransning_max !== null
+            ? formatera(picked.vertikal_avgransning_max, 1)
+            : '';
+        zLayerErrorMsg = null;
+      }
+    }
+
+    const baseProps = buildFeaturePropsFromLegendItem(item);
+    const props =
+      picked.targetLayer === 'anvandningsomrade' && picked.sekundar_anvandning
+        ? {
+            ...baseProps,
+            sekundar_anvandning: picked.sekundar_anvandning,
+            sekundar_katalog_uuid: picked.sekundar_katalog_uuid,
+            kombinerad_beteckning:
+              String(picked.properties['kombinerad_beteckning'] ?? '').trim() ||
+              `${item.beteckning}${picked.sekundar_anvandning}`,
+          }
+        : baseProps;
+
+    activeLegendId = item.id;
+    focusedLegendId = null;
+    callbacks.onSelectLegendItem?.(item.id);
+    const displayTitle = legendItemDisplayTitle(item) || item.formulering;
+    const placementLayer =
+      item.targetLayer === 'administrativ_bestammelse' ? picked.targetLayer : item.targetLayer;
+    controller.activateLegendPlacement(
+      {
+        id: item.id,
+        title: displayTitle,
+        formulering: item.formulering,
+        targetLayer: placementLayer,
+        anvandningsform: item.anvandningsform,
+      },
+      props,
+    );
+    controller.setStatusMessage('info', `${I18N_SV.step2.pipettePickedPrefix}${displayTitle}`);
+    syncActiveLegendBanner();
+    syncPanel();
+    syncControls();
+    scheduleDraw();
+  });
 
   const computePlanLayerCounts = (): PlanLayerCounts => ({
     planomrade: planLayers.planomrade.length,
@@ -2519,7 +2713,7 @@ export function renderStep2Rita(
     legendTab.setAttribute('data-testid', 'step2-tab-teckenforklaring');
     legendTab.className =
       activePanelTab === 'teckenforklaring' ? 'pv-panel-tab is-active' : 'pv-panel-tab';
-    const legCount = state.planLegend?.length ?? 0;
+    const legCount = getAllLegendItems().length;
     legendTab.append(
       makeIcon(Pencil, 14),
       document.createTextNode(`Teckenförklaring (${legCount})`),
@@ -2810,7 +3004,7 @@ export function renderStep2Rita(
       provTitle.textContent = '2. Välj bestämmelse — klicka sedan på ytorna';
       provCard.appendChild(provTitle);
 
-      const legendItems = state.planLegend ?? [];
+      const legendItems = getAllLegendItems();
       if (legendItems.length === 0) {
         const hint = document.createElement('p');
         hint.className = 'pv-muted';
@@ -2894,7 +3088,75 @@ export function renderStep2Rita(
 
             btn.appendChild(txtWrap);
             btn.addEventListener('click', () => activateLegendItem(item));
-            rowWrap.appendChild(btn);
+
+            const focusBtn = document.createElement('button');
+            focusBtn.type = 'button';
+            focusBtn.className =
+              focusedLegendId === item.id
+                ? 'pv-legend-focus-btn is-active'
+                : 'pv-legend-focus-btn';
+            focusBtn.setAttribute('data-testid', `rita-legend-focus-${item.id}`);
+            focusBtn.setAttribute(
+              'aria-label',
+              `${I18N_SV.step2.legendFocusTooltipTitle}: ${itemTitle}`,
+            );
+            setElementTooltip(focusBtn, {
+              title: I18N_SV.step2.legendFocusTooltipTitle,
+              desc: I18N_SV.step2.legendFocusTooltipDesc,
+              side: 'left',
+            });
+            focusBtn.appendChild(makeIcon(Focus, 14));
+            focusBtn.addEventListener('click', () => {
+              const res = controller.selectFeaturesForLegendItem({
+                targetLayer: item.targetLayer,
+                katalogUuid: item.katalogUuid,
+                beteckning: item.beteckning,
+                formulering: item.formulering,
+                symbolTyp: item.symbolTyp,
+                title: itemTitle,
+              });
+              if (res.matched.length === 0) {
+                focusedLegendId = null;
+                settingFocusSelection = true;
+                controller.setSelectedItems([]);
+                settingFocusSelection = false;
+                controller.setStatusMessage('info', I18N_SV.step2.legendFocusEmpty);
+                syncPanel();
+                syncControls();
+                scheduleDraw();
+                return;
+              }
+              activeLegendId = null;
+              callbacks.onSelectLegendItem?.(null);
+              focusedLegendId = item.id;
+              settingFocusSelection = true;
+              controller.setTool('select');
+              controller.setSelectedItems(res.matched);
+              settingFocusSelection = false;
+              controller.setStatusMessage(
+                'info',
+                `Objektfokus (${itemTitle}): ${res.matched.length} ${res.matched.length === 1 ? 'objekt markerat' : 'objekt markerade'}.`,
+              );
+              if (res.bbox) {
+                const [minE, minN, maxE, maxN] = res.bbox;
+                const spanE = Math.max(12, (maxE - minE) * 1.25);
+                const spanN = Math.max(12, (maxN - minN) * 1.25);
+                isZooming = false;
+                gkCache.invalidate();
+                localCenterE = 0.5 * (minE + maxE);
+                localCenterN = 0.5 * (minN + maxN);
+                const vp = currentViewport();
+                localScale = chooseMapFitScale(spanE, spanN, vp.boxMm[2], vp.boxMm[3]);
+                syncScaleSelect(scaleSelect, localScale);
+                callbacks.onViewChanged(localCenterE, localCenterN, localScale);
+              }
+              syncActiveLegendBanner();
+              syncPanel();
+              syncControls();
+              scheduleDraw();
+            });
+
+            rowWrap.append(btn, focusBtn);
 
             grpList.appendChild(rowWrap);
           }
@@ -2933,6 +3195,143 @@ export function renderStep2Rita(
           provCard.appendChild(editRow);
         }
       }
+
+      // 3D-fastighet / Höjdskikt (vertikal_avgransning_min / max)
+      const zBox = document.createElement('div');
+      zBox.className = 'pv-zlayer-box';
+      zBox.setAttribute('data-testid', 'rita-zlayer-box');
+
+      const zHead = document.createElement('h4');
+      zHead.className = 'pv-panel-subheading';
+      zHead.style.margin = '0';
+      zHead.textContent = I18N_SV.step2.zLayerHeading;
+      zBox.appendChild(zHead);
+
+      const zPresetsRow = document.createElement('div');
+      zPresetsRow.className = 'pv-zlayer-presets';
+
+      const zInputsRow = document.createElement('div');
+      zInputsRow.className = 'pv-zlayer-inputs';
+
+      const zMinField = document.createElement('div');
+      zMinField.className = 'pv-field';
+      const zMinLbl = document.createElement('label');
+      zMinLbl.textContent = I18N_SV.step2.zLayerMinLabel;
+      const zMinInp = document.createElement('input');
+      zMinInp.type = 'text';
+      zMinInp.inputMode = 'decimal';
+      zMinInp.className = 'pv-num-input';
+      zMinInp.placeholder = '—';
+      zMinInp.value = zLayerMinText;
+      zMinInp.setAttribute('data-testid', 'rita-zlayer-min');
+      zMinField.append(zMinLbl, zMinInp);
+
+      const zMaxField = document.createElement('div');
+      zMaxField.className = 'pv-field';
+      const zMaxLbl = document.createElement('label');
+      zMaxLbl.textContent = I18N_SV.step2.zLayerMaxLabel;
+      const zMaxInp = document.createElement('input');
+      zMaxInp.type = 'text';
+      zMaxInp.inputMode = 'decimal';
+      zMaxInp.className = 'pv-num-input';
+      zMaxInp.placeholder = '—';
+      zMaxInp.value = zLayerMaxText;
+      zMaxInp.setAttribute('data-testid', 'rita-zlayer-max');
+      zMaxField.append(zMaxLbl, zMaxInp);
+
+      zInputsRow.append(zMinField, zMaxField);
+
+      const zErrEl = document.createElement('div');
+      zErrEl.className = 'pv-banner pv-banner-err';
+      zErrEl.setAttribute('data-testid', 'rita-zlayer-error');
+      zErrEl.hidden = !zLayerErrorMsg;
+      if (zLayerErrorMsg) zErrEl.textContent = zLayerErrorMsg;
+
+      const presetGroundBtn = document.createElement('button');
+      presetGroundBtn.type = 'button';
+      presetGroundBtn.className = 'pv-btn pv-btn-sm';
+      presetGroundBtn.setAttribute('data-testid', 'rita-zlayer-preset-ground');
+      presetGroundBtn.textContent = I18N_SV.step2.zLayerGround;
+
+      const presetUpperBtn = document.createElement('button');
+      presetUpperBtn.type = 'button';
+      presetUpperBtn.className = 'pv-btn pv-btn-sm';
+      presetUpperBtn.setAttribute('data-testid', 'rita-zlayer-preset-upper');
+      presetUpperBtn.textContent = I18N_SV.step2.zLayerUpper;
+
+      const presetUnderBtn = document.createElement('button');
+      presetUnderBtn.type = 'button';
+      presetUnderBtn.className = 'pv-btn pv-btn-sm';
+      presetUnderBtn.setAttribute('data-testid', 'rita-zlayer-preset-underground');
+      presetUnderBtn.textContent = I18N_SV.step2.zLayerUnderground;
+
+      const refreshZPresetClasses = (): void => {
+        const cur = controller.getActiveVerticalBounds();
+        const isGround = cur.min === null && cur.max === null;
+        const isUpper = cur.min === 10 && cur.max === 30;
+        const isUnder = cur.min === -6 && cur.max === 0;
+        presetGroundBtn.classList.toggle('is-toggled', isGround);
+        presetUpperBtn.classList.toggle('is-toggled', isUpper);
+        presetUnderBtn.classList.toggle('is-toggled', isUnder);
+      };
+
+      const parseZField = (raw: string): number | null | 'invalid' => {
+        const t = raw.trim();
+        if (!t) return null;
+        try {
+          const val = parseDecimal(t);
+          return Number.isFinite(val) ? val : 'invalid';
+        } catch {
+          return 'invalid';
+        }
+      };
+
+      const commitZInputs = (): void => {
+        zLayerMinText = zMinInp.value;
+        zLayerMaxText = zMaxInp.value;
+        const minVal = parseZField(zLayerMinText);
+        const maxVal = parseZField(zLayerMaxText);
+        if (minVal === 'invalid' || maxVal === 'invalid') {
+          zLayerErrorMsg = 'Ogiltigt höjdvärde (RH 2000).';
+          zErrEl.textContent = zLayerErrorMsg;
+          zErrEl.hidden = false;
+          return;
+        }
+        if (minVal !== null && maxVal !== null && minVal >= maxVal) {
+          zLayerErrorMsg = I18N_SV.step2.zLayerRangeInvalid;
+          zErrEl.textContent = zLayerErrorMsg;
+          zErrEl.hidden = false;
+          return;
+        }
+        zLayerErrorMsg = null;
+        zErrEl.hidden = true;
+        controller.setActiveVerticalBounds(minVal, maxVal);
+        refreshZPresetClasses();
+      };
+
+      const applyZPreset = (min: number | null, max: number | null): void => {
+        zLayerMinText = min !== null ? formatera(min, 0) : '';
+        zLayerMaxText = max !== null ? formatera(max, 0) : '';
+        zMinInp.value = zLayerMinText;
+        zMaxInp.value = zLayerMaxText;
+        zLayerErrorMsg = null;
+        zErrEl.hidden = true;
+        controller.setActiveVerticalBounds(min, max);
+        refreshZPresetClasses();
+      };
+
+      presetGroundBtn.addEventListener('click', () => applyZPreset(null, null));
+      presetUpperBtn.addEventListener('click', () => applyZPreset(10, 30));
+      presetUnderBtn.addEventListener('click', () => applyZPreset(-6, 0));
+      zMinInp.addEventListener('input', commitZInputs);
+      zMaxInp.addEventListener('input', commitZInputs);
+      zMinInp.addEventListener('change', commitZInputs);
+      zMaxInp.addEventListener('change', commitZInputs);
+
+      refreshZPresetClasses();
+      zPresetsRow.append(presetGroundBtn, presetUpperBtn, presetUnderBtn);
+      zBox.append(zPresetsRow, zInputsRow, zErrEl);
+      provCard.appendChild(zBox);
 
       paletteRoot.appendChild(provCard);
       tabBody.appendChild(paletteRoot);
@@ -3088,6 +3487,22 @@ export function renderStep2Rita(
     finishDraftBtn.hidden = !drafting || draft.draftPoints.length < 2;
     cancelDraftBtn.hidden = !drafting && tool === 'select';
 
+    const stackedUseAtSel =
+      tool === 'select' && !drafting
+        ? controller.getOverlappingVerticalUseFacesAtSelection()
+        : [];
+    if (stackedUseAtSel.length > 1) {
+      const selId = controller.getSelection()?.id ?? '';
+      const curIdx = stackedUseAtSel.findIndex((s) => s.id === selId);
+      cycleLayerBtn.hidden = false;
+      cycleLayerBtn.textContent =
+        curIdx >= 0
+          ? `${I18N_SV.step2.zLayerCycleBtn} (${curIdx + 1}/${stackedUseAtSel.length})`
+          : I18N_SV.step2.zLayerCycleBtn;
+    } else {
+      cycleLayerBtn.hidden = true;
+    }
+
     const selSummary = controller.getSelectionSummary();
     if (!drafting && selSummary.count >= 1) {
       deleteSelectionBtn.hidden = false;
@@ -3218,6 +3633,9 @@ export function renderStep2Rita(
       }
     }
     if (selChanged || revChanged) {
+      if (selChanged && !settingFocusSelection) {
+        focusedLegendId = null;
+      }
       lastSelectionSig = selSig;
       syncPanel();
     }
@@ -3946,6 +4364,7 @@ export function renderStep2Rita(
     closeInlineTextInput();
     if (closeToolWheel) closeToolWheel();
     unsubController();
+    controller.setOnProvisionPicked(null);
     controller.clearHoverPreview();
     detachShortcuts();
     window.removeEventListener('pointerdown', onDocPointerDownForOsnap, true);

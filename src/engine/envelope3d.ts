@@ -1397,6 +1397,41 @@ function buildGableEndWalls3d(
   return walls;
 }
 
+interface VerticalRange {
+  readonly min: number | null;
+  readonly max: number | null;
+}
+
+function parseOptionalVerticalNum(val: unknown): number | null {
+  if (val === null || val === undefined || typeof val === 'boolean') return null;
+  if (typeof val === 'string' && val.trim() === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+function getVerticalRange(props: FeatureProperties): VerticalRange {
+  return {
+    min: parseOptionalVerticalNum(props.vertikal_avgransning_min),
+    max: parseOptionalVerticalNum(props.vertikal_avgransning_max),
+  };
+}
+
+function hasExplicitVerticalBounds(r: VerticalRange): boolean {
+  return r.min !== null || r.max !== null;
+}
+
+function verticalBoundsOverlap(propsA: FeatureProperties, propsB: FeatureProperties): boolean {
+  const a = getVerticalRange(propsA);
+  const b = getVerticalRange(propsB);
+  if (!hasExplicitVerticalBounds(a) || !hasExplicitVerticalBounds(b)) return true;
+  const loA = a.min ?? -Infinity;
+  const hiA = a.max ?? Infinity;
+  const loB = b.min ?? -Infinity;
+  const hiB = b.max ?? Infinity;
+  if (loA > hiA || loB > hiB) return true;
+  return !(hiA <= loB || hiB <= loA);
+}
+
 // ---------------------------------------------------------------------------
 // Zone height resolution
 // ---------------------------------------------------------------------------
@@ -1407,7 +1442,11 @@ function resolveZoneHeightAndRoof(
   fStyle: FProvisionStyle,
   groundZ: number,
   defaultFloorHeightM: number,
-): readonly [number, number, number, string, number] {
+  vRange?: VerticalRange,
+): readonly [number, number, number, string, number, number] {
+  const baseZ = vRange?.min ?? groundZ;
+  const vMax = vRange?.max ?? null;
+
   let chosenH: number | null = null;
   let chosenBasis = 'default';
   let chosenAbs = false;
@@ -1437,38 +1476,58 @@ function resolveZoneHeightAndRoof(
   let rawRise = pitch > 0 ? Math.tan((pitch * Math.PI) / 180.0) * Math.max(frame.halfW, 0.5) : 0.0;
   rawRise = Math.min(rawRise, 8.0);
 
+  let eavesZ: number;
+  let ridgeZ: number;
+  let basisOut = chosenBasis;
+
   if (chosenH === null) {
+    if (vMax !== null && vMax > baseZ) {
+      ridgeZ = Math.max(baseZ + 0.2, vMax);
+      const span = ridgeZ - baseZ;
+      const cappedRise = pitch > 0 ? Math.min(rawRise, span * 0.45) : 0.0;
+      eavesZ = pitch > 0 ? Math.max(baseZ + Math.min(2.0, span * 0.5), ridgeZ - cappedRise) : ridgeZ;
+      return [eavesZ, ridgeZ, Math.max(0.2, span), 'vertikal_avgransning', pitch, baseZ];
+    }
     const maxHM = DEFAULT_FALLBACK_HEIGHT_M;
-    const ridgeZ = groundZ + maxHM;
-    const eavesZ = pitch > 0 ? Math.max(groundZ + 2.4, ridgeZ - rawRise) : ridgeZ;
-    return [eavesZ, ridgeZ, maxHM, 'default', pitch];
+    ridgeZ = baseZ + maxHM;
+    eavesZ = pitch > 0 ? Math.max(baseZ + 2.4, ridgeZ - rawRise) : ridgeZ;
+    return [eavesZ, ridgeZ, maxHM, 'default', pitch, baseZ];
   }
 
   if (chosenBasis === 'vaningar') {
     const floors = Math.max(1.0, chosenH);
     const maxHM = floors * defaultFloorHeightM + (pitch > 0 ? 2.0 : 0.5);
-    const ridgeZ = groundZ + maxHM;
-    const eavesZ = groundZ + floors * defaultFloorHeightM;
-    return [eavesZ, ridgeZ, maxHM, 'vaningar', pitch];
+    ridgeZ = baseZ + maxHM;
+    eavesZ = baseZ + floors * defaultFloorHeightM;
+  } else if (chosenBasis === 'byggnadshojd') {
+    eavesZ = chosenAbs ? chosenH : baseZ + chosenH;
+    if (eavesZ <= baseZ + 0.5) eavesZ = baseZ + Math.max(0.5, chosenH);
+    ridgeZ = eavesZ + rawRise;
+  } else {
+    ridgeZ = chosenAbs ? chosenH : baseZ + chosenH;
+    if (ridgeZ <= baseZ + 0.5) ridgeZ = baseZ + Math.max(0.5, chosenH);
+    const rawSpan = Math.max(0.5, ridgeZ - baseZ);
+    eavesZ = ridgeZ;
+    if (pitch > 0) {
+      const cappedRise = Math.min(rawRise, rawSpan * 0.45);
+      eavesZ = Math.min(ridgeZ, Math.max(baseZ + 2.0, ridgeZ - cappedRise));
+    }
   }
 
-  if (chosenBasis === 'byggnadshojd') {
-    let eavesZ = chosenAbs ? chosenH : groundZ + chosenH;
-    if (eavesZ <= groundZ + 0.5) eavesZ = groundZ + Math.max(0.5, chosenH);
-    const ridgeZ = eavesZ + rawRise;
-    const maxHM = Math.max(0.5, ridgeZ - groundZ);
-    return [eavesZ, ridgeZ, maxHM, 'byggnadshojd', pitch];
+  if (vMax !== null && ridgeZ > vMax) {
+    ridgeZ = Math.max(baseZ + 0.2, vMax);
+    const span = ridgeZ - baseZ;
+    if (pitch <= 0) {
+      eavesZ = ridgeZ;
+    } else {
+      const cappedRise = Math.min(rawRise, span * 0.45);
+      eavesZ = Math.min(ridgeZ, Math.max(baseZ + Math.min(2.0, span * 0.5), ridgeZ - cappedRise));
+    }
+    basisOut = `${chosenBasis}+vertikal_cap`;
   }
 
-  let ridgeZ = chosenAbs ? chosenH : groundZ + chosenH;
-  if (ridgeZ <= groundZ + 0.5) ridgeZ = groundZ + Math.max(0.5, chosenH);
-  const maxHM = Math.max(0.5, ridgeZ - groundZ);
-  let eavesZ = ridgeZ;
-  if (pitch > 0) {
-    const cappedRise = Math.min(rawRise, maxHM * 0.45);
-    eavesZ = Math.min(ridgeZ, Math.max(groundZ + 2.0, ridgeZ - cappedRise));
-  }
-  return [eavesZ, ridgeZ, maxHM, chosenBasis, pitch];
+  const maxHM = Math.max(0.2, ridgeZ - baseZ);
+  return [eavesZ, ridgeZ, maxHM, basisOut, pitch, baseZ];
 }
 
 function buildFSummary(fStyle: FProvisionStyle): string {
@@ -1503,13 +1562,13 @@ export function build3dEnvelope(
   const egFeats = layers.egenskapsomrade ?? [];
   const heightPoints = collectGroundHeightPoints(layers);
 
-  const prickPolys: PcPolygon[] = [];
-  const korsEntries: Array<{ geom: PcPolygon[]; totalArea: number }> = [];
-  const underPolys: PcPolygon[] = [];
+  const prickEntries: Array<{ geom: PcPolygon[]; props: FeatureProperties }> = [];
+  const korsEntries: Array<{ geom: PcPolygon[]; props: FeatureProperties; totalArea: number }> = [];
+  const underEntries: Array<{ geom: PcPolygon[]; props: FeatureProperties }> = [];
   const hEntries: Array<{ geom: PcPolygon[]; props: FeatureProperties; totalArea: number }> = [];
   const eEntries: Array<{ geom: PcPolygon[]; props: FeatureProperties }> = [];
   const fEntries: Array<{ geom: PcPolygon[]; props: FeatureProperties }> = [];
-  const setbackEntries: Array<{ geom: PcPolygon[]; distM: number }> = [];
+  const setbackEntries: Array<{ geom: PcPolygon[]; props: FeatureProperties; distM: number }> = [];
 
   for (const ef of egFeats) {
     const polys = extractPolygons2D(ef.geometry);
@@ -1526,9 +1585,9 @@ export function build3dEnvelope(
       formLow.includes('får inte uppföras') ||
       formLow.includes('inte förses med byggnad')
     ) {
-      prickPolys.push(...polys);
+      prickEntries.push({ geom: polys, props: p });
     } else if (sym === 'korsmark' || formLow.includes('komplementbyggnad')) {
-      korsEntries.push({ geom: polys, totalArea: multiPolygonArea2D(polys) });
+      korsEntries.push({ geom: polys, props: p, totalArea: multiPolygonArea2D(polys) });
     } else if (
       sym === 'under_mark' ||
       sym === 'undermark' ||
@@ -1536,7 +1595,7 @@ export function build3dEnvelope(
       sym === 'byggnadsverk_under_mark' ||
       formLow.includes('byggnadsverk under mark')
     ) {
-      underPolys.push(...polys);
+      underEntries.push({ geom: polys, props: p });
     }
 
     if (
@@ -1568,15 +1627,10 @@ export function build3dEnvelope(
     if (bet.startsWith('p') || kat.includes('placering')) {
       const sb = parseSetbackM(form);
       if (sb !== null && sb > 0) {
-        setbackEntries.push({ geom: polys, distM: sb });
+        setbackEntries.push({ geom: polys, props: p, distM: sb });
       }
     }
   }
-
-  const prickUnion = unionPolygons(prickPolys);
-  const korsUnion = unionPolygons(korsEntries.flatMap((k) => k.geom));
-  const underUnion = unionPolygons(underPolys);
-  const exclusionUnion = unionPolygons([...prickUnion, ...underUnion, ...korsUnion]);
 
   const features: Envelope3DFeature[] = [];
   let totalFootprintM2 = 0;
@@ -1595,11 +1649,73 @@ export function build3dEnvelope(
     const anvPolys = extractPolygons2D(af.geometry);
     if (anvPolys.length === 0) continue;
 
+    const vRange = getVerticalRange(aprops);
+    const zoneSampleGroundZ = resolveGroundZ(anvPolys[0], heightPoints, defaultGroundZ);
+
+    // Vertically delimited volume entirely at or below ground (e.g. underground garage -6..0 m):
+    // emit ONLY `under_mark` so shadows.ts & sunHours.ts never treat it as an above-ground shadow-caster.
+    if (vRange.max !== null && vRange.max <= zoneSampleGroundZ) {
+      if (includeUnderMark) {
+        for (const up of anvPolys) {
+          const uArea = polygonArea2D(up);
+          if (uArea <= 1e-3) continue;
+          const groundZ = resolveGroundZ(up, heightPoints, defaultGroundZ);
+          if (vRange.max > groundZ) continue;
+          const baseZ =
+            vRange.min !== null
+              ? Math.min(vRange.min, vRange.max - 0.2)
+              : vRange.max - DEFAULT_UNDER_MARK_DEPTH_M;
+          const topZ = vRange.max;
+          const extrusion = Math.max(0.2, topZ - baseZ);
+          features.push({
+            fid: null,
+            geometry: asMultiPolygonZ([stripZPolygon(up, 0.0)]),
+            properties: {
+              objekt_uuid: makeUuid(),
+              source_anvandning_uuid: anvUuid,
+              primar_beteckning: primarBet,
+              part_type: 'under_mark',
+              base_z_m: roundDecimals(baseZ, 3),
+              top_z_m: roundDecimals(topZ, 3),
+              extrusion_m: roundDecimals(extrusion, 3),
+              ground_z_rh2000: roundDecimals(groundZ, 3),
+              max_height_m: roundDecimals(extrusion, 3),
+              height_basis: 'under_mark',
+              max_bya_m2: roundDecimals(uArea, 2),
+              footprint_area_m2: roundDecimals(uArea, 2),
+              roof_type: 'platt',
+              roof_pitch_deg: 0.0,
+              facade_color_hex: '#7A8C99',
+              facade_material: 'underbyggnad / garage',
+              roof_color_hex: '#6B7C88',
+              roof_material: 'bjälklag',
+              render_color_hex: '#7A8C99',
+              opacity: 0.55,
+              f_provisions_summary: `Underjordisk anläggning (${roundDecimals(baseZ, 1)}..${roundDecimals(topZ, 1)} m).`,
+            },
+          });
+        }
+      }
+      continue;
+    }
+
+    const prickUnion = unionPolygons(
+      prickEntries.filter((e) => verticalBoundsOverlap(aprops, e.props)).flatMap((e) => e.geom),
+    );
+    const matchingKorsEntries = korsEntries.filter((k) => verticalBoundsOverlap(aprops, k.props));
+    const korsUnion = unionPolygons(matchingKorsEntries.flatMap((k) => k.geom));
+    const underPolys = underEntries
+      .filter((u) => verticalBoundsOverlap(aprops, u.props))
+      .flatMap((u) => u.geom);
+    const underUnion = unionPolygons(underPolys);
+    const exclusionUnion = unionPolygons([...prickUnion, ...underUnion, ...korsUnion]);
+
     const parentArea = Math.max(multiPolygonArea2D(anvPolys), 1e-6);
     let buildableZones = differencePolygons(anvPolys, exclusionUnion);
 
     if (prickUnion.length === 0) {
       for (const sb of setbackEntries) {
+        if (!verticalBoundsOverlap(aprops, sb.props)) continue;
         if (intersectPolygons(anvPolys, sb.geom).length > 0) {
           const inset = buildableZones.flatMap((p) => bufferPolygon2D(p, -sb.distM));
           if (inset.length > 0) buildableZones = inset;
@@ -1609,6 +1725,7 @@ export function build3dEnvelope(
 
     const zoneELimits: Array<readonly [number, string]> = [];
     for (const ee of eEntries) {
+      if (!verticalBoundsOverlap(aprops, ee.props)) continue;
       const inter = intersectPolygons(anvPolys, ee.geom);
       if (multiPolygonArea2D(inter) > 1e-3) {
         const [eVal, eKind] = parseEProvisionLimit(String(ee.props.formulering ?? ''));
@@ -1618,6 +1735,7 @@ export function build3dEnvelope(
 
     const zoneHProps: FeatureProperties[] = [];
     for (const he of hEntries) {
+      if (!verticalBoundsOverlap(aprops, he.props)) continue;
       if (multiPolygonArea2D(intersectPolygons(anvPolys, he.geom)) > 1e-3) {
         zoneHProps.push(he.props);
       }
@@ -1625,6 +1743,7 @@ export function build3dEnvelope(
 
     const zoneFTexts: string[] = [];
     for (const fe of fEntries) {
+      if (!verticalBoundsOverlap(aprops, fe.props)) continue;
       if (multiPolygonArea2D(intersectPolygons(anvPolys, fe.geom)) > 1e-3) {
         const ft = String(fe.props.formulering ?? '').trim();
         if (ft) zoneFTexts.push(ft);
@@ -1646,6 +1765,7 @@ export function build3dEnvelope(
         fStyle,
         groundZ,
         defaultFloorHeightM,
+        vRange,
       );
 
       let maxByaM2: number | null = null;
@@ -1675,22 +1795,23 @@ export function build3dEnvelope(
       const fpArea = polygonArea2D(finalPoly);
       if (fpArea <= 1e-3) continue;
 
-      const [eavesZ, ridgeZ, maxHM, hBasis, pitch] = resolveZoneHeightAndRoof(
+      const [eavesZ, ridgeZ, maxHM, hBasis, pitch, baseZ] = resolveZoneHeightAndRoof(
         finalPoly,
         zoneHProps,
         fStyle,
         groundZ,
         defaultFloorHeightM,
+        vRange,
       );
 
       const isFlatCap = fStyle.roofType === 'platt' || ridgeZ <= eavesZ + 1e-4;
       let capH = 0.0;
       let facadeTopZ = eavesZ;
-      let facadeExtrusion = Math.max(0.2, eavesZ - groundZ);
+      let facadeExtrusion = Math.max(0.2, eavesZ - baseZ);
       if (isFlatCap) {
-        capH = Math.min(0.25, Math.max(0.05, (ridgeZ - groundZ) * 0.2));
+        capH = Math.min(0.25, Math.max(0.05, (ridgeZ - baseZ) * 0.2));
         facadeTopZ = ridgeZ - capH;
-        facadeExtrusion = Math.max(0.2, facadeTopZ - groundZ);
+        facadeExtrusion = Math.max(0.2, facadeTopZ - baseZ);
       }
 
       totalFootprintM2 += fpArea;
@@ -1723,7 +1844,7 @@ export function build3dEnvelope(
           ...commonMeta,
           objekt_uuid: makeUuid(),
           part_type: 'facade',
-          base_z_m: roundDecimals(groundZ, 3),
+          base_z_m: roundDecimals(baseZ, 3),
           top_z_m: roundDecimals(facadeTopZ, 3),
           extrusion_m: roundDecimals(facadeExtrusion, 3),
           render_color_hex: fStyle.facadeColorHex,
@@ -1788,7 +1909,7 @@ export function build3dEnvelope(
     }
 
     // Korsmark accessory buildings (capped at DEFAULT_KORSMARK_HEIGHT_M unless explicit h-provision)
-    for (const ke of korsEntries) {
+    for (const ke of matchingKorsEntries) {
       let kInter = intersectPolygons(ke.geom, anvPolys);
       if (prickUnion.length > 0) {
         kInter = differencePolygons(kInter, prickUnion);
@@ -1797,10 +1918,14 @@ export function build3dEnvelope(
         const kArea = polygonArea2D(kp);
         if (kArea <= 1e-3) continue;
         const groundZ = resolveGroundZ(kp, heightPoints, defaultGroundZ);
+        const kBaseZ = vRange.min ?? groundZ;
 
         let kHeight = DEFAULT_KORSMARK_HEIGHT_M;
         let kBasis = 'default';
         for (const he of hEntries) {
+          if (!verticalBoundsOverlap(aprops, he.props) || !verticalBoundsOverlap(ke.props, he.props)) {
+            continue;
+          }
           if (he.totalArea <= 1.2 * ke.totalArea) {
             const interArea = multiPolygonArea2D(intersectPolygons(he.geom, [kp]));
             if (interArea > 0.5 * kArea) {
@@ -1812,7 +1937,7 @@ export function build3dEnvelope(
                 if (basis === 'vaningar') {
                   kHeight = Math.max(1.0, val) * defaultFloorHeightM;
                 } else if (isAbs) {
-                  kHeight = Math.max(0.5, val - groundZ);
+                  kHeight = Math.max(0.5, val - kBaseZ);
                 } else {
                   kHeight = Math.max(0.5, val);
                 }
@@ -1820,6 +1945,9 @@ export function build3dEnvelope(
               break;
             }
           }
+        }
+        if (vRange.max !== null && kBaseZ + kHeight > vRange.max) {
+          kHeight = Math.max(0.2, vRange.max - kBaseZ);
         }
 
         totalFootprintM2 += kArea;
@@ -1832,8 +1960,8 @@ export function build3dEnvelope(
             source_anvandning_uuid: anvUuid,
             primar_beteckning: primarBet,
             part_type: 'korsmark_accessory',
-            base_z_m: roundDecimals(groundZ, 3),
-            top_z_m: roundDecimals(groundZ + kHeight, 3),
+            base_z_m: roundDecimals(kBaseZ, 3),
+            top_z_m: roundDecimals(kBaseZ + kHeight, 3),
             extrusion_m: roundDecimals(kHeight, 3),
             ground_z_rh2000: roundDecimals(groundZ, 3),
             max_height_m: roundDecimals(kHeight, 3),

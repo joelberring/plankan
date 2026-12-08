@@ -363,11 +363,11 @@ function drawGrundkartaSwatch(
   swH: number,
   fs: number,
 ): void {
-  const g = '#8C8C8C';
+  const g = '#595959';
   const cy = y + swH * 0.5;
   const x0 = x + 0.4 * fs;
   const x1 = x + swW - 0.4 * fs;
-  const strokeW = 0.16 * fs;
+  const strokeW = 0.26 * fs;
 
   painter.save();
   painter.setStroke(g, strokeW, 1.0);
@@ -419,7 +419,7 @@ function drawGrundkartaSwatch(
       colorHex: g,
     });
   } else if (kind === 'byggnad') {
-    painter.setStroke(g, 0.2 * fs, 1.0);
+    painter.setStroke(g, 0.22 * fs, 1.0);
     painter.beginPath();
     painter.rect(x + swW * 0.5 - 4.0 * fs, y + 0.6 * fs, 8.0 * fs, swH - 1.2 * fs);
     painter.stroke();
@@ -462,7 +462,7 @@ function drawGrundkartaSwatch(
     }
     painter.fill('nonzero');
   } else if (kind === 'kurva') {
-    painter.setStroke('#00B85C', 0.18 * fs, 1.0);
+    painter.setStroke('#00B85C', 0.22 * fs, 1.0);
     painter.beginPath();
     painter.moveTo(x0, cy + 0.9 * fs);
     painter.lineTo(x + swW * 0.28, cy + 0.7 * fs);
@@ -653,7 +653,7 @@ function drawProvisionsAndUpplysningar(
       y += 4.0 * fs;
       const up = model.upplysningar;
       const upHeadPt = (SBK_PT.up_head ?? 15.0) * fs;
-      const upBodyPt = (SBK_PT.up_body ?? 10.0) * fs;
+      const upBodyPt = 11.5 * fs;
       const upLineMm = upBodyPt * PT_TO_MM * 1.2;
 
       painter.setFont(upHeadPt, { bold: true, family: 'Arimo' });

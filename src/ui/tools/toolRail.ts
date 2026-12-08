@@ -19,6 +19,7 @@ import {
   MoveHorizontal,
   PaintBucket,
   PenTool,
+  Pipette,
   PlusCircle,
   Radius,
   RectangleHorizontal,
@@ -51,6 +52,13 @@ export const CAD_RAIL_TOOLS: readonly RailToolItem[] = [
     keyHint: 'Q',
     help: 'Markera yta, linje, hörn eller punkt (Ctrl+klick redigerar punkt)',
     iconNode: MousePointer2,
+  },
+  {
+    id: 'pipette',
+    label: CAD_TOOL_LABELS_SV.pipette,
+    keyHint: 'I',
+    help: 'Hämta användning och bestämmelser från ett ritat objekt',
+    iconNode: Pipette,
   },
   {
     id: 'planomradesgrans',

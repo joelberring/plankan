@@ -698,7 +698,7 @@ export function measureUpplysningarHeightMm(
   measurer: TextMeasurer,
 ): number {
   const headPt = (SBK_PT.up_head ?? 15.0) * fs;
-  const bodyPt = (SBK_PT.up_body ?? 10.0) * fs;
+  const bodyPt = 11.5 * fs;
   const lineMm = bodyPt * PT_TO_MM * 1.2;
   const paraGap = 1.6 * fs;
 

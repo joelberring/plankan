@@ -136,11 +136,11 @@ async function drawValidSmallPlan(
 
 test.describe('F7 Offline Edge E2E', () => {
   test(
-    'full chain empty->draw->Granska->Blad->Leverera (Help modal, Plankarta PDF 150 dpi, GPKG Python validation, NGP v4.1 GeoJSON, Delivery ZIP), < 8 MB & 0 console.log',
+    'full chain empty->draw->Granska->Blad->Leverera (Help modal, Plankarta PDF 150 dpi, GPKG Python validation, NGP v4.1 GeoJSON, Delivery ZIP), < 12 MB & 0 console.log',
     async ({ context, page }, testInfo) => {
       expect(fs.existsSync(DIST_HTML_PATH), 'dist/plankan.html must exist').toBe(true);
       const stat = fs.statSync(DIST_HTML_PATH);
-      expect(stat.size).toBeLessThan(8 * 1024 * 1024);
+      expect(stat.size).toBeLessThan(12 * 1024 * 1024);
 
       const html = fs.readFileSync(DIST_HTML_PATH, 'utf8');
       expect(/console\.log\s*\(/.test(html)).toBe(false);

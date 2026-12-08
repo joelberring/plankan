@@ -4195,3 +4195,390 @@ textarea {
   justify-content: space-between;
   gap: 8px;
 }
+
+/* ---------- Fas 1–4: Planmallar, Objektfokus, 3D-höjdskikt, Nyckeltal, Soltimmar, Leverera & Planbeskrivning ---------- */
+/* Strikt platt formspråk enligt GRAFISK_FORM.md: 0px hörnradie, 0 box-shadow, 0 gradienter, hög WCAG AA-kontrast. */
+
+/* Planmallar i Ny plan-dialogen */
+.pv-template-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.pv-template-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 0;
+  border-left: 4px solid var(--pk-ockraljus-2);
+  border-radius: 0;
+  background: var(--pk-ljus);
+  color: var(--pk-umbra);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pv-template-card:hover {
+  background: var(--pk-ockraljus);
+}
+
+.pv-template-card.is-selected {
+  background: var(--pk-umbra);
+  color: var(--pk-ljus);
+  border-left-color: var(--pk-ockra);
+}
+
+.pv-template-card-title {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.pv-template-card-desc {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--pk-text-2);
+}
+
+.pv-template-card.is-selected .pv-template-card-desc {
+  color: #e3cbb0;
+}
+
+@media (max-width: 560px) {
+  .pv-template-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Kompakt Objektfokus-ikonknapp i .pv-rita-legend-row */
+.pv-legend-focus-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--pk-ockraljus);
+  color: var(--pk-umbra);
+  cursor: pointer;
+}
+
+.pv-legend-focus-btn:hover:not(:disabled) {
+  background: var(--pk-ockra);
+  color: var(--pk-umbra);
+}
+
+.pv-legend-focus-btn:disabled {
+  background: var(--pk-glod-2);
+  color: #94735c;
+  cursor: not-allowed;
+}
+
+.pv-legend-focus-btn.is-active {
+  background: var(--pk-umbra);
+  color: var(--pk-ljus);
+}
+
+/* Höjdskikt / 3D-fastighet i Rita plan */
+.pv-zlayer-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--pk-ljus);
+  border-left: 4px solid var(--pk-ockra);
+  border-radius: 0;
+  margin-top: 8px;
+}
+
+.pv-zlayer-presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.pv-zlayer-presets .pv-btn {
+  width: 100%;
+  height: 30px;
+  padding: 0 6px;
+  justify-content: center;
+  font-size: 11.5px;
+  border-radius: 0;
+}
+
+.pv-zlayer-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.pv-zlayer-inputs .pv-field {
+  min-width: 0;
+}
+
+.pv-zlayer-inputs .pv-num-input {
+  width: 100%;
+  height: 30px;
+  background: var(--pk-glod);
+  border-radius: 0;
+}
+
+/* Nyckeltal KPI-rutnät, kompakta zebratabeller & inline-reglage */
+.pv-controls-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  background: var(--pk-glod);
+  border-radius: 0;
+}
+
+.pv-controls-inline .pv-field {
+  min-width: 110px;
+}
+
+.pv-controls-inline .pv-num-input,
+.pv-controls-inline .pv-select {
+  height: 32px;
+  border-radius: 0;
+}
+
+.pv-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 4px;
+  margin: 12px 0;
+}
+
+.pv-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  background: var(--pk-ljus);
+  border-left: 4px solid var(--pk-ockra);
+  border-radius: 0;
+  min-width: 0;
+}
+
+.pv-kpi-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-secondary);
+}
+
+.pv-kpi-value {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--pk-umbra);
+}
+
+.pv-kpi-sub {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.pv-table-compact {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  margin-top: 8px;
+}
+
+.pv-table-compact th,
+.pv-table-compact td {
+  padding: 5px 8px;
+  border: 0;
+  text-align: left;
+  vertical-align: top;
+}
+
+.pv-table-compact th {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-secondary);
+  background: var(--pk-ockraljus);
+}
+
+.pv-table-compact tbody tr:nth-child(odd) td {
+  background: var(--pk-ljus);
+}
+
+.pv-table-compact tbody tr:nth-child(even) td {
+  background: var(--pk-glod);
+}
+
+.pv-table-compact td.is-num,
+.pv-table-compact th.is-num {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Lägesväxlare i Solstudie (Skuggmatris vs Soltimmeskarta) */
+.pv-mode-tabs {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
+  background: var(--pk-glod-2);
+  padding: 2px;
+  border-radius: 0;
+}
+
+.pv-mode-tab {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: var(--pk-ockraljus);
+  color: var(--pk-umbra);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pv-mode-tab:hover:not(:disabled) {
+  background: var(--pk-ockraljus-2);
+}
+
+.pv-mode-tab.is-active {
+  background: var(--pk-umbra);
+  color: var(--pk-ljus);
+}
+
+/* Valbara bilagor i Leverera */
+.pv-attachment-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 12px 0;
+}
+
+.pv-attachment-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--pk-ljus);
+  color: var(--pk-umbra);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 0;
+  user-select: none;
+}
+
+.pv-attachment-item:hover {
+  background: var(--pk-ockraljus);
+}
+
+.pv-attachment-item input[type='checkbox'] {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+/* Planbeskrivning (BFS 2020:8 & NGP 2.0) i Leverera */
+.pv-pb-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 32px;
+  padding: 18px 20px;
+  background: var(--pk-glod);
+  border-left: 4px solid var(--pk-tegel);
+  border-radius: 0;
+}
+
+.pv-pb-section-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 440px;
+  overflow-y: auto;
+}
+
+.pv-pb-section-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--pk-ljus);
+  border-left: 4px solid var(--pk-ockraljus-2);
+  border-radius: 0;
+}
+
+.pv-pb-section-row.is-motiv {
+  border-left-color: var(--pk-ockra);
+}
+
+.pv-pb-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--pk-ockraljus);
+  color: var(--pk-umbra);
+  border-radius: 0;
+}
+
+.pv-pb-badge.is-ready {
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+}
+
+.pv-pb-badge.is-incomplete {
+  background: var(--err-bg);
+  color: var(--err-ink);
+}
+
+.pv-pb-badge.is-tema {
+  background: var(--pk-umbra);
+  color: var(--pk-ljus);
+}
+
+.pv-pb-ai-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--warn-bg);
+  color: var(--pk-umbra);
+  border-left: 4px solid var(--pk-ockra);
+  border-radius: 0;
+  font-size: 12px;
+}
+
+.pv-pb-ai-box .pv-input {
+  height: 34px;
+  border-radius: 0;
+}
+
+@media (max-width: 1199px) {
+  .pv-zlayer-presets {
+    grid-template-columns: 1fr;
+  }
+
+  .pv-controls-inline {
+    gap: 8px;
+  }
+}

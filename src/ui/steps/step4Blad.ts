@@ -32,8 +32,10 @@ import {
   autoPopulateStudioGreenery,
   build3dEnvelope,
   computeDefaultSectionLine,
+  computePlanCentroid,
   computePlanRawBounds,
   computeSectionProfile,
+  computeSunHoursGrid,
   computeVolumeKeyFigures,
   createDefaultStudioDocument,
   DEFAULT_EXISTING_BUILDING_HEIGHT_M,
@@ -65,6 +67,7 @@ import {
   STUDIO_TREE_KIND_LABELS,
   volumeLegend,
   type Coord2D,
+  type Envelope3DResult,
   type IllustrationStudioDocument,
   type LegendEntry,
   type PlanLayersMap,
@@ -89,6 +92,7 @@ import {
   type StudioTextStyle,
   type StudioTreeItem,
   type StudioTreeKind,
+  type SunHoursGridResult,
 } from '../../engine';
 import type { ExtraLayerToggles, SolstudieOverridesRecord } from '../../io/draftStore';
 import { openBinaryFile, saveBinaryFile } from '../../io/files';
@@ -125,7 +129,10 @@ import {
 } from '../../sheet/sheetPdf';
 import {
   exportSolstudiePdfBytes,
+  exportSunHoursPdfBytes,
   renderSolstudieSheetToCanvas,
+  renderSunHoursSheetToCanvas,
+  type SunHoursSheetOptions,
 } from '../../sheet/solSheet';
 import { exportVolymstudiePdfBytes } from '../../sheet/volumeSheet';
 import { buildVolumeObjMtl } from '../../three/objExport';
@@ -147,6 +154,8 @@ export type Step4TabId =
   | 'solstudie'
   | 'sektioner';
 
+export type SolstudieMode = 'matrix' | 'sunhours';
+
 export interface Step4State {
   readonly planDoc: GpkgDocument | null;
   readonly planFileName: string | null;
@@ -166,6 +175,8 @@ export interface Step4State {
   readonly solstudieDates?: readonly string[];
   readonly solstudieHours?: readonly (number | string)[];
   readonly solstudieOverrides?: SolstudieOverridesRecord;
+  readonly solstudieMode?: SolstudieMode;
+  readonly solstudieSunHoursDate?: string;
   readonly sectionLines?: readonly SectionLineDef[];
   readonly activeSectionId?: string | null;
 }
@@ -183,6 +194,8 @@ export interface Step4Callbacks {
   onSolstudieDatesChanged?: (dates: string[]) => void;
   onSolstudieHoursChanged?: (hours: Array<number | string>) => void;
   onSolstudieOverridesChanged?: (overrides: SolstudieOverridesRecord) => void;
+  onSolstudieModeChanged?: (mode: SolstudieMode) => void;
+  onSolstudieSunHoursDateChanged?: (dateIso: string) => void;
   onSectionLinesChanged?: (lines: SectionLineDef[], activeId: string | null) => void;
 }
 
@@ -1481,6 +1494,14 @@ function sanitizeFileSlug(raw: string): string {
   return cleaned || 'sektion';
 }
 
+const DEFAULT_SUN_HOURS_DATE = '2027-06-21';
+
+let lastSolstudieViewState: {
+  planDoc: GpkgDocument | null;
+  mode: SolstudieMode;
+  sunHoursDate: string;
+} | null = null;
+
 export function renderStep4Blad(
   railEl: HTMLElement,
   stageEl: HTMLElement,
@@ -1489,6 +1510,20 @@ export function renderStep4Blad(
   callbacks: Step4Callbacks,
 ): () => void {
   let activeTab: Step4TabId = state.activeTab ?? 'plankarta';
+  const samePlanDoc =
+    lastSolstudieViewState !== null && lastSolstudieViewState.planDoc === state.planDoc;
+  let currentSolMode: SolstudieMode =
+    state.solstudieMode ?? (samePlanDoc && lastSolstudieViewState ? lastSolstudieViewState.mode : 'matrix');
+  let currentSunHoursDate: string =
+    state.solstudieSunHoursDate ??
+    (samePlanDoc && lastSolstudieViewState
+      ? lastSolstudieViewState.sunHoursDate
+      : DEFAULT_SUN_HOURS_DATE);
+  lastSolstudieViewState = {
+    planDoc: state.planDoc,
+    mode: currentSolMode,
+    sunHoursDate: currentSunHoursDate,
+  };
   let currentConfig = state.sheetConfig;
   let currentDisplay = state.displayOptions;
   let currentStudio: IllustrationStudioDocument = state.illustrationStudio
@@ -2995,306 +3030,580 @@ export function renderStep4Blad(
     }
 
     // -----------------------------------------------------------------
-    // Tab 4: Solstudie (F6S)
+    // Tab 4: Solstudie (F6S: Skuggmatris + Soltimmeskarta >= 5 h)
     // -----------------------------------------------------------------
     if (activeTab === 'solstudie') {
       const solCanvas = document.createElement('canvas');
-    solCanvas.className = 'pv-sheet-canvas';
-    solCanvas.setAttribute('data-testid', 'solstudie-preview-canvas');
+      solCanvas.className = 'pv-sheet-canvas';
+      solCanvas.setAttribute('data-testid', 'solstudie-preview-canvas');
 
-    const toShadowOverrides = (): ShadowOverrides => ({
-      defaultExistingHeightM: currentSolOverrides.defaultExistingHeightM,
-      buildingHeightById: currentSolOverrides.buildingHeightById,
-      demolishedBuildingIds: currentSolOverrides.demolishedBuildingIds,
-    });
+      const toShadowOverrides = (): ShadowOverrides => ({
+        defaultExistingHeightM: currentSolOverrides.defaultExistingHeightM,
+        buildingHeightById: currentSolOverrides.buildingHeightById,
+        demolishedBuildingIds: currentSolOverrides.demolishedBuildingIds,
+      });
 
-    const viewport = document.createElement('div');
-    viewport.className = 'pv-sheet-viewport';
-    viewport.appendChild(solCanvas);
-    const solZoomCtl = attachSheetPreviewZoom(viewport, solCanvas);
+      const getActiveEnvelope = (proj: PlanProject): Envelope3DResult => {
+        if (proj.layers.byggratt_3d.length > 0) {
+          const feats = proj.layers.byggratt_3d as Envelope3DResult['features'];
+          let fp = 0;
+          let vol = 0;
+          for (const f of feats) {
+            const pt = String(f.properties.part_type ?? 'facade');
+            if (pt !== 'facade' && pt !== 'korsmark_accessory') continue;
+            const area = Number(f.properties.footprint_area_m2 ?? 0);
+            const ext = Number(f.properties.extrusion_m ?? 0);
+            if (Number.isFinite(area) && area > 0) {
+              fp += area;
+              if (Number.isFinite(ext) && ext > 0) vol += area * ext;
+            }
+          }
+          return {
+            features: feats,
+            featureCount: feats.length,
+            totalFootprintM2: Math.round(fp * 100) / 100,
+            totalVolumeM3: Math.round(vol * 100) / 100,
+          };
+        }
+        return build3dEnvelope(proj.layers);
+      };
 
-    const redrawSolstudie = (): void => {
-      const latest = buildPlanProjectForSheet(state.planDoc);
-      const cssPxPerMm =
-        currentConfig.pageFormat === 'A0' || currentConfig.pageFormat === 'A1' ? 1.0 : 2.0;
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      renderSolstudieSheetToCanvas(
-        solCanvas,
-        latest.project,
-        gkItems,
-        currentConfig,
-        cssPxPerMm * dpr,
-        {
-          dates: currentSolDates,
-          hours: currentSolHours,
-          overrides: toShadowOverrides(),
-        },
-      );
-      solZoomCtl.setBaseSize(
-        Math.round(solCanvas.width / dpr),
-        Math.round(solCanvas.height / dpr),
-      );
-    };
-
-    const exportSolPdfBtn = document.createElement('button');
-    exportSolPdfBtn.type = 'button';
-    exportSolPdfBtn.className = 'pv-btn pv-btn-primary';
-    exportSolPdfBtn.setAttribute('data-testid', 'export-solstudie-pdf-btn');
-    exportSolPdfBtn.append(
-      makeIcon(FileDown),
-      document.createTextNode(I18N_SV.step4.solstudieExportPdfBtn),
-    );
-    exportSolPdfBtn.addEventListener('click', async () => {
-      exportSolPdfBtn.disabled = true;
-      try {
+      const computeSunHoursBundle = (): {
+        project: PlanProject;
+        grid: SunHoursGridResult;
+        options: SunHoursSheetOptions;
+      } => {
         const latest = buildPlanProjectForSheet(state.planDoc);
-        const bytes = await exportSolstudiePdfBytes(
-          latest.project,
-          gkItems,
-          currentConfig,
+        const crs = latest.project.metadata?.crs_plan || latest.project.crs || 'EPSG:3011';
+        const centroid = computePlanCentroid(latest.project.layers, crs);
+        const envelope = getActiveEnvelope(latest.project);
+        const gkBuildFeats = extractGkBuildingFeatures(gkItems, latest.project.layers);
+        const overrides = toShadowOverrides();
+        const grid = computeSunHoursGrid(
+          latest.project.layers,
+          envelope,
+          centroid.latDeg,
+          centroid.lonDeg,
           {
-            dates: currentSolDates,
-            hours: currentSolHours,
-            overrides: toShadowOverrides(),
+            dateIso: currentSunHoursDate,
+            startHour: 7,
+            endHour: 19,
+            stepMinutes: 30,
+            thresholdHours: 5.0,
+            existingBuildingFeatures: gkBuildFeats,
+            overrides,
           },
         );
-        const fname = `${baseName}_solstudie_${currentConfig.pageFormat}.pdf`;
-        await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
-        callbacks.onFeedback({
-          kind: 'ok',
-          message: `${I18N_SV.step4.solstudiePdfExportedPrefix}${fname}`,
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        callbacks.onFeedback({ kind: 'err', message: `${I18N_SV.step4.pdfErrorPrefix}${msg}` });
-      } finally {
-        exportSolPdfBtn.disabled = false;
-      }
-    });
+        const options: SunHoursSheetOptions = {
+          dateIso: currentSunHoursDate,
+          startHour: 7,
+          endHour: 19,
+          stepMinutes: 30,
+          thresholdHours: 5.0,
+          overrides,
+          precomputedGrid: grid,
+        };
+        return { project: latest.project, grid, options };
+      };
 
-    const railSun = document.createElement('button');
-    railSun.type = 'button';
-    railSun.className = 'pv-rail-badge is-active';
-    setElementTooltip(railSun, { title: I18N_SV.step4.solstudieExportPdfBtn, side: 'right' });
-    railSun.setAttribute('aria-label', I18N_SV.step4.solstudieExportPdfBtn);
-    railSun.appendChild(makeIcon(Sun));
-    railSun.addEventListener('click', () => exportSolPdfBtn.click());
-    railEl.replaceChildren(railSun);
+      const viewport = document.createElement('div');
+      viewport.className = 'pv-sheet-viewport';
+      viewport.appendChild(solCanvas);
+      const solZoomCtl = attachSheetPreviewZoom(viewport, solCanvas);
 
-    const card = document.createElement('section');
-    card.className = 'pv-card pv-map-card';
-    const toolbar = document.createElement('div');
-    toolbar.className = 'pv-map-toolbar';
-    const leftGrp = document.createElement('div');
-    leftGrp.className = 'pv-map-toolbar-group';
-    const heading = document.createElement('strong');
-    heading.textContent = I18N_SV.step4.solstudieHeading;
-    leftGrp.appendChild(heading);
+      const kpisGrid = document.createElement('div');
+      kpisGrid.className = 'pv-kpi-grid';
+      kpisGrid.setAttribute('data-testid', 'sol-sunhours-kpis');
 
-    const rightGrp = document.createElement('div');
-    rightGrp.className = 'pv-map-toolbar-group';
-    rightGrp.appendChild(exportSolPdfBtn);
-    toolbar.append(leftGrp, rightGrp);
+      const makeKpiCard = (
+        label: string,
+        testId: string,
+      ): { card: HTMLDivElement; valueEl: HTMLDivElement; subEl: HTMLDivElement } => {
+        const kpiCard = document.createElement('div');
+        kpiCard.className = 'pv-kpi-card';
+        kpiCard.setAttribute('data-testid', testId);
+        const lblEl = document.createElement('div');
+        lblEl.className = 'pv-kpi-label';
+        lblEl.textContent = label;
+        const valEl = document.createElement('div');
+        valEl.className = 'pv-kpi-value';
+        valEl.textContent = '—';
+        const subEl = document.createElement('div');
+        subEl.className = 'pv-kpi-sub';
+        kpiCard.append(lblEl, valEl, subEl);
+        return { card: kpiCard, valueEl: valEl, subEl };
+      };
 
-    const attrib = document.createElement('p');
-    attrib.className = 'pv-attrib';
-    attrib.textContent = `${NON_BINDING_BANNER} · ${I18N_SV.step4.catalogAttribution}`;
+      const kpiOpenArea = makeKpiCard(
+        I18N_SV.step4.solstudieKpiOpenArea,
+        'sol-kpi-open-area',
+      );
+      const kpiAreaGe5h = makeKpiCard(
+        I18N_SV.step4.solstudieKpiAreaGe5h,
+        'sol-kpi-area-ge5h',
+      );
+      const kpiShareGe5h = makeKpiCard(
+        I18N_SV.step4.solstudieKpiShareGe5h,
+        'sol-kpi-share-ge5h',
+      );
+      kpisGrid.append(kpiOpenArea.card, kpiAreaGe5h.card, kpiShareGe5h.card);
 
-    card.append(toolbar, viewport, attrib);
-    stageNodes.push(card);
-    stageEl.replaceChildren(...stageNodes);
+      const updateSunHoursKpis = (grid: SunHoursGridResult): void => {
+        kpiOpenArea.valueEl.textContent = `${formatera(grid.openAreaM2, 0)} m\u00b2`;
+        kpiOpenArea.subEl.textContent =
+          grid.openAreaM2 > 0
+            ? '\u00d6ppen yta inom planomr\u00e5de'
+            : 'Ingen \u00f6ppen yta i planomr\u00e5det';
+        kpiAreaGe5h.valueEl.textContent = `${formatera(grid.areaGe5hM2, 0)} m\u00b2`;
+        kpiAreaGe5h.subEl.textContent = 'Boverkets riktv\u00e4rde \u2265 5 h';
+        kpiShareGe5h.valueEl.textContent = `${formatera(grid.shareGe5hPct, 1)} %`;
+        kpiShareGe5h.subEl.textContent = `Max ${formatera(grid.maxHours, 1)} h \u00b7 ${grid.dateIso}`;
+      };
 
-    // Right panel controls: Dates, Hours, Custom Date/Time, Existing Height, Demolished Toggle
-    const panelSec = document.createElement('section');
-    panelSec.className = 'pv-panel-section';
+      const modeTabs = document.createElement('div');
+      modeTabs.className = 'pv-mode-tabs';
+      modeTabs.setAttribute('role', 'tablist');
+      modeTabs.setAttribute('aria-label', I18N_SV.step4.solstudieModeLabel);
 
-    const dateTitle = document.createElement('h3');
-    dateTitle.textContent = I18N_SV.step4.solstudieDatesLabel;
-    const dateGrid = document.createElement('div');
-    dateGrid.className = 'pv-sol-check-grid';
+      const matrixModeBtn = document.createElement('button');
+      matrixModeBtn.type = 'button';
+      matrixModeBtn.role = 'tab';
+      matrixModeBtn.setAttribute('data-testid', 'sol-mode-matrix');
+      matrixModeBtn.textContent = I18N_SV.step4.solstudieModeMatrix;
 
-    for (const preset of SOL_DATE_PRESETS) {
-      const lbl = document.createElement('label');
-      lbl.className = 'pv-sol-check-row';
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.checked = currentSolDates.includes(preset.dateIso);
-      cb.setAttribute('data-testid', `sol-date-${preset.id}`);
-      cb.addEventListener('change', () => {
-        if (cb.checked) {
-          if (!currentSolDates.includes(preset.dateIso)) {
-            currentSolDates = [...currentSolDates, preset.dateIso];
-          }
-        } else if (currentSolDates.length > 1) {
-          currentSolDates = currentSolDates.filter((d) => d !== preset.dateIso);
-        } else {
-          cb.checked = true;
-          return;
+      const sunHoursModeBtn = document.createElement('button');
+      sunHoursModeBtn.type = 'button';
+      sunHoursModeBtn.role = 'tab';
+      sunHoursModeBtn.setAttribute('data-testid', 'sol-mode-sunhours');
+      sunHoursModeBtn.textContent = I18N_SV.step4.solstudieModeSunHours;
+
+      modeTabs.append(matrixModeBtn, sunHoursModeBtn);
+
+      const exportSolPdfBtn = document.createElement('button');
+      exportSolPdfBtn.type = 'button';
+      exportSolPdfBtn.className = 'pv-btn pv-btn-primary';
+      exportSolPdfBtn.setAttribute('data-testid', 'export-solstudie-pdf-btn');
+      exportSolPdfBtn.append(
+        makeIcon(FileDown),
+        document.createTextNode(I18N_SV.step4.solstudieExportPdfBtn),
+      );
+      exportSolPdfBtn.addEventListener('click', async () => {
+        exportSolPdfBtn.disabled = true;
+        try {
+          const latest = buildPlanProjectForSheet(state.planDoc);
+          const bytes = await exportSolstudiePdfBytes(
+            latest.project,
+            gkItems,
+            currentConfig,
+            {
+              dates: currentSolDates,
+              hours: currentSolHours,
+              overrides: toShadowOverrides(),
+            },
+          );
+          const fname = `${baseName}_solstudie_${currentConfig.pageFormat}.pdf`;
+          await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
+          callbacks.onFeedback({
+            kind: 'ok',
+            message: `${I18N_SV.step4.solstudiePdfExportedPrefix}${fname}`,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          callbacks.onFeedback({ kind: 'err', message: `${I18N_SV.step4.pdfErrorPrefix}${msg}` });
+        } finally {
+          exportSolPdfBtn.disabled = false;
         }
-        callbacks.onSolstudieDatesChanged?.(currentSolDates);
-        redrawSolstudie();
       });
-      lbl.append(cb, document.createTextNode(preset.label));
-      dateGrid.appendChild(lbl);
-    }
 
-    const customDateRow = document.createElement('div');
-    customDateRow.className = 'pv-sol-inline-row';
-    const customDateInput = document.createElement('input');
-    customDateInput.type = 'date';
-    customDateInput.className = 'pv-input';
-    customDateInput.value = '2027-08-01';
-    customDateInput.setAttribute('data-testid', 'sol-custom-date-input');
-    const customDateBtn = document.createElement('button');
-    customDateBtn.type = 'button';
-    customDateBtn.className = 'pv-btn pv-btn-sm';
-    customDateBtn.setAttribute('data-testid', 'sol-custom-date-add');
-    customDateBtn.textContent = I18N_SV.step4.solstudieAddBtn;
-    customDateBtn.addEventListener('click', () => {
-      const v = customDateInput.value.trim();
-      if (/^\d{4}-\d{2}-\d{2}$/.test(v) && !currentSolDates.includes(v)) {
-        currentSolDates = [...currentSolDates, v];
-        callbacks.onSolstudieDatesChanged?.(currentSolDates);
-        redrawSolstudie();
-      }
-    });
-    customDateRow.append(customDateInput, customDateBtn);
-
-    const hoursTitle = document.createElement('h4');
-    hoursTitle.className = 'pv-panel-subheading';
-    hoursTitle.textContent = I18N_SV.step4.solstudieHoursLabel;
-    const hoursGrid = document.createElement('div');
-    hoursGrid.className = 'pv-sol-inline-row pv-sol-hours-grid';
-
-    for (const hVal of SOL_DEFAULT_HOURS) {
-      const lbl = document.createElement('label');
-      lbl.className = 'pv-sol-check-row';
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.checked = currentSolHours.some((x) => Number(x) === hVal);
-      cb.setAttribute('data-testid', `sol-hour-${String(hVal).padStart(2, '0')}`);
-      cb.addEventListener('change', () => {
-        if (cb.checked) {
-          if (!currentSolHours.some((x) => Number(x) === hVal)) {
-            currentSolHours = [...currentSolHours, hVal].sort((a, b) => Number(a) - Number(b));
-          }
-        } else if (currentSolHours.length > 1) {
-          currentSolHours = currentSolHours.filter((x) => Number(x) !== hVal);
-        } else {
-          cb.checked = true;
-          return;
+      const exportSunHoursPdfBtn = document.createElement('button');
+      exportSunHoursPdfBtn.type = 'button';
+      exportSunHoursPdfBtn.className = 'pv-btn pv-btn-primary';
+      exportSunHoursPdfBtn.setAttribute('data-testid', 'sol-sunhours-export-pdf-btn');
+      exportSunHoursPdfBtn.append(
+        makeIcon(FileDown),
+        document.createTextNode(I18N_SV.step4.solstudieExportSunHoursPdfBtn),
+      );
+      exportSunHoursPdfBtn.addEventListener('click', async () => {
+        exportSunHoursPdfBtn.disabled = true;
+        try {
+          const { project: latestProject, options } = computeSunHoursBundle();
+          const bytes = await exportSunHoursPdfBytes(
+            latestProject,
+            gkItems,
+            currentConfig,
+            options,
+          );
+          const fname = `${baseName}_soltimmeskarta_${currentSunHoursDate}_${currentConfig.pageFormat}.pdf`;
+          await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
+          callbacks.onFeedback({
+            kind: 'ok',
+            message: `${I18N_SV.step4.solstudieSunHoursPdfExportedPrefix}${fname}`,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          callbacks.onFeedback({ kind: 'err', message: `${I18N_SV.step4.pdfErrorPrefix}${msg}` });
+        } finally {
+          exportSunHoursPdfBtn.disabled = false;
         }
-        callbacks.onSolstudieHoursChanged?.(currentSolHours);
-        redrawSolstudie();
       });
-      lbl.append(cb, document.createTextNode(`${String(hVal).padStart(2, '0')}:00`));
-      hoursGrid.appendChild(lbl);
-    }
 
-    const customTimeRow = document.createElement('div');
-    customTimeRow.className = 'pv-sol-inline-row';
-    const customTimeInput = document.createElement('input');
-    customTimeInput.type = 'time';
-    customTimeInput.className = 'pv-input';
-    customTimeInput.value = '10:30';
-    customTimeInput.setAttribute('data-testid', 'sol-custom-time-input');
-    const customTimeBtn = document.createElement('button');
-    customTimeBtn.type = 'button';
-    customTimeBtn.className = 'pv-btn pv-btn-sm';
-    customTimeBtn.setAttribute('data-testid', 'sol-custom-time-add');
-    customTimeBtn.textContent = I18N_SV.step4.solstudieAddBtn;
-    customTimeBtn.addEventListener('click', () => {
-      const v = customTimeInput.value.trim();
-      if (/^\d{2}:\d{2}$/.test(v) && !currentSolHours.includes(v)) {
-        currentSolHours = [...currentSolHours, v];
-        callbacks.onSolstudieHoursChanged?.(currentSolHours);
+      const railSun = document.createElement('button');
+      railSun.type = 'button';
+      railSun.className = 'pv-rail-badge is-active';
+      railSun.appendChild(makeIcon(Sun));
+      railSun.addEventListener('click', () => {
+        if (currentSolMode === 'sunhours') {
+          exportSunHoursPdfBtn.click();
+        } else {
+          exportSolPdfBtn.click();
+        }
+      });
+      railEl.replaceChildren(railSun);
+
+      const matrixControlsEl = document.createElement('div');
+      const sunHoursControlsEl = document.createElement('div');
+
+      const syncModeUi = (): void => {
+        const isSunHours = currentSolMode === 'sunhours';
+        matrixModeBtn.className = !isSunHours ? 'pv-mode-tab is-active' : 'pv-mode-tab';
+        matrixModeBtn.setAttribute('aria-selected', String(!isSunHours));
+        sunHoursModeBtn.className = isSunHours ? 'pv-mode-tab is-active' : 'pv-mode-tab';
+        sunHoursModeBtn.setAttribute('aria-selected', String(isSunHours));
+
+        exportSolPdfBtn.hidden = isSunHours;
+        exportSunHoursPdfBtn.hidden = !isSunHours;
+        matrixControlsEl.hidden = isSunHours;
+        sunHoursControlsEl.hidden = !isSunHours;
+
+        const railTitle = isSunHours
+          ? I18N_SV.step4.solstudieExportSunHoursPdfBtn
+          : I18N_SV.step4.solstudieExportPdfBtn;
+        setElementTooltip(railSun, { title: railTitle, side: 'right' });
+        railSun.setAttribute('aria-label', railTitle);
+      };
+
+      const redrawSolstudie = (): void => {
+        const cssPxPerMm =
+          currentConfig.pageFormat === 'A0' || currentConfig.pageFormat === 'A1' ? 1.0 : 2.0;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+
+        if (currentSolMode === 'sunhours') {
+          const { project: latestProject, grid, options } = computeSunHoursBundle();
+          updateSunHoursKpis(grid);
+          renderSunHoursSheetToCanvas(
+            solCanvas,
+            latestProject,
+            gkItems,
+            currentConfig,
+            cssPxPerMm * dpr,
+            options,
+          );
+        } else {
+          const latest = buildPlanProjectForSheet(state.planDoc);
+          renderSolstudieSheetToCanvas(
+            solCanvas,
+            latest.project,
+            gkItems,
+            currentConfig,
+            cssPxPerMm * dpr,
+            {
+              dates: currentSolDates,
+              hours: currentSolHours,
+              overrides: toShadowOverrides(),
+            },
+          );
+        }
+
+        solCanvas.dataset.solMode = currentSolMode;
+        solZoomCtl.setBaseSize(
+          Math.round(solCanvas.width / dpr),
+          Math.round(solCanvas.height / dpr),
+        );
+      };
+
+      const setSolMode = (nextMode: SolstudieMode): void => {
+        if (currentSolMode === nextMode) return;
+        currentSolMode = nextMode;
+        lastSolstudieViewState = {
+          planDoc: state.planDoc,
+          mode: currentSolMode,
+          sunHoursDate: currentSunHoursDate,
+        };
+        callbacks.onSolstudieModeChanged?.(nextMode);
+        syncModeUi();
         redrawSolstudie();
-      }
-    });
-    customTimeRow.append(customTimeInput, customTimeBtn);
+      };
 
-    const defHeightRow = document.createElement('div');
-    defHeightRow.className = 'pv-field pv-mt-md';
-    const defHeightLbl = document.createElement('label');
-    defHeightLbl.textContent = I18N_SV.step4.solstudieExistingHeightLabel;
-    const defHeightInp = document.createElement('input');
-    defHeightInp.type = 'number';
-    defHeightInp.min = '1';
-    defHeightInp.max = '120';
-    defHeightInp.step = '0.5';
-    defHeightInp.className = 'pv-input';
-    defHeightInp.value = String(currentSolOverrides.defaultExistingHeightM);
-    defHeightInp.setAttribute('data-testid', 'sol-existing-height-input');
-    defHeightInp.addEventListener('change', () => {
-      const n = Number(defHeightInp.value);
-      if (Number.isFinite(n) && n > 0) {
-        currentSolOverrides = { ...currentSolOverrides, defaultExistingHeightM: n };
-        callbacks.onSolstudieOverridesChanged?.(currentSolOverrides);
-        redrawSolstudie();
-      }
-    });
-    defHeightRow.append(defHeightLbl, defHeightInp);
+      matrixModeBtn.addEventListener('click', () => setSolMode('matrix'));
+      sunHoursModeBtn.addEventListener('click', () => setSolMode('sunhours'));
 
-    const bldgTitle = document.createElement('h4');
-    bldgTitle.className = 'pv-panel-subheading';
-    bldgTitle.textContent = I18N_SV.step4.solstudieExistingBuildingsHeading;
+      const card = document.createElement('section');
+      card.className = 'pv-card pv-map-card';
+      const toolbar = document.createElement('div');
+      toolbar.className = 'pv-map-toolbar';
+      const leftGrp = document.createElement('div');
+      leftGrp.className = 'pv-map-toolbar-group';
+      const heading = document.createElement('strong');
+      heading.textContent = I18N_SV.step4.solstudieHeading;
+      leftGrp.append(heading, modeTabs);
 
-    const bldgList = document.createElement('div');
-    bldgList.className = 'pv-sol-buildings-list';
-    const gkBuildFeats = extractGkBuildingFeatures(gkItems, project.layers);
-    const existingSpecs = extractExistingBuildings(gkBuildFeats, toShadowOverrides());
+      const rightGrp = document.createElement('div');
+      rightGrp.className = 'pv-map-toolbar-group';
+      rightGrp.append(exportSolPdfBtn, exportSunHoursPdfBtn);
+      toolbar.append(leftGrp, rightGrp);
 
-    if (existingSpecs.length === 0) {
-      const empty = document.createElement('p');
-      empty.className = 'pv-hint';
-      empty.textContent = I18N_SV.step4.solstudieNoExistingBuildings;
-      bldgList.appendChild(empty);
-    } else {
-      for (const spec of existingSpecs.slice(0, 40)) {
-        const row = document.createElement('div');
-        row.className = 'pv-sol-building-row';
-        const nameSpan = document.createElement('span');
-        nameSpan.textContent = `${spec.label} (${Math.round(spec.heightM)} m)`;
+      const attrib = document.createElement('p');
+      attrib.className = 'pv-attrib';
+      attrib.textContent = `${NON_BINDING_BANNER} · ${I18N_SV.step4.catalogAttribution}`;
 
-        const demLbl = document.createElement('label');
-        demLbl.className = 'pv-sol-check-row';
-        const demCb = document.createElement('input');
-        demCb.type = 'checkbox';
-        demCb.checked = spec.demolished;
-        demCb.setAttribute('data-testid', `sol-demolish-${spec.id}`);
-        demCb.addEventListener('change', () => {
-          const nextDem = demCb.checked
-            ? Array.from(new Set([...currentSolOverrides.demolishedBuildingIds, spec.id]))
-            : currentSolOverrides.demolishedBuildingIds.filter((id) => id !== spec.id);
-          currentSolOverrides = { ...currentSolOverrides, demolishedBuildingIds: nextDem };
-          callbacks.onSolstudieOverridesChanged?.(currentSolOverrides);
+      card.append(toolbar, viewport, attrib);
+      stageNodes.push(card);
+      stageEl.replaceChildren(...stageNodes);
+
+      // Right panel controls: Matrix (Dates, Hours, Custom Date/Time) + SunHours (Date, KPIs) + Shared Overrides
+      const panelSec = document.createElement('section');
+      panelSec.className = 'pv-panel-section';
+
+      const dateTitle = document.createElement('h3');
+      dateTitle.textContent = I18N_SV.step4.solstudieDatesLabel;
+      const dateGrid = document.createElement('div');
+      dateGrid.className = 'pv-sol-check-grid';
+
+      for (const preset of SOL_DATE_PRESETS) {
+        const lbl = document.createElement('label');
+        lbl.className = 'pv-sol-check-row';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = currentSolDates.includes(preset.dateIso);
+        cb.setAttribute('data-testid', `sol-date-${preset.id}`);
+        cb.addEventListener('change', () => {
+          if (cb.checked) {
+            if (!currentSolDates.includes(preset.dateIso)) {
+              currentSolDates = [...currentSolDates, preset.dateIso];
+            }
+          } else if (currentSolDates.length > 1) {
+            currentSolDates = currentSolDates.filter((d) => d !== preset.dateIso);
+          } else {
+            cb.checked = true;
+            return;
+          }
+          callbacks.onSolstudieDatesChanged?.(currentSolDates);
           redrawSolstudie();
         });
-        demLbl.append(demCb, document.createTextNode(I18N_SV.step4.solstudieDemolishLabel));
-        row.append(nameSpan, demLbl);
-        bldgList.appendChild(row);
+        lbl.append(cb, document.createTextNode(preset.label));
+        dateGrid.appendChild(lbl);
       }
+
+      const customDateRow = document.createElement('div');
+      customDateRow.className = 'pv-sol-inline-row';
+      const customDateInput = document.createElement('input');
+      customDateInput.type = 'date';
+      customDateInput.className = 'pv-input';
+      customDateInput.value = '2027-08-01';
+      customDateInput.setAttribute('data-testid', 'sol-custom-date-input');
+      const customDateBtn = document.createElement('button');
+      customDateBtn.type = 'button';
+      customDateBtn.className = 'pv-btn pv-btn-sm';
+      customDateBtn.setAttribute('data-testid', 'sol-custom-date-add');
+      customDateBtn.textContent = I18N_SV.step4.solstudieAddBtn;
+      customDateBtn.addEventListener('click', () => {
+        const v = customDateInput.value.trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(v) && !currentSolDates.includes(v)) {
+          currentSolDates = [...currentSolDates, v];
+          callbacks.onSolstudieDatesChanged?.(currentSolDates);
+          redrawSolstudie();
+        }
+      });
+      customDateRow.append(customDateInput, customDateBtn);
+
+      const hoursTitle = document.createElement('h4');
+      hoursTitle.className = 'pv-panel-subheading';
+      hoursTitle.textContent = I18N_SV.step4.solstudieHoursLabel;
+      const hoursGrid = document.createElement('div');
+      hoursGrid.className = 'pv-sol-inline-row pv-sol-hours-grid';
+
+      for (const hVal of SOL_DEFAULT_HOURS) {
+        const lbl = document.createElement('label');
+        lbl.className = 'pv-sol-check-row';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = currentSolHours.some((x) => Number(x) === hVal);
+        cb.setAttribute('data-testid', `sol-hour-${String(hVal).padStart(2, '0')}`);
+        cb.addEventListener('change', () => {
+          if (cb.checked) {
+            if (!currentSolHours.some((x) => Number(x) === hVal)) {
+              currentSolHours = [...currentSolHours, hVal].sort((a, b) => Number(a) - Number(b));
+            }
+          } else if (currentSolHours.length > 1) {
+            currentSolHours = currentSolHours.filter((x) => Number(x) !== hVal);
+          } else {
+            cb.checked = true;
+            return;
+          }
+          callbacks.onSolstudieHoursChanged?.(currentSolHours);
+          redrawSolstudie();
+        });
+        lbl.append(cb, document.createTextNode(`${String(hVal).padStart(2, '0')}:00`));
+        hoursGrid.appendChild(lbl);
+      }
+
+      const customTimeRow = document.createElement('div');
+      customTimeRow.className = 'pv-sol-inline-row';
+      const customTimeInput = document.createElement('input');
+      customTimeInput.type = 'time';
+      customTimeInput.className = 'pv-input';
+      customTimeInput.value = '10:30';
+      customTimeInput.setAttribute('data-testid', 'sol-custom-time-input');
+      const customTimeBtn = document.createElement('button');
+      customTimeBtn.type = 'button';
+      customTimeBtn.className = 'pv-btn pv-btn-sm';
+      customTimeBtn.setAttribute('data-testid', 'sol-custom-time-add');
+      customTimeBtn.textContent = I18N_SV.step4.solstudieAddBtn;
+      customTimeBtn.addEventListener('click', () => {
+        const v = customTimeInput.value.trim();
+        if (/^\d{2}:\d{2}$/.test(v) && !currentSolHours.includes(v)) {
+          currentSolHours = [...currentSolHours, v];
+          callbacks.onSolstudieHoursChanged?.(currentSolHours);
+          redrawSolstudie();
+        }
+      });
+      customTimeRow.append(customTimeInput, customTimeBtn);
+
+      matrixControlsEl.append(
+        dateTitle,
+        dateGrid,
+        customDateRow,
+        hoursTitle,
+        hoursGrid,
+        customTimeRow,
+      );
+
+      // SunHours controls: Date select + Boverket >= 5 h KPI cards
+      const sunHoursTitle = document.createElement('h3');
+      sunHoursTitle.textContent = I18N_SV.step4.solstudieModeSunHours;
+
+      const sunDateField = document.createElement('div');
+      sunDateField.className = 'pv-field';
+      const sunDateLbl = document.createElement('label');
+      sunDateLbl.setAttribute('for', 'pv-sol-sunhours-date-select');
+      sunDateLbl.textContent = I18N_SV.step4.solstudieSunHoursDateLabel;
+      const sunDateSel = document.createElement('select');
+      sunDateSel.id = 'pv-sol-sunhours-date-select';
+      sunDateSel.className = 'pv-select';
+      sunDateSel.setAttribute('data-testid', 'sol-sunhours-date');
+      for (const preset of SOL_DATE_PRESETS) {
+        const opt = document.createElement('option');
+        opt.value = preset.dateIso;
+        opt.textContent = preset.label;
+        opt.selected = preset.dateIso === currentSunHoursDate;
+        sunDateSel.appendChild(opt);
+      }
+      if (!SOL_DATE_PRESETS.some((p) => p.dateIso === currentSunHoursDate)) {
+        const opt = document.createElement('option');
+        opt.value = currentSunHoursDate;
+        opt.textContent = currentSunHoursDate;
+        opt.selected = true;
+        sunDateSel.appendChild(opt);
+      }
+      sunDateSel.addEventListener('change', () => {
+        currentSunHoursDate = sunDateSel.value;
+        lastSolstudieViewState = {
+          planDoc: state.planDoc,
+          mode: currentSolMode,
+          sunHoursDate: currentSunHoursDate,
+        };
+        callbacks.onSolstudieSunHoursDateChanged?.(currentSunHoursDate);
+        redrawSolstudie();
+      });
+      sunDateField.append(sunDateLbl, sunDateSel);
+
+      const sunHoursNote = document.createElement('p');
+      sunHoursNote.className = 'pv-hint';
+      sunHoursNote.textContent =
+        'Ackumulerat direkt solljus kl 07:00\u201319:00 (30 min steg) \u00f6ver friyta exklusive byggnadsfotavtryck. Boverkets riktv\u00e4rde f\u00f6r bostads- och f\u00f6rskoleg\u00e5rd: minst 5 h.';
+
+      sunHoursControlsEl.append(sunHoursTitle, sunDateField, kpisGrid, sunHoursNote);
+
+      const defHeightRow = document.createElement('div');
+      defHeightRow.className = 'pv-field pv-mt-md';
+      const defHeightLbl = document.createElement('label');
+      defHeightLbl.textContent = I18N_SV.step4.solstudieExistingHeightLabel;
+      const defHeightInp = document.createElement('input');
+      defHeightInp.type = 'number';
+      defHeightInp.min = '1';
+      defHeightInp.max = '120';
+      defHeightInp.step = '0.5';
+      defHeightInp.className = 'pv-input';
+      defHeightInp.value = String(currentSolOverrides.defaultExistingHeightM);
+      defHeightInp.setAttribute('data-testid', 'sol-existing-height-input');
+      defHeightInp.addEventListener('change', () => {
+        const n = Number(defHeightInp.value);
+        if (Number.isFinite(n) && n > 0) {
+          currentSolOverrides = { ...currentSolOverrides, defaultExistingHeightM: n };
+          callbacks.onSolstudieOverridesChanged?.(currentSolOverrides);
+          redrawSolstudie();
+        }
+      });
+      defHeightRow.append(defHeightLbl, defHeightInp);
+
+      const bldgTitle = document.createElement('h4');
+      bldgTitle.className = 'pv-panel-subheading';
+      bldgTitle.textContent = I18N_SV.step4.solstudieExistingBuildingsHeading;
+
+      const bldgList = document.createElement('div');
+      bldgList.className = 'pv-sol-buildings-list';
+      const gkBuildFeats = extractGkBuildingFeatures(gkItems, project.layers);
+      const existingSpecs = extractExistingBuildings(gkBuildFeats, toShadowOverrides());
+
+      if (existingSpecs.length === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'pv-hint';
+        empty.textContent = I18N_SV.step4.solstudieNoExistingBuildings;
+        bldgList.appendChild(empty);
+      } else {
+        for (const spec of existingSpecs.slice(0, 40)) {
+          const row = document.createElement('div');
+          row.className = 'pv-sol-building-row';
+          const nameSpan = document.createElement('span');
+          nameSpan.textContent = `${spec.label} (${Math.round(spec.heightM)} m)`;
+
+          const demLbl = document.createElement('label');
+          demLbl.className = 'pv-sol-check-row';
+          const demCb = document.createElement('input');
+          demCb.type = 'checkbox';
+          demCb.checked = spec.demolished;
+          demCb.setAttribute('data-testid', `sol-demolish-${spec.id}`);
+          demCb.addEventListener('change', () => {
+            const nextDem = demCb.checked
+              ? Array.from(new Set([...currentSolOverrides.demolishedBuildingIds, spec.id]))
+              : currentSolOverrides.demolishedBuildingIds.filter((id) => id !== spec.id);
+            currentSolOverrides = { ...currentSolOverrides, demolishedBuildingIds: nextDem };
+            callbacks.onSolstudieOverridesChanged?.(currentSolOverrides);
+            redrawSolstudie();
+          });
+          demLbl.append(demCb, document.createTextNode(I18N_SV.step4.solstudieDemolishLabel));
+          row.append(nameSpan, demLbl);
+          bldgList.appendChild(row);
+        }
+      }
+
+      panelSec.append(
+        matrixControlsEl,
+        sunHoursControlsEl,
+        defHeightRow,
+        bldgTitle,
+        bldgList,
+      );
+      panelEl.replaceChildren(panelSec);
+
+      syncModeUi();
+
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        redrawSolstudie();
+      });
+      return;
     }
-
-    panelSec.append(
-      dateTitle,
-      dateGrid,
-      customDateRow,
-      hoursTitle,
-      hoursGrid,
-      customTimeRow,
-      defHeightRow,
-      bldgTitle,
-      bldgList,
-    );
-    panelEl.replaceChildren(panelSec);
-
-    rafId = requestAnimationFrame(() => {
-      rafId = null;
-      redrawSolstudie();
-    });
-    return;
-  }
 
     // -----------------------------------------------------------------
     // Tab 5: Sektioner (Interaktiv nyckelkarta + live sektion + PDF/PNG/SVG)

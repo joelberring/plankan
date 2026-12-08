@@ -3,20 +3,39 @@ import {
   Archive,
   Box,
   CheckCircle2,
+  Compass,
   createElement,
   Database,
   FileCode2,
   FileDown,
+  FileSpreadsheet,
+  FileText,
   Image as ImageIcon,
   Layers,
+  Scissors,
+  Sparkles,
   Sun,
   TriangleAlert,
+  Upload,
 } from 'lucide';
 import {
+  BoverketCatalog,
   build3dEnvelope,
   buildDeliveryManifest,
   CATALOG_ATTRIBUTION,
+  classifySectionsOffline,
+  computePlanKeyFigures,
+  computeSectionProfile,
+  createDefaultStudioDocument,
   exportDetaljplanNgpV4,
+  exportPlanbeskrivningNgpV2,
+  extractActivePlanProvisions,
+  extractGkBuildingFeatures,
+  formatCrossValidationMarkdown,
+  formateraHogst,
+  formatKeyFiguresCsv,
+  generatePlanbeskrivningDraftSections,
+  getBfs20208Taxonomy,
   getIllustrationStyle,
   getProfile,
   getVolumeStyle,
@@ -24,24 +43,57 @@ import {
   LAYER_SPECS,
   pageDimensionsMm,
   validateDetaljplan,
+  validateNgpReadiness,
+  type ActivePlanProvision,
+  type Envelope3DResult,
+  type IllustrationStudioDocument,
+  type NgpReadinessReport,
   type PageFormat,
+  type PlanKeyFiguresReport,
+  type PlanMetadata,
+  type PlanProject,
+  type PlanSection,
+  type ProvisionLink,
+  type SectionGrundkartaInput,
+  type SectionLineDef,
+  type SectionProfile,
   type SheetDisplayOptions,
   type SheetLayoutConfig,
   type ValidationReport,
 } from '../../engine';
-import type { LabelPositionOverrides } from '../../render/mapView';
 import type { SolstudieOverridesRecord } from '../../io/draftStore';
+import {
+  buildPlanbeskrivningDraftDocxBytes,
+  parseUntaggedDocx,
+  readTaggedDocx,
+  writeTaggedDocx,
+} from '../../io/docxPlanbeskrivning';
+import { exportPlanToDxfString } from '../../io/dxfExport';
 import { saveBinaryFile, usesDownloadFallback } from '../../io/files';
 import {
   exportGpkg,
+  getCachedEngineFeaturesForGpkgLayer,
   getDocumentCrsString,
   syncEngineLayersToGpkgDoc,
   type GpkgDocument,
 } from '../../io/gpkg';
 import {
+  classifySectionsWithOptionalAi,
+  scrubApiKeyFromMessage,
+  type AIClassifierConfig,
+} from '../../io/planbeskrivningAi';
+import { buildSamradsvyHtml } from '../../io/samradsvyExport';
+import {
+  getFilteredGkSublayerFeatures,
+  type GrundkartaLayerRenderItem,
+  type LabelPositionOverrides,
+} from '../../render/mapView';
+import {
   exportIllustrationsplanPdfBytes,
+  exportIllustrationsplanSvgString,
   renderIllustrationsplanPngDataUrl,
 } from '../../sheet/illustrationSheet';
+import { exportSectionPdfBytes, exportSectionSvg } from '../../sheet/sectionSheet';
 import { createSbkSheetModel } from '../../sheet/sheetModel';
 import { exportPlankartaPdfBytes, renderSheetToCanvas } from '../../sheet/sheetPdf';
 import { exportSolstudiePdfBytes } from '../../sheet/solSheet';
@@ -52,21 +104,44 @@ import { I18N_SV } from '../i18n-sv';
 import type { GrundkartaLayerState } from '../panels/layerPanel';
 import { buildGrundkartaItemsForSheet, buildPlanProjectForSheet } from './step4Blad';
 
+export interface PlanbeskrivningUiState {
+  readonly sections: readonly PlanSection[];
+  readonly sourceDocxBytes: Uint8Array | null;
+  readonly sourceFileName: string | null;
+  readonly readinessReport: NgpReadinessReport | null;
+  readonly docMeta?: Record<string, unknown> | null;
+}
+
+export interface DeliveryAttachmentSelection {
+  readonly sections?: boolean;
+  readonly illustrationStudio?: boolean;
+  readonly keyFigures?: boolean;
+  readonly dxf?: boolean;
+  readonly samradsvy?: boolean;
+  readonly planbeskrivning?: boolean;
+}
+
 export interface Step5State {
   readonly planDoc: GpkgDocument | null;
   readonly planFileName: string | null;
   readonly crs?: string;
-  readonly grundkartaDoc: GpkgDocument | null;
+  readonly grundkartaDoc?: GpkgDocument | null;
   readonly grundkartaFileName: string | null;
   readonly grundkartaLayers: readonly GrundkartaLayerState[];
   readonly sheetConfig: SheetLayoutConfig;
   readonly displayOptions: SheetDisplayOptions;
   readonly illustrationStyleId: string;
+  readonly illustrationStudio?: IllustrationStudioDocument | null;
   readonly volumeStyleId: string;
+  readonly volumeCameraPreset?: string;
   readonly solstudieDates: readonly string[];
   readonly solstudieHours: readonly (number | string)[];
   readonly solstudieOverrides: SolstudieOverridesRecord;
   readonly labelPositions?: LabelPositionOverrides;
+  readonly sectionLines?: readonly SectionLineDef[];
+  readonly activeSectionId?: string | null;
+  readonly planbeskrivningState?: PlanbeskrivningUiState | null;
+  readonly attachments?: DeliveryAttachmentSelection;
   readonly feedback: { kind: 'ok' | 'err'; message: string } | null;
 }
 
@@ -74,7 +149,24 @@ export interface Step5Callbacks {
   onGoToGranska: () => void;
   onFeedback: (feedback: { kind: 'ok' | 'err'; message: string } | null) => void;
   onPlanSaved?: (fileName: string, savedBytes: Uint8Array) => void;
+  onPlanbeskrivningChanged?: (next: PlanbeskrivningUiState | null) => void;
 }
+
+// Session-only memory state: AI key is NEVER persisted to draftStore, localStorage, sessionStorage, or exports.
+let sessionAiEndpoint = '';
+let sessionAiModel = 'gpt-4o-mini';
+let sessionAiApiKey = '';
+
+// In-memory UI persistence across step re-renders when host has not wired planbeskrivningState yet
+let fallbackPbCache: { planKey: string; state: PlanbeskrivningUiState | null } | null = null;
+let sessionAttachmentState: Required<DeliveryAttachmentSelection> = {
+  sections: false,
+  illustrationStudio: false,
+  keyFigures: false,
+  dxf: false,
+  samradsvy: false,
+  planbeskrivning: false,
+};
 
 function makeIcon(iconNode: Parameters<typeof createElement>[0]): SVGElement {
   const el = createElement(iconNode);
@@ -86,10 +178,21 @@ function makeIcon(iconNode: Parameters<typeof createElement>[0]): SVGElement {
 
 function sanitizeBaseName(raw: string | null | undefined, fallback: string): string {
   const cleaned = String(raw ?? '')
-    .replace(/\.(gpkg|geojson|pdf|png|zip)$/i, '')
+    .replace(/\.(gpkg|geojson|pdf|png|zip|docx|dxf|html)$/i, '')
     .trim()
     .replace(/[^\w\-åäöÅÄÖ]+/g, '_');
   return cleaned || fallback;
+}
+
+function sanitizeSlug(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[åä]/g, 'a')
+    .replace(/ö/g, 'o')
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned || 'sektion';
 }
 
 function dataUrlToBytes(dataUrl: string): Uint8Array {
@@ -187,7 +290,174 @@ export function buildPurePlanGpkgDoc(planDoc: GpkgDocument): GpkgDocument {
   return syncEngineLayersToGpkgDoc(null, layers, crs);
 }
 
-export async function buildDeliveryZipBytes(state: Step5State): Promise<{
+function computeKeyFiguresForState(
+  state: Pick<Step5State, 'grundkartaDoc' | 'grundkartaLayers'>,
+  project: PlanProject,
+): PlanKeyFiguresReport {
+  const gkDoc = state.grundkartaDoc ?? null;
+  const gkFastighetsgranser = [
+    ...(gkDoc?.layers.gk_fastighetsgranser
+      ? getCachedEngineFeaturesForGpkgLayer(gkDoc.layers.gk_fastighetsgranser)
+      : []),
+  ];
+  const gkFastighetstexter = gkDoc?.layers.gk_fastighetstexter
+    ? getCachedEngineFeaturesForGpkgLayer(gkDoc.layers.gk_fastighetstexter)
+    : [];
+  const gkOvrigtText = gkDoc?.layers.gk_ovrigt
+    ? getCachedEngineFeaturesForGpkgLayer(gkDoc.layers.gk_ovrigt)
+    : [];
+  const gkHojdkurvor = gkDoc?.layers.gk_hojdkurvor
+    ? getCachedEngineFeaturesForGpkgLayer(gkDoc.layers.gk_hojdkurvor)
+    : [];
+
+  // Include filtered CAD underlay text if any
+  for (const ls of state.grundkartaLayers) {
+    if (!ls.isCadUnderlay || !gkDoc) continue;
+    const raw = gkDoc.layers[ls.tableName];
+    if (!raw) continue;
+    const feats = getFilteredGkSublayerFeatures(
+      getCachedEngineFeaturesForGpkgLayer(raw),
+      ls.sourceDxfLayer,
+    );
+    if (ls.tableName === 'gk_fastighetsgranser') gkFastighetsgranser.push(...feats);
+  }
+
+  return computePlanKeyFigures(project.layers, {
+    adjacentBufferM: 25,
+    gkFastighetsgranser,
+    gkFastighetstexter,
+    gkOvrigtText,
+    gkHojdkurvor,
+  });
+}
+
+function buildSectionGrundkartaInput(
+  gkItems: readonly GrundkartaLayerRenderItem[],
+  project: PlanProject,
+): SectionGrundkartaInput {
+  const layers = gkItems
+    .filter((l) => l.visible && l.opacity > 0)
+    .map((l) => ({
+      tableName: l.tableName,
+      kind: l.tableName,
+      features: l.features,
+    }));
+  const existingBuildings = extractGkBuildingFeatures(gkItems, project.layers);
+  return {
+    layers,
+    existingBuildings,
+  };
+}
+
+function computeSectionProfilesForState(
+  state: Pick<Step5State, 'sectionLines' | 'sheetConfig' | 'solstudieOverrides'>,
+  project: PlanProject,
+  gkItems: readonly GrundkartaLayerRenderItem[],
+): SectionProfile[] {
+  const lines = state.sectionLines ?? [];
+  if (lines.length === 0) return [];
+  const gkInput = buildSectionGrundkartaInput(gkItems, project);
+  return lines.map((line) =>
+    computeSectionProfile(project, line, gkInput, {
+      profileId: state.sheetConfig.profileId,
+      shadowOverrides: {
+        defaultExistingHeightM: state.solstudieOverrides.defaultExistingHeightM,
+        buildingHeightById: state.solstudieOverrides.buildingHeightById,
+        demolishedBuildingIds: state.solstudieOverrides.demolishedBuildingIds,
+      },
+    }),
+  );
+}
+
+function getFramelessStudioDoc(
+  state: Pick<Step5State, 'illustrationStudio' | 'illustrationStyleId'>,
+  plannamn: string | null | undefined,
+): IllustrationStudioDocument {
+  const base = state.illustrationStudio ?? createDefaultStudioDocument(plannamn ?? undefined);
+  return {
+    ...base,
+    layoutMode: 'frameless',
+    studioStyleId: state.illustrationStudio?.studioStyleId ?? state.illustrationStyleId ?? base.studioStyleId,
+  };
+}
+
+function resolveEnvelopeForState(project: PlanProject): Envelope3DResult {
+  if (project.layers.byggratt_3d.length > 0) {
+    const feats = project.layers.byggratt_3d as Envelope3DResult['features'];
+    let totalFootprintM2 = 0;
+    let totalVolumeM3 = 0;
+    for (const f of feats) {
+      const pt = String(f.properties.part_type ?? 'facade');
+      if (pt !== 'facade' && pt !== 'korsmark_accessory') continue;
+      const area = Number(f.properties.footprint_area_m2 ?? 0);
+      const ext = Number(f.properties.extrusion_m ?? 0);
+      if (Number.isFinite(area) && area > 0) {
+        totalFootprintM2 += area;
+        if (Number.isFinite(ext) && ext > 0) totalVolumeM3 += area * ext;
+      }
+    }
+    return {
+      features: feats,
+      featureCount: feats.length,
+      totalFootprintM2: Math.round(totalFootprintM2 * 100) / 100,
+      totalVolumeM3: Math.round(totalVolumeM3 * 100) / 100,
+    };
+  }
+  return build3dEnvelope(project.layers);
+}
+
+export function buildNgpManifestPayload(args: {
+  readonly metadata: PlanMetadata | null;
+  readonly readiness: NgpReadinessReport | null;
+  readonly entries: ReadonlyArray<readonly [string, Uint8Array]>;
+}): Record<string, unknown> {
+  const filesMap: Record<string, { readonly sha256: string; readonly size_bytes: number }> = {};
+  const sorted = [...args.entries].sort(([a], [b]) => a.localeCompare(b));
+  for (const [path, bytes] of sorted) {
+    if (path === 'ngp_manifest.json') continue;
+    filesMap[path] = {
+      sha256: sha256Hex(bytes),
+      size_bytes: bytes.byteLength,
+    };
+  }
+
+  const planmetadata: Record<string, unknown> = {
+    ...(args.metadata ?? {}),
+    kalla: CATALOG_ATTRIBUTION,
+  };
+
+  const r = args.readiness;
+  const status = r ? r.status : 'INCOMPLETE';
+  const readinessSummary: Record<string, unknown> = r
+    ? {
+        status: r.status,
+        plankarta_valid: r.plankartaValid,
+        plankarta_error_count: r.plankartaErrorCount,
+        missing_mandatory_themes: [...r.missingMandatoryThemes],
+        unmotivated_provisions_count: r.unmotivatedProvisions.length,
+        unmatched_planbeskrivning_refs_count: r.unmatchedPlanbeskrivningRefs.length,
+        metadata_mismatches_count: r.metadataMismatches.length,
+        coverage_ratio: r.coverageRatio,
+        error_count: r.issues.filter((i) => i.severity === 'ERROR').length,
+        warning_count: r.issues.filter((i) => i.severity === 'WARNING').length,
+      }
+    : {};
+
+  return {
+    manifest_version: '1.0',
+    generated_at_utc: new Date().toISOString(),
+    status,
+    kalla: CATALOG_ATTRIBUTION,
+    planmetadata,
+    readiness: readinessSummary,
+    files: filesMap,
+  };
+}
+
+export async function buildDeliveryZipBytes(
+  state: Step5State,
+  attachmentsOverride?: DeliveryAttachmentSelection,
+): Promise<{
   readonly zipBytes: Uint8Array;
   readonly manifestJson: string;
   readonly ngpGeoJson: string;
@@ -197,12 +467,16 @@ export async function buildDeliveryZipBytes(state: Step5State): Promise<{
     throw new Error('Ingen detaljplan öppen att paketera.');
   }
 
+  const att = attachmentsOverride ?? state.attachments ?? {};
   const encoder = new TextEncoder();
   const purePlanDoc = buildPurePlanGpkgDoc(state.planDoc);
   const gpkgBytes = await exportGpkg(purePlanDoc);
 
   const { project, metadata } = buildPlanProjectForSheet(purePlanDoc);
-  const gkItems = buildGrundkartaItemsForSheet(state.grundkartaDoc, state.grundkartaLayers);
+  const gkItems = buildGrundkartaItemsForSheet(
+    state.grundkartaDoc ?? null,
+    state.grundkartaLayers,
+  );
   const effectiveCrs = state.crs ?? project.crs;
   const report = validateDetaljplan(
     project.layers,
@@ -221,13 +495,149 @@ export async function buildDeliveryZipBytes(state: Step5State): Promise<{
     labelPositions: state.labelPositions,
   });
 
-  const baseEntries: ReadonlyArray<readonly [string, Uint8Array]> = [
+  const entries: Array<readonly [string, Uint8Array]> = [
     ['detaljplan.gpkg', gpkgBytes],
     ['detaljplan_ngp_v4.geojson', ngpBytes],
     ['plankarta.pdf', plankartaPdfBytes],
   ];
 
-  const manifestFiles = baseEntries.map(([path, bytes]) => ({
+  // Optional attachments (strictly opt-in so default ZIP preserves exact 4-entry contract)
+  if (att.sections) {
+    const profiles = computeSectionProfilesForState(state, project, gkItems);
+    const secPageFormat: PageFormat = state.sheetConfig.pageFormat === 'A4' ? 'A4' : 'A3';
+    for (const profile of profiles) {
+      const slug = sanitizeSlug(profile.line.label);
+      const secPdf = await exportSectionPdfBytes(profile, project, {
+        mode: profile.mode,
+        verticalScale: profile.verticalScale,
+        pageFormat: secPageFormat,
+        orientation: 'landscape',
+        profileId: state.sheetConfig.profileId,
+        showLegend: true,
+        showKeymap: true,
+      });
+      const secSvg = exportSectionSvg(profile, {
+        mode: profile.mode,
+        verticalScale: profile.verticalScale,
+        project,
+        pageFormat: secPageFormat,
+        orientation: 'landscape',
+        profileId: state.sheetConfig.profileId,
+        showLegend: true,
+        showKeymap: true,
+      });
+      entries.push([`sektion_${slug}.pdf`, secPdf]);
+      entries.push([`sektion_${slug}.svg`, encoder.encode(secSvg)]);
+    }
+  }
+
+  if (att.illustrationStudio) {
+    const studioDoc = getFramelessStudioDoc(state, metadata?.plannamn);
+    const illStyleId = studioDoc.studioStyleId;
+    const illPdf = await exportIllustrationsplanPdfBytes(
+      project,
+      gkItems,
+      state.sheetConfig,
+      illStyleId,
+      state.displayOptions,
+      studioDoc,
+    );
+    const illSvg = exportIllustrationsplanSvgString(
+      project,
+      gkItems,
+      state.sheetConfig,
+      illStyleId,
+      state.displayOptions,
+      studioDoc,
+    );
+    entries.push(['illustrationsplan_studio.pdf', illPdf]);
+    entries.push(['illustrationsplan_studio.svg', encoder.encode(illSvg)]);
+    if (typeof document !== 'undefined') {
+      const illPng = renderIllustrationsplanPngDataUrl(
+        project,
+        gkItems,
+        state.sheetConfig,
+        illStyleId,
+        2.5,
+        state.displayOptions,
+        studioDoc,
+      );
+      entries.push(['illustrationsplan_studio.png', dataUrlToBytes(illPng.dataUrl)]);
+    }
+  }
+
+  const needsKeyFigures = Boolean(att.keyFigures || att.samradsvy);
+  const keyFigures = needsKeyFigures ? computeKeyFiguresForState(state, project) : null;
+
+  if (att.keyFigures && keyFigures) {
+    entries.push(['nyckeltal.csv', encoder.encode(formatKeyFiguresCsv(keyFigures))]);
+    entries.push(['nyckeltal.json', encoder.encode(JSON.stringify(keyFigures, null, 2))]);
+  }
+
+  if (att.dxf) {
+    const dxfString = exportPlanToDxfString(project.layers, metadata, {
+      profileId: state.sheetConfig.profileId,
+      include3dEnvelope: true,
+      includeIllustrations: false,
+    });
+    entries.push(['plankarta.dxf', encoder.encode(dxfString)]);
+  }
+
+  if (att.samradsvy && keyFigures) {
+    const envelope = resolveEnvelopeForState(project);
+    const studioDoc = getFramelessStudioDoc(state, metadata?.plannamn);
+    const sectionProfiles = computeSectionProfilesForState(state, project, gkItems);
+    const existingBuildings = extractGkBuildingFeatures(gkItems, project.layers);
+    const samradHtml = buildSamradsvyHtml({
+      project,
+      profileId: state.sheetConfig.profileId,
+      keyFigures,
+      envelope,
+      illustrationStyleId: state.illustrationStyleId,
+      studioDoc,
+      sectionProfiles,
+      planbeskrivningSections: state.planbeskrivningState?.sections,
+      existingBuildings,
+    });
+    entries.push(['samradsvy.html', encoder.encode(samradHtml)]);
+  }
+
+  if (att.planbeskrivning) {
+    const catalog = BoverketCatalog.load();
+    const pbState = state.planbeskrivningState;
+    const pbSections = pbState?.sections ?? [];
+    const readiness = validateNgpReadiness(project.layers, metadata, pbSections, catalog, {
+      docMeta: pbState?.docMeta ?? undefined,
+      crs: effectiveCrs,
+    });
+
+    if (pbSections.length > 0) {
+      const docxBytes = pbState?.sourceDocxBytes
+        ? writeTaggedDocx(pbState.sourceDocxBytes, pbSections, metadata, {
+            reorganizeToStandard: false,
+          })
+        : buildPlanbeskrivningDraftDocxBytes(pbSections, metadata);
+      entries.push(['planbeskrivning_taggad.docx', docxBytes]);
+
+      const ngpV2 = exportPlanbeskrivningNgpV2(pbSections, metadata, {
+        catalog,
+        docMeta: pbState?.docMeta ?? undefined,
+      });
+      entries.push(['planbeskrivning_ngp_v2.json', encoder.encode(JSON.stringify(ngpV2, null, 2))]);
+    }
+
+    entries.push(['korsvalidering_ngp.md', encoder.encode(formatCrossValidationMarkdown(readiness))]);
+    entries.push(['korsvalidering_ngp.json', encoder.encode(JSON.stringify(readiness, null, 2))]);
+
+    const ngpManifest = buildNgpManifestPayload({
+      metadata,
+      readiness,
+      entries,
+    });
+    entries.push(['ngp_manifest.json', encoder.encode(JSON.stringify(ngpManifest, null, 2))]);
+  }
+
+  const manifestFiles = entries.map(([path, bytes]) => ({
     path,
     bytes: bytes.byteLength,
     sha256: sha256Hex(bytes),
@@ -246,17 +656,22 @@ export async function buildDeliveryZipBytes(state: Step5State): Promise<{
   const manifestJson = JSON.stringify(manifest, null, 2);
   const manifestBytes = encoder.encode(manifestJson);
 
-  const zipBytes = zipSync(
-    {
-      'detaljplan.gpkg': gpkgBytes,
-      'detaljplan_ngp_v4.geojson': ngpBytes,
-      'plankarta.pdf': plankartaPdfBytes,
-      'manifest.json': manifestBytes,
-    },
-    { level: 6 },
-  );
+  const zipRecord: Record<string, Uint8Array> = {};
+  for (const [path, bytes] of entries) {
+    zipRecord[path] = bytes;
+  }
+  zipRecord['manifest.json'] = manifestBytes;
+
+  const zipBytes = zipSync(zipRecord, { level: 6 });
 
   return { zipBytes, manifestJson, ngpGeoJson, report };
+}
+
+function provisionDisplayLabel(prov: ActivePlanProvision): string {
+  const code = prov.beteckning || prov.symbolTyp || prov.bestammelsekod || prov.kategori || 'Bestämmelse';
+  const shortForm =
+    prov.formulering.length > 56 ? `${prov.formulering.slice(0, 56)}…` : prov.formulering;
+  return `${code} — ${shortForm}`;
 }
 
 export function renderStep5Leverera(
@@ -285,6 +700,8 @@ export function renderStep5Leverera(
     { icon: FileDown, label: 'Plankarta PDF/PNG' },
     { icon: Layers, label: 'Illustration & 3D' },
     { icon: Sun, label: 'Solstudie PDF' },
+    { icon: FileText, label: 'Planbeskrivning 2.0' },
+    { icon: Compass, label: 'DXF & Samrådsvy' },
     { icon: Archive, label: 'Leveranspaket .zip' },
   ];
   for (const h of railHints) {
@@ -325,7 +742,10 @@ export function renderStep5Leverera(
   }
 
   const { project, metadata } = buildPlanProjectForSheet(state.planDoc);
-  const gkItems = buildGrundkartaItemsForSheet(state.grundkartaDoc, state.grundkartaLayers);
+  const gkItems = buildGrundkartaItemsForSheet(
+    state.grundkartaDoc ?? null,
+    state.grundkartaLayers,
+  );
   const effectiveCrs = state.crs ?? project.crs;
   const report = validateDetaljplan(
     project.layers,
@@ -335,6 +755,57 @@ export function renderStep5Leverera(
   const baseName = sanitizeBaseName(metadata?.plannamn ?? state.planFileName, 'detaljplan');
   const pureTableCount = Object.keys(state.planDoc.layers).filter((k) => k in LAYER_SPECS).length;
   const gkInPlanCount = Object.keys(state.planDoc.layers).filter((k) => k.startsWith('gk_')).length;
+
+  const catalog = BoverketCatalog.load();
+  const taxonomy = getBfs20208Taxonomy();
+  const activeProvisions = extractActivePlanProvisions(project.layers, catalog);
+  const planCacheKey = `${metadata?.plan_uuid ?? state.planFileName ?? 'plan'}`;
+
+  let currentPbState: PlanbeskrivningUiState | null =
+    state.planbeskrivningState !== undefined
+      ? state.planbeskrivningState
+      : fallbackPbCache && fallbackPbCache.planKey === planCacheKey
+        ? fallbackPbCache.state
+        : null;
+
+  const currentAttachments: {
+    sections: boolean;
+    illustrationStudio: boolean;
+    keyFigures: boolean;
+    dxf: boolean;
+    samradsvy: boolean;
+    planbeskrivning: boolean;
+  } = {
+    sections: state.attachments?.sections ?? sessionAttachmentState.sections,
+    illustrationStudio:
+      state.attachments?.illustrationStudio ?? sessionAttachmentState.illustrationStudio,
+    keyFigures: state.attachments?.keyFigures ?? sessionAttachmentState.keyFigures,
+    dxf: state.attachments?.dxf ?? sessionAttachmentState.dxf,
+    samradsvy: state.attachments?.samradsvy ?? sessionAttachmentState.samradsvy,
+    planbeskrivning:
+      state.attachments?.planbeskrivning ?? sessionAttachmentState.planbeskrivning,
+  };
+
+  const syncAttachmentPref = (): void => {
+    sessionAttachmentState = { ...currentAttachments };
+  };
+
+  const updatePbState = (next: PlanbeskrivningUiState | null): void => {
+    currentPbState = next;
+    if (state.planbeskrivningState === undefined) {
+      fallbackPbCache = { planKey: planCacheKey, state: next };
+    }
+    callbacks.onPlanbeskrivningChanged?.(next);
+  };
+
+  const computeReadiness = (pb: PlanbeskrivningUiState | null): NgpReadinessReport | null => {
+    if (!pb) return null;
+    return validateNgpReadiness(project.layers, metadata, pb.sections, catalog, {
+      docMeta: pb.docMeta ?? undefined,
+      crs: effectiveCrs,
+      taxonomy,
+    });
+  };
 
   // 1. Readiness card
   const readinessCard = document.createElement('section');
@@ -418,7 +889,7 @@ export function renderStep5Leverera(
     btn: HTMLButtonElement,
     fn: () => Promise<string>,
   ): Promise<void> => {
-    const prevText = btn.textContent ?? '';
+    const prevNodes = Array.from(btn.childNodes);
     btn.disabled = true;
     btn.textContent = 'Exporterar…';
     try {
@@ -426,13 +897,14 @@ export function renderStep5Leverera(
       if (!disposed) callbacks.onFeedback({ kind: 'ok', message: msg });
     } catch (err: unknown) {
       if (!disposed) {
-        const text = err instanceof Error ? err.message : String(err);
-        callbacks.onFeedback({ kind: 'err', message: `Exportfel: ${text}` });
+        const raw = err instanceof Error ? err.message : String(err);
+        const safe = scrubApiKeyFromMessage(raw, sessionAiApiKey);
+        callbacks.onFeedback({ kind: 'err', message: `Exportfel: ${safe}` });
       }
     } finally {
       if (!disposed) {
         btn.disabled = false;
-        btn.textContent = prevText;
+        btn.replaceChildren(...prevNodes);
       }
     }
   };
@@ -462,7 +934,7 @@ export function renderStep5Leverera(
   const cardsGrid = document.createElement('div');
   cardsGrid.className = 'pv-step5-grid';
 
-  // Group A: GeoPackage & NGP v4.1 + ZIP
+  // Group A: GeoPackage & NGP v4.1 + DXF + Selectable ZIP Attachments
   const cardData = document.createElement('section');
   cardData.className = 'pv-card';
   const titleData = document.createElement('h3');
@@ -524,23 +996,91 @@ export function renderStep5Leverera(
     },
   );
 
+  const exportDxfBtn = makeActionBtn(
+    I18N_SV.step5.exportDxfBtn,
+    'export-dxf-btn',
+    false,
+    Compass,
+    async () => {
+      const dxfStr = exportPlanToDxfString(project.layers, metadata, {
+        profileId: state.sheetConfig.profileId,
+        include3dEnvelope: true,
+        includeIllustrations: false,
+      });
+      const bytes = new TextEncoder().encode(dxfStr);
+      const fname = `${baseName}_plankarta.dxf`;
+      const saved = await saveBinaryFile(bytes, fname, 'AutoCAD DXF (.dxf)', '.dxf');
+      return saved ? withDownloadNote(`AutoCAD DXF exporterad: ${fname}`) : 'Export avbröts.';
+    },
+  );
+
   const exportZipBtn = makeActionBtn(
     'Skapa leveranspaket (.zip)',
     'export-delivery-zip-btn',
     true,
     Archive,
     async () => {
-      const { zipBytes } = await buildDeliveryZipBytes(state);
+      const stateForZip: Step5State = {
+        ...state,
+        planbeskrivningState: currentPbState,
+      };
+      const { zipBytes } = await buildDeliveryZipBytes(stateForZip, currentAttachments);
       const fname = `${baseName}_leveranspaket.zip`;
       const saved = await saveBinaryFile(zipBytes, fname, 'ZIP-leveranspaket', '.zip');
       return saved ? withDownloadNote(`Leveranspaket skapat: ${fname}`) : 'Export avbröts.';
     },
   );
 
-  actionsData.append(exportZipBtn, exportPlanBtn, exportNgpBtn, exportGkBtn);
-  cardData.append(titleData, descData, actionsData);
+  actionsData.append(exportZipBtn, exportPlanBtn, exportNgpBtn, exportDxfBtn, exportGkBtn);
 
-  // Group B: Plankarta & Illustrationsplan
+  // Selectable ZIP attachments checklist (unchecked by default)
+  const attachHeading = document.createElement('h4');
+  attachHeading.className = 'pv-panel-subheading pv-mt-md';
+  attachHeading.textContent = I18N_SV.step5.attachmentsHeading;
+
+  const attachList = document.createElement('div');
+  attachList.className = 'pv-attachment-list';
+  attachList.setAttribute('data-testid', 'zip-attachments-list');
+
+  const attachDefs: ReadonlyArray<{
+    key: keyof Required<DeliveryAttachmentSelection>;
+    testId: string;
+    label: string;
+  }> = [
+    { key: 'sections', testId: 'attach-sections', label: I18N_SV.step5.attachSectionsLabel },
+    {
+      key: 'illustrationStudio',
+      testId: 'attach-illustration-studio',
+      label: I18N_SV.step5.attachIllustrationStudioLabel,
+    },
+    { key: 'keyFigures', testId: 'attach-key-figures', label: I18N_SV.step5.attachKeyFiguresLabel },
+    { key: 'dxf', testId: 'attach-dxf', label: I18N_SV.step5.attachDxfLabel },
+    { key: 'samradsvy', testId: 'attach-samradsvy', label: I18N_SV.step5.attachSamradsvyLabel },
+    {
+      key: 'planbeskrivning',
+      testId: 'attach-planbeskrivning',
+      label: I18N_SV.step5.attachPlanbeskrivningLabel,
+    },
+  ];
+
+  for (const def of attachDefs) {
+    const lbl = document.createElement('label');
+    lbl.className = 'pv-attachment-item';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = currentAttachments[def.key];
+    cb.setAttribute('data-testid', def.testId);
+    cb.addEventListener('change', () => {
+      currentAttachments[def.key] = cb.checked;
+      syncAttachmentPref();
+    });
+    lbl.append(cb, document.createTextNode(def.label));
+    attachList.appendChild(lbl);
+  }
+
+  cardData.append(titleData, descData, actionsData, attachHeading, attachList);
+
+  // Group B: Plankarta, Illustrationsplan-studio (kantfri) & Sektioner
   const cardSheets = document.createElement('section');
   cardSheets.className = 'pv-card';
   const titleSheets = document.createElement('h3');
@@ -632,10 +1172,157 @@ export function renderStep5Leverera(
     },
   );
 
-  actionsSheets.append(exportPlankartaPdfBtn, exportPlankartaPngBtn, exportIllPdfBtn, exportIllPngBtn);
+  const exportIllStudioPdfBtn = makeActionBtn(
+    I18N_SV.step5.exportIllStudioFramelessBtn,
+    'export-ill-studio-pdf-btn',
+    false,
+    Layers,
+    async () => {
+      const studioDoc = getFramelessStudioDoc(state, metadata?.plannamn);
+      const bytes = await exportIllustrationsplanPdfBytes(
+        project,
+        gkItems,
+        state.sheetConfig,
+        studioDoc.studioStyleId,
+        state.displayOptions,
+        studioDoc,
+      );
+      const fname = `${baseName}_illustrationsplan_studio.pdf`;
+      const saved = await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
+      return saved
+        ? withDownloadNote(`Illustrationsplan-studio (kantfri PDF) exporterad: ${fname}`)
+        : 'Export avbröts.';
+    },
+  );
+
+  const exportIllStudioSvgBtn = makeActionBtn(
+    'Illustrationsplan-studio (kantfri SVG)',
+    'export-ill-studio-svg-btn',
+    false,
+    FileCode2,
+    async () => {
+      const studioDoc = getFramelessStudioDoc(state, metadata?.plannamn);
+      const svgStr = exportIllustrationsplanSvgString(
+        project,
+        gkItems,
+        state.sheetConfig,
+        studioDoc.studioStyleId,
+        state.displayOptions,
+        studioDoc,
+      );
+      const bytes = new TextEncoder().encode(svgStr);
+      const fname = `${baseName}_illustrationsplan_studio.svg`;
+      const saved = await saveBinaryFile(bytes, fname, 'SVG-vektorbild', '.svg');
+      return saved
+        ? withDownloadNote(`Illustrationsplan-studio (kantfri SVG) exporterad: ${fname}`)
+        : 'Export avbröts.';
+    },
+  );
+
+  const exportIllStudioPngBtn = makeActionBtn(
+    'Illustrationsplan-studio (kantfri PNG)',
+    'export-ill-studio-png-btn',
+    false,
+    ImageIcon,
+    async () => {
+      const studioDoc = getFramelessStudioDoc(state, metadata?.plannamn);
+      const res = renderIllustrationsplanPngDataUrl(
+        project,
+        gkItems,
+        state.sheetConfig,
+        studioDoc.studioStyleId,
+        2.5,
+        state.displayOptions,
+        studioDoc,
+      );
+      const bytes = dataUrlToBytes(res.dataUrl);
+      const fname = `${baseName}_illustrationsplan_studio.png`;
+      const saved = await saveBinaryFile(bytes, fname, 'PNG-bild', '.png');
+      return saved
+        ? withDownloadNote(`Illustrationsplan-studio (kantfri PNG) exporterad: ${fname}`)
+        : 'Export avbröts.';
+    },
+  );
+
+  const getActiveSectionProfile = (): SectionProfile | null => {
+    const profiles = computeSectionProfilesForState(state, project, gkItems);
+    if (profiles.length === 0) return null;
+    if (state.activeSectionId) {
+      const match = profiles.find((p) => p.line.id === state.activeSectionId);
+      if (match) return match;
+    }
+    return profiles[0];
+  };
+
+  const exportSectionsPdfBtn = makeActionBtn(
+    I18N_SV.step5.exportSectionsPdfBtn,
+    'export-sections-pdf-btn',
+    false,
+    Scissors,
+    async () => {
+      const profile = getActiveSectionProfile();
+      if (!profile) {
+        return 'Ingen snittlinje finns ännu — rita en snittlinje under Blad → Sektioner för att exportera sektioner.';
+      }
+      const secFmt: PageFormat = state.sheetConfig.pageFormat === 'A4' ? 'A4' : 'A3';
+      const bytes = await exportSectionPdfBytes(profile, project, {
+        mode: profile.mode,
+        verticalScale: profile.verticalScale,
+        pageFormat: secFmt,
+        orientation: 'landscape',
+        profileId: state.sheetConfig.profileId,
+        showLegend: true,
+        showKeymap: true,
+      });
+      const slug = sanitizeSlug(profile.line.label);
+      const fname = `${baseName}_sektion_${slug}.pdf`;
+      const saved = await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
+      return saved ? withDownloadNote(`Sektion PDF exporterad: ${fname}`) : 'Export avbröts.';
+    },
+  );
+
+  const exportSectionsSvgBtn = makeActionBtn(
+    I18N_SV.step5.exportSectionsSvgBtn,
+    'export-sections-svg-btn',
+    false,
+    Scissors,
+    async () => {
+      const profile = getActiveSectionProfile();
+      if (!profile) {
+        return 'Ingen snittlinje finns ännu — rita en snittlinje under Blad → Sektioner för att exportera sektioner.';
+      }
+      const secFmt: PageFormat = state.sheetConfig.pageFormat === 'A4' ? 'A4' : 'A3';
+      const svg = exportSectionSvg(profile, {
+        mode: profile.mode,
+        verticalScale: profile.verticalScale,
+        project,
+        pageFormat: secFmt,
+        orientation: 'landscape',
+        profileId: state.sheetConfig.profileId,
+        showLegend: true,
+        showKeymap: true,
+      });
+      const slug = sanitizeSlug(profile.line.label);
+      const fname = `${baseName}_sektion_${slug}.svg`;
+      const saved = await saveBinaryFile(new TextEncoder().encode(svg), fname, 'SVG-vektorbild', '.svg');
+      return saved ? withDownloadNote(`Sektion SVG exporterad: ${fname}`) : 'Export avbröts.';
+    },
+  );
+
+  actionsSheets.append(
+    exportPlankartaPdfBtn,
+    exportPlankartaPngBtn,
+    exportIllPdfBtn,
+    exportIllPngBtn,
+    exportIllStudioPdfBtn,
+    exportIllStudioSvgBtn,
+    exportIllStudioPngBtn,
+    exportSectionsPdfBtn,
+    exportSectionsSvgBtn,
+  );
   cardSheets.append(titleSheets, descSheets, actionsSheets);
 
-  // Group C: 3D Volymstudie & Solstudie
+  // Group C: 3D Volymstudie, Solstudie, Nyckeltal & Samrådsvy
   const cardStudies = document.createElement('section');
   cardStudies.className = 'pv-card';
   const titleStudies = document.createElement('h3');
@@ -751,11 +1438,815 @@ export function renderStep5Leverera(
     },
   );
 
-  actionsStudies.append(exportVolPdfBtn, exportVolPngBtn, exportObjBtn, exportGeo3dBtn, exportSolPdfBtn);
+  const exportKfCsvBtn = makeActionBtn(
+    I18N_SV.step5.exportKeyFiguresCsvBtn,
+    'export-key-figures-csv-btn',
+    false,
+    FileSpreadsheet,
+    async () => {
+      const kf = computeKeyFiguresForState(state, project);
+      const bytes = new TextEncoder().encode(formatKeyFiguresCsv(kf));
+      const fname = `${baseName}_nyckeltal.csv`;
+      const saved = await saveBinaryFile(bytes, fname, 'CSV-tabell (.csv)', '.csv');
+      return saved ? withDownloadNote(`Nyckeltal CSV exporterad: ${fname}`) : 'Export avbröts.';
+    },
+  );
+
+  const exportKfJsonBtn = makeActionBtn(
+    I18N_SV.step5.exportKeyFiguresJsonBtn,
+    'export-key-figures-json-btn',
+    false,
+    FileCode2,
+    async () => {
+      const kf = computeKeyFiguresForState(state, project);
+      const bytes = new TextEncoder().encode(JSON.stringify(kf, null, 2));
+      const fname = `${baseName}_nyckeltal.json`;
+      const saved = await saveBinaryFile(bytes, fname, 'JSON-data (.json)', '.json');
+      return saved ? withDownloadNote(`Nyckeltal JSON exporterad: ${fname}`) : 'Export avbröts.';
+    },
+  );
+
+  const exportSamradBtn = makeActionBtn(
+    I18N_SV.step5.exportSamradsvyBtn,
+    'export-samradsvy-btn',
+    false,
+    Layers,
+    async () => {
+      const kf = computeKeyFiguresForState(state, project);
+      const envelope = resolveEnvelopeForState(project);
+      const studioDoc = getFramelessStudioDoc(state, metadata?.plannamn);
+      const sectionProfiles = computeSectionProfilesForState(state, project, gkItems);
+      const existingBuildings = extractGkBuildingFeatures(gkItems, project.layers);
+      const html = buildSamradsvyHtml({
+        project,
+        profileId: state.sheetConfig.profileId,
+        keyFigures: kf,
+        envelope,
+        illustrationStyleId: state.illustrationStyleId,
+        studioDoc,
+        sectionProfiles,
+        planbeskrivningSections: currentPbState?.sections,
+        existingBuildings,
+      });
+      const bytes = new TextEncoder().encode(html);
+      const fname = `${baseName}_samradsvy.html`;
+      const saved = await saveBinaryFile(bytes, fname, 'HTML-dokument (.html)', '.html');
+      return saved ? withDownloadNote(`Samrådsvy exporterad: ${fname}`) : 'Export avbröts.';
+    },
+  );
+
+  actionsStudies.append(
+    exportVolPdfBtn,
+    exportVolPngBtn,
+    exportObjBtn,
+    exportGeo3dBtn,
+    exportSolPdfBtn,
+    exportKfCsvBtn,
+    exportKfJsonBtn,
+    exportSamradBtn,
+  );
   cardStudies.append(titleStudies, descStudies, actionsStudies);
 
   cardsGrid.append(cardData, cardSheets, cardStudies);
   stageWrap.appendChild(cardsGrid);
+
+  // 3. Planbeskrivning (BFS 2020:8 & NGP 2.0) Panel
+  const pbPanel = document.createElement('section');
+  pbPanel.className = 'pv-pb-panel';
+  pbPanel.setAttribute('data-testid', 'pb-panel');
+
+  const pbSv = I18N_SV.step5.planbeskrivning;
+  const pbHeader = document.createElement('div');
+  const pbTitle = document.createElement('h3');
+  pbTitle.className = 'pv-card-title';
+  pbTitle.textContent = pbSv.heading;
+  const pbIntro = document.createElement('p');
+  pbIntro.className = 'pv-muted';
+  pbIntro.textContent = pbSv.intro;
+  pbHeader.append(pbTitle, pbIntro);
+
+  // Top action row: upload .docx, create draft, offline autotag
+  const pbActions = document.createElement('div');
+  pbActions.className = 'pv-controls-inline';
+
+  const uploadLabel = document.createElement('label');
+  uploadLabel.className = 'pv-btn';
+  uploadLabel.append(makeIcon(Upload), document.createTextNode(pbSv.uploadDocxBtn));
+  const uploadInput = document.createElement('input');
+  uploadInput.type = 'file';
+  uploadInput.accept = '.docx';
+  uploadInput.setAttribute('data-testid', 'pb-upload-docx-input');
+  uploadInput.style.position = 'absolute';
+  uploadInput.style.width = '1px';
+  uploadInput.style.height = '1px';
+  uploadInput.style.opacity = '0';
+  uploadInput.style.pointerEvents = 'none';
+  uploadLabel.style.position = 'relative';
+  uploadLabel.appendChild(uploadInput);
+
+  const createDraftBtn = document.createElement('button');
+  createDraftBtn.type = 'button';
+  createDraftBtn.className = 'pv-btn pv-btn-primary';
+  createDraftBtn.setAttribute('data-testid', 'pb-create-draft-btn');
+  createDraftBtn.append(makeIcon(FileText), document.createTextNode(pbSv.createDraftBtn));
+
+  const offlineTagBtn = document.createElement('button');
+  offlineTagBtn.type = 'button';
+  offlineTagBtn.className = 'pv-btn';
+  offlineTagBtn.setAttribute('data-testid', 'pb-offline-tag-btn');
+  offlineTagBtn.append(makeIcon(CheckCircle2), document.createTextNode(pbSv.runOfflineTaggingBtn));
+
+  pbActions.append(uploadLabel, createDraftBtn, offlineTagBtn);
+
+  // Optional session-only AI box
+  const aiBox = document.createElement('div');
+  aiBox.className = 'pv-pb-ai-box';
+  const aiTitle = document.createElement('strong');
+  aiTitle.textContent = pbSv.aiHeading;
+  const aiNotice = document.createElement('p');
+  aiNotice.textContent = pbSv.aiSessionNotice;
+
+  const aiFields = document.createElement('div');
+  aiFields.className = 'pv-controls-inline';
+
+  const epLbl = document.createElement('label');
+  epLbl.className = 'pv-field';
+  epLbl.textContent = pbSv.aiEndpointLabel;
+  const epInput = document.createElement('input');
+  epInput.type = 'url';
+  epInput.className = 'pv-input';
+  epInput.placeholder = 'https://api.openai.com/v1/chat/completions';
+  epInput.value = sessionAiEndpoint;
+  epInput.setAttribute('data-testid', 'pb-ai-endpoint');
+  epInput.addEventListener('input', () => {
+    sessionAiEndpoint = epInput.value;
+  });
+  epLbl.appendChild(epInput);
+
+  const modelLbl = document.createElement('label');
+  modelLbl.className = 'pv-field';
+  modelLbl.textContent = pbSv.aiModelLabel;
+  const modelInput = document.createElement('input');
+  modelInput.type = 'text';
+  modelInput.className = 'pv-input';
+  modelInput.value = sessionAiModel;
+  modelInput.setAttribute('data-testid', 'pb-ai-model');
+  modelInput.addEventListener('input', () => {
+    sessionAiModel = modelInput.value;
+  });
+  modelLbl.appendChild(modelInput);
+
+  const keyLbl = document.createElement('label');
+  keyLbl.className = 'pv-field';
+  keyLbl.textContent = pbSv.aiApiKeyLabel;
+  const keyInput = document.createElement('input');
+  keyInput.type = 'password';
+  keyInput.autocomplete = 'off';
+  keyInput.setAttribute('spellcheck', 'false');
+  keyInput.className = 'pv-input';
+  keyInput.value = sessionAiApiKey;
+  keyInput.setAttribute('data-testid', 'pb-ai-key');
+  keyInput.addEventListener('input', () => {
+    sessionAiApiKey = keyInput.value;
+  });
+  keyLbl.appendChild(keyInput);
+
+  const aiTagBtn = document.createElement('button');
+  aiTagBtn.type = 'button';
+  aiTagBtn.className = 'pv-btn';
+  aiTagBtn.setAttribute('data-testid', 'pb-ai-tag-btn');
+  aiTagBtn.append(makeIcon(Sparkles), document.createTextNode(pbSv.runAiTaggingBtn));
+
+  aiFields.append(epLbl, modelLbl, keyLbl, aiTagBtn);
+  aiBox.append(aiTitle, aiNotice, aiFields);
+
+  // Dynamic body container inside pbPanel
+  const pbDynamic = document.createElement('div');
+  pbDynamic.className = 'pv-step5-actions';
+
+  const renderPbDynamic = (): void => {
+    pbDynamic.replaceChildren();
+    const pb = currentPbState;
+    offlineTagBtn.disabled = !pb || pb.sections.length === 0;
+    aiTagBtn.disabled = !pb || pb.sections.length === 0;
+
+    // Cross-validation status card
+    const readiness = pb ? pb.readinessReport ?? computeReadiness(pb) : null;
+    const readyBox = document.createElement('div');
+    readyBox.className = 'pv-pb-section-row';
+    readyBox.setAttribute('data-testid', 'pb-readiness-card');
+
+    const readyTop = document.createElement('div');
+    readyTop.className = 'pv-step5-ready-header';
+    const readyHead = document.createElement('strong');
+    readyHead.textContent = pbSv.crossValidationHeading;
+    const statusBadge = document.createElement('span');
+    const isReady = readiness?.status === 'NGP_READY';
+    statusBadge.className = isReady ? 'pv-pb-badge is-ready' : 'pv-pb-badge is-incomplete';
+    statusBadge.setAttribute('data-testid', 'pb-readiness-status');
+    statusBadge.textContent = readiness ? readiness.status : pbSv.statusIncomplete;
+    readyTop.append(readyHead, statusBadge);
+    readyBox.appendChild(readyTop);
+
+    if (!pb || pb.sections.length === 0 || !readiness) {
+      const hint = document.createElement('p');
+      hint.className = 'pv-muted';
+      hint.textContent = pbSv.noSectionsHint;
+      readyBox.appendChild(hint);
+    } else {
+      const covPct = formateraHogst(readiness.coverageRatio * 100, 1);
+      const metaLine = document.createElement('p');
+      metaLine.className = 'pv-muted';
+      metaLine.textContent =
+        `Avsnitt: ${pb.sections.length} · 1-till-1-täckning: ${covPct} % · ` +
+        `Plankarta: ${readiness.plankartaValid ? 'Godkänd (0 fel)' : `${readiness.plankartaErrorCount} fel`} · ${CATALOG_ATTRIBUTION}`;
+      readyBox.appendChild(metaLine);
+
+      if (readiness.missingMandatoryThemes.length > 0) {
+        const missingNames = readiness.missingMandatoryThemes.map(
+          (tid) => taxonomy.getTheme(tid)?.namn ?? tid,
+        );
+        const pMiss = document.createElement('p');
+        pMiss.className = 'pv-check-warn';
+        pMiss.textContent = `Saknade obligatoriska teman: ${missingNames.join(', ')}`;
+        readyBox.appendChild(pMiss);
+      }
+
+      if (readiness.unmotivatedProvisions.length > 0) {
+        const labels = readiness.unmotivatedProvisions.map(
+          (u) => u.beteckning || u.symbolTyp || u.bestammelsekod || u.katalogUuid,
+        );
+        const pUnm = document.createElement('p');
+        pUnm.className = 'pv-check-warn';
+        pUnm.textContent = `${pbSv.unmotivatedHeading} (${labels.length}): ${labels.join(', ')}`;
+        readyBox.appendChild(pUnm);
+      }
+
+      if (readiness.unmatchedPlanbeskrivningRefs.length > 0) {
+        const refs = readiness.unmatchedPlanbeskrivningRefs.map(
+          (r) => r.beteckning || r.katalogUuid || '?',
+        );
+        const pRef = document.createElement('p');
+        pRef.className = 'pv-check-warn';
+        pRef.textContent = `Okända referenser i planbeskrivning: ${refs.join(', ')}`;
+        readyBox.appendChild(pRef);
+      }
+
+      if (readiness.metadataMismatches.length > 0) {
+        const pMeta = document.createElement('p');
+        pMeta.className = 'pv-check-warn';
+        pMeta.textContent = `Metadataavvikelser: ${readiness.metadataMismatches.join(' | ')}`;
+        readyBox.appendChild(pMeta);
+      }
+    }
+    pbDynamic.appendChild(readyBox);
+
+    // Sections list
+    if (pb && pb.sections.length > 0) {
+      const secTitle = document.createElement('h4');
+      secTitle.className = 'pv-panel-subheading pv-mt-sm';
+      secTitle.textContent = `${pbSv.sectionsHeading} (${pb.sections.length})`;
+      pbDynamic.appendChild(secTitle);
+
+      const secList = document.createElement('div');
+      secList.className = 'pv-pb-section-list';
+      secList.setAttribute('data-testid', 'pb-section-list');
+
+      const allThemes = taxonomy.listThemes();
+
+      for (const sec of pb.sections) {
+        const row = document.createElement('div');
+        row.className =
+          sec.temaId === 'motiv_till_reglering'
+            ? 'pv-pb-section-row is-motiv'
+            : 'pv-pb-section-row';
+        row.setAttribute('data-testid', `pb-section-row-${sec.sectionId}`);
+
+        const topRow = document.createElement('div');
+        topRow.className = 'pv-step5-ready-header';
+
+        const headingEl = document.createElement('strong');
+        headingEl.textContent = sec.heading || `(Avsnitt ${sec.orderIndex})`;
+
+        const badges = document.createElement('div');
+        badges.className = 'pv-map-toolbar-group';
+
+        const temaBadge = document.createElement('span');
+        temaBadge.className = 'pv-pb-badge is-tema';
+        const temaEntry = sec.temaId ? taxonomy.getTheme(sec.temaId) : null;
+        temaBadge.textContent = temaEntry ? `${temaEntry.namn} (${sec.temaId})` : 'Ej klassificerad';
+
+        const confBadge = document.createElement('span');
+        confBadge.className = 'pv-pb-badge';
+        confBadge.textContent = `${Math.round(sec.confidence * 100)} % · ${sec.classificationSource}`;
+
+        badges.append(temaBadge, confBadge);
+        topRow.append(headingEl, badges);
+        row.appendChild(topRow);
+
+        if (sec.text) {
+          const preview = document.createElement('p');
+          preview.className = 'pv-muted';
+          preview.textContent =
+            sec.text.length > 220 ? `${sec.text.slice(0, 220)}…` : sec.text;
+          row.appendChild(preview);
+        }
+
+        // Editable theme dropdown
+        const editRow = document.createElement('div');
+        editRow.className = 'pv-controls-inline';
+
+        const temaSelLbl = document.createElement('label');
+        temaSelLbl.className = 'pv-field';
+        temaSelLbl.textContent = pbSv.temaLabel;
+        const temaSel = document.createElement('select');
+        temaSel.className = 'pv-select';
+        temaSel.setAttribute('data-testid', `pb-section-tema-${sec.sectionId}`);
+
+        const emptyOpt = document.createElement('option');
+        emptyOpt.value = '';
+        emptyOpt.textContent = '— Ej klassificerad —';
+        emptyOpt.selected = !sec.temaId;
+        temaSel.appendChild(emptyOpt);
+
+        for (const t of allThemes) {
+          const opt = document.createElement('option');
+          opt.value = t.id;
+          opt.textContent = `${t.ordning}. ${t.namn}${t.obligatorisk ? ' (obligatorisk)' : ''}`;
+          opt.selected = sec.temaId === t.id;
+          temaSel.appendChild(opt);
+        }
+
+        temaSel.addEventListener('change', () => {
+          const nextTema = temaSel.value || null;
+          const updatedSections = pb.sections.map((s) =>
+            s.sectionId === sec.sectionId
+              ? {
+                  ...s,
+                  temaId: nextTema,
+                  gruppId: nextTema === s.temaId ? s.gruppId : null,
+                  undergruppId: nextTema === s.temaId ? s.undergruppId : null,
+                  confidence: nextTema ? 1 : 0,
+                  classificationSource: 'manual' as const,
+                }
+              : s,
+          );
+          const draftPb: PlanbeskrivningUiState = {
+            ...pb,
+            sections: updatedSections,
+            readinessReport: null,
+          };
+          const nextPb: PlanbeskrivningUiState = {
+            ...draftPb,
+            readinessReport: computeReadiness(draftPb),
+          };
+          updatePbState(nextPb);
+          renderPbDynamic();
+        });
+        temaSelLbl.appendChild(temaSel);
+        editRow.appendChild(temaSelLbl);
+
+        // Add 1-to-1 provision link selector
+        if (activeProvisions.length > 0) {
+          const provLbl = document.createElement('label');
+          provLbl.className = 'pv-field';
+          provLbl.textContent = pbSv.motivationLinksHeading;
+          const provSel = document.createElement('select');
+          provSel.className = 'pv-select';
+          provSel.setAttribute('data-testid', `pb-section-prov-select-${sec.sectionId}`);
+
+          for (const ap of activeProvisions) {
+            const opt = document.createElement('option');
+            opt.value = ap.bestammelseUuid;
+            opt.textContent = provisionDisplayLabel(ap);
+            provSel.appendChild(opt);
+          }
+
+          const addLinkBtn = document.createElement('button');
+          addLinkBtn.type = 'button';
+          addLinkBtn.className = 'pv-btn pv-btn-sm';
+          addLinkBtn.setAttribute('data-testid', `pb-section-add-prov-${sec.sectionId}`);
+          addLinkBtn.textContent = 'Koppla (1-till-1)';
+          addLinkBtn.addEventListener('click', () => {
+            const chosenUuid = provSel.value;
+            const ap = activeProvisions.find((p) => p.bestammelseUuid === chosenUuid);
+            if (!ap) return;
+            const already = sec.provisionLinks.some(
+              (l) =>
+                (l.bestammelseUuid && l.bestammelseUuid === ap.bestammelseUuid) ||
+                (l.katalogUuid === ap.katalogUuid && l.beteckning === ap.beteckning),
+            );
+            if (already) return;
+            const newLink: ProvisionLink = {
+              beteckning: ap.beteckning,
+              katalogUuid: ap.katalogUuid,
+              bestammelsekod: ap.bestammelsekod,
+              objektUuid: ap.objektUuid ?? ap.objektUuids[0] ?? null,
+              bestammelseUuid: ap.bestammelseUuid,
+              formulering: ap.formulering,
+              matchReason: 'manual',
+            };
+            const updatedSections = pb.sections.map((s) =>
+              s.sectionId === sec.sectionId
+                ? {
+                    ...s,
+                    classificationSource:
+                      s.temaId === 'motiv_till_reglering' ? ('manual' as const) : s.classificationSource,
+                    provisionLinks: [...s.provisionLinks, newLink],
+                  }
+                : s,
+            );
+            const draftPb: PlanbeskrivningUiState = {
+              ...pb,
+              sections: updatedSections,
+              readinessReport: null,
+            };
+            const nextPb: PlanbeskrivningUiState = {
+              ...draftPb,
+              readinessReport: computeReadiness(draftPb),
+            };
+            updatePbState(nextPb);
+            renderPbDynamic();
+          });
+
+          provLbl.appendChild(provSel);
+          editRow.append(provLbl, addLinkBtn);
+        }
+
+        row.appendChild(editRow);
+
+        // Linked provisions badges with remove option
+        if (sec.provisionLinks.length > 0) {
+          const linksWrap = document.createElement('div');
+          linksWrap.className = 'pv-map-toolbar-group';
+          linksWrap.setAttribute('data-testid', `pb-section-links-${sec.sectionId}`);
+
+          sec.provisionLinks.forEach((lnk, linkIdx) => {
+            const chip = document.createElement('span');
+            chip.className = 'pv-pb-badge';
+            const chipLabel = lnk.beteckning || lnk.bestammelsekod || lnk.katalogUuid;
+            chip.appendChild(document.createTextNode(`${chipLabel} (${lnk.katalogUuid.slice(0, 8)}…)`));
+
+            const rmBtn = document.createElement('button');
+            rmBtn.type = 'button';
+            rmBtn.className = 'pv-btn pv-btn-sm';
+            rmBtn.setAttribute('aria-label', `Ta bort koppling ${chipLabel}`);
+            rmBtn.setAttribute('data-testid', `pb-link-remove-${sec.sectionId}-${linkIdx}`);
+            rmBtn.textContent = '×';
+            rmBtn.addEventListener('click', () => {
+              const updatedSections = pb.sections.map((s) =>
+                s.sectionId === sec.sectionId
+                  ? {
+                      ...s,
+                      provisionLinks: s.provisionLinks.filter((_, idx) => idx !== linkIdx),
+                    }
+                  : s,
+              );
+              const draftPb: PlanbeskrivningUiState = {
+                ...pb,
+                sections: updatedSections,
+                readinessReport: null,
+              };
+              const nextPb: PlanbeskrivningUiState = {
+                ...draftPb,
+                readinessReport: computeReadiness(draftPb),
+              };
+              updatePbState(nextPb);
+              renderPbDynamic();
+            });
+            chip.appendChild(rmBtn);
+            linksWrap.appendChild(chip);
+          });
+
+          row.appendChild(linksWrap);
+        }
+
+        secList.appendChild(row);
+      }
+
+      pbDynamic.appendChild(secList);
+    }
+
+    // Export buttons for Planbeskrivning & NGP 2.0
+    const pbExportsRow = document.createElement('div');
+    pbExportsRow.className = 'pv-controls-inline';
+
+    const expTaggedDocxBtn = makeActionBtn(
+      pbSv.exportTaggedDocxBtn,
+      'pb-export-tagged-docx-btn',
+      false,
+      FileDown,
+      async () => {
+        if (!currentPbState || currentPbState.sections.length === 0) {
+          throw new Error('Ingen planbeskrivning att exportera.');
+        }
+        const bytes = currentPbState.sourceDocxBytes
+          ? writeTaggedDocx(currentPbState.sourceDocxBytes, currentPbState.sections, metadata, {
+              reorganizeToStandard: false,
+            })
+          : buildPlanbeskrivningDraftDocxBytes(currentPbState.sections, metadata);
+        const fname = 'planbeskrivning_taggad.docx';
+        const saved = await saveBinaryFile(
+          bytes,
+          fname,
+          'Word-dokument (.docx)',
+          '.docx',
+        );
+        return saved ? withDownloadNote(`Taggad planbeskrivning exporterad: ${fname}`) : 'Export avbröts.';
+      },
+    );
+
+    const expNgpV2Btn = makeActionBtn(
+      pbSv.exportNgpV2Btn,
+      'pb-export-ngp-v2-btn',
+      false,
+      FileCode2,
+      async () => {
+        if (!currentPbState || currentPbState.sections.length === 0) {
+          throw new Error('Ingen planbeskrivning att exportera.');
+        }
+        const payload = exportPlanbeskrivningNgpV2(currentPbState.sections, metadata, {
+          catalog,
+          docMeta: currentPbState.docMeta ?? undefined,
+          taxonomy,
+        });
+        const bytes = new TextEncoder().encode(JSON.stringify(payload, null, 2));
+        const fname = 'planbeskrivning_ngp_v2.json';
+        const saved = await saveBinaryFile(bytes, fname, 'NGP Planbeskrivning 2.0 (.json)', '.json');
+        return saved ? withDownloadNote(`Exporterade ${fname}`) : 'Export avbröts.';
+      },
+    );
+
+    const expCrossMdBtn = makeActionBtn(
+      pbSv.exportCrossReportMdBtn,
+      'pb-export-cross-md-btn',
+      false,
+      FileText,
+      async () => {
+        const rep =
+          currentPbState?.readinessReport ??
+          validateNgpReadiness(
+            project.layers,
+            metadata,
+            currentPbState?.sections ?? [],
+            catalog,
+            { crs: effectiveCrs, taxonomy },
+          );
+        const md = formatCrossValidationMarkdown(rep);
+        const fname = 'korsvalidering_ngp.md';
+        const saved = await saveBinaryFile(
+          new TextEncoder().encode(md),
+          fname,
+          'Markdown-rapport (.md)',
+          '.md',
+        );
+        return saved ? withDownloadNote(`Exporterade ${fname}`) : 'Export avbröts.';
+      },
+    );
+
+    const expCrossJsonBtn = makeActionBtn(
+      pbSv.exportCrossReportJsonBtn,
+      'pb-export-cross-json-btn',
+      false,
+      FileCode2,
+      async () => {
+        const rep =
+          currentPbState?.readinessReport ??
+          validateNgpReadiness(
+            project.layers,
+            metadata,
+            currentPbState?.sections ?? [],
+            catalog,
+            { crs: effectiveCrs, taxonomy },
+          );
+        const fname = 'korsvalidering_ngp.json';
+        const saved = await saveBinaryFile(
+          new TextEncoder().encode(JSON.stringify(rep, null, 2)),
+          fname,
+          'Korsvalidering (.json)',
+          '.json',
+        );
+        return saved ? withDownloadNote(`Exporterade ${fname}`) : 'Export avbröts.';
+      },
+    );
+
+    const expNgpManifestBtn = makeActionBtn(
+      pbSv.exportNgpManifestBtn,
+      'pb-export-ngp-manifest-btn',
+      false,
+      Archive,
+      async () => {
+        const enc = new TextEncoder();
+        const pureDoc = buildPurePlanGpkgDoc(state.planDoc!);
+        const gpkgBytes = await exportGpkg(pureDoc);
+        const ngpBytes = enc.encode(
+          JSON.stringify(exportDetaljplanNgpV4(project.layers, metadata, { sourceCrs: project.crs }), null, 2),
+        );
+        const manifestEntries: Array<readonly [string, Uint8Array]> = [
+          ['detaljplan.gpkg', gpkgBytes],
+          ['detaljplan_ngp_v4.geojson', ngpBytes],
+        ];
+        if (currentPbState && currentPbState.sections.length > 0) {
+          const docxBytes = currentPbState.sourceDocxBytes
+            ? writeTaggedDocx(currentPbState.sourceDocxBytes, currentPbState.sections, metadata, {
+                reorganizeToStandard: false,
+              })
+            : buildPlanbeskrivningDraftDocxBytes(currentPbState.sections, metadata);
+          const ngpV2Bytes = enc.encode(
+            JSON.stringify(
+              exportPlanbeskrivningNgpV2(currentPbState.sections, metadata, {
+                catalog,
+                docMeta: currentPbState.docMeta ?? undefined,
+                taxonomy,
+              }),
+              null,
+              2,
+            ),
+          );
+          manifestEntries.push(['planbeskrivning_taggad.docx', docxBytes]);
+          manifestEntries.push(['planbeskrivning_ngp_v2.json', ngpV2Bytes]);
+        }
+        const rep =
+          currentPbState?.readinessReport ??
+          validateNgpReadiness(
+            project.layers,
+            metadata,
+            currentPbState?.sections ?? [],
+            catalog,
+            { crs: effectiveCrs, taxonomy },
+          );
+        const payload = buildNgpManifestPayload({
+          metadata,
+          readiness: rep,
+          entries: manifestEntries,
+        });
+        const fname = 'ngp_manifest.json';
+        const saved = await saveBinaryFile(
+          enc.encode(JSON.stringify(payload, null, 2)),
+          fname,
+          'NGP Leveransmanifest (.json)',
+          '.json',
+        );
+        return saved ? withDownloadNote(`Exporterade ${fname}`) : 'Export avbröts.';
+      },
+    );
+
+    if (!pb || pb.sections.length === 0) {
+      expTaggedDocxBtn.disabled = true;
+      expNgpV2Btn.disabled = true;
+    }
+
+    pbExportsRow.append(
+      expTaggedDocxBtn,
+      expNgpV2Btn,
+      expCrossMdBtn,
+      expCrossJsonBtn,
+      expNgpManifestBtn,
+    );
+    pbDynamic.appendChild(pbExportsRow);
+  };
+
+  // Wire Planbeskrivning actions
+  uploadInput.addEventListener('change', async () => {
+    const file = uploadInput.files?.[0];
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const parsed = readTaggedDocx(bytes);
+      const baseParsed = parsed.isTagged ? parsed : parseUntaggedDocx(bytes);
+      const taggedSections = classifySectionsOffline(baseParsed.sections, activeProvisions);
+      const draftPb: PlanbeskrivningUiState = {
+        sections: taggedSections,
+        sourceDocxBytes: bytes,
+        sourceFileName: file.name,
+        docMeta: baseParsed.metadata,
+        readinessReport: null,
+      };
+      const nextPb: PlanbeskrivningUiState = {
+        ...draftPb,
+        readinessReport: computeReadiness(draftPb),
+      };
+      updatePbState(nextPb);
+      renderPbDynamic();
+      callbacks.onFeedback({
+        kind: 'ok',
+        message: `Läste in och autotaggade ${file.name} (${taggedSections.length} avsnitt).`,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      callbacks.onFeedback({ kind: 'err', message: `Kunde inte läsa .docx: ${msg}` });
+    } finally {
+      uploadInput.value = '';
+    }
+  });
+
+  createDraftBtn.addEventListener('click', () => {
+    const kf = computeKeyFiguresForState(state, project);
+    const draftSections = generatePlanbeskrivningDraftSections(
+      project.layers,
+      metadata,
+      catalog,
+      kf,
+    );
+    const draftBytes = buildPlanbeskrivningDraftDocxBytes(draftSections, metadata);
+    const parsedDraft = readTaggedDocx(draftBytes);
+    const parsedById = new Map(parsedDraft.sections.map((s) => [s.sectionId, s]));
+    const syncedSections = draftSections.map((sec, idx) => {
+      const matched = parsedById.get(sec.sectionId) ?? parsedDraft.sections[idx];
+      if (!matched) return sec;
+      return {
+        ...sec,
+        sdtId: matched.sdtId ?? sec.sdtId,
+        blockIndices:
+          matched.blockIndices.length > 0 ? [...matched.blockIndices] : sec.blockIndices,
+      };
+    });
+    const draftPb: PlanbeskrivningUiState = {
+      sections: syncedSections,
+      sourceDocxBytes: draftBytes,
+      sourceFileName: `${baseName}_planbeskrivning_utkast.docx`,
+      docMeta: null,
+      readinessReport: null,
+    };
+    const nextPb: PlanbeskrivningUiState = {
+      ...draftPb,
+      readinessReport: computeReadiness(draftPb),
+    };
+    updatePbState(nextPb);
+    renderPbDynamic();
+    callbacks.onFeedback({
+      kind: 'ok',
+      message: `Skapade planbeskrivningsutkast (${syncedSections.length} avsnitt) från plankartan.`,
+    });
+  });
+
+  offlineTagBtn.addEventListener('click', () => {
+    if (!currentPbState || currentPbState.sections.length === 0) return;
+    const classified = classifySectionsOffline(currentPbState.sections, activeProvisions);
+    const draftPb: PlanbeskrivningUiState = {
+      ...currentPbState,
+      sections: classified,
+      readinessReport: null,
+    };
+    const nextPb: PlanbeskrivningUiState = {
+      ...draftPb,
+      readinessReport: computeReadiness(draftPb),
+    };
+    updatePbState(nextPb);
+    renderPbDynamic();
+    callbacks.onFeedback({
+      kind: 'ok',
+      message: `Körde offline-autotaggning på ${classified.length} avsnitt (${nextPb.readinessReport?.status ?? 'INCOMPLETE'}).`,
+    });
+  });
+
+  aiTagBtn.addEventListener('click', async () => {
+    if (!currentPbState || currentPbState.sections.length === 0) return;
+    aiTagBtn.disabled = true;
+    try {
+      const aiConfig: AIClassifierConfig = {
+        enabled: Boolean(sessionAiEndpoint.trim()),
+        endpoint: sessionAiEndpoint.trim(),
+        model: sessionAiModel.trim() || 'gpt-4o-mini',
+        apiKey: sessionAiApiKey || undefined,
+      };
+      const classified = await classifySectionsWithOptionalAi(
+        currentPbState.sections,
+        activeProvisions,
+        aiConfig,
+      );
+      const draftPb: PlanbeskrivningUiState = {
+        ...currentPbState,
+        sections: classified,
+        readinessReport: null,
+      };
+      const nextPb: PlanbeskrivningUiState = {
+        ...draftPb,
+        readinessReport: computeReadiness(draftPb),
+      };
+      updatePbState(nextPb);
+      renderPbDynamic();
+      const usedAi = classified.some((s) => s.classificationSource === 'ai_llm');
+      callbacks.onFeedback({
+        kind: 'ok',
+        message: usedAi
+          ? `AI-klassificering klar för ${classified.length} avsnitt.`
+          : `Föll tillbaka på offline-autotaggning (${classified.length} avsnitt).`,
+      });
+    } catch (err: unknown) {
+      const raw = err instanceof Error ? err.message : String(err);
+      const safe = scrubApiKeyFromMessage(raw, sessionAiApiKey);
+      callbacks.onFeedback({ kind: 'err', message: `AI-taggning misslyckades: ${safe}` });
+    } finally {
+      if (!disposed) aiTagBtn.disabled = false;
+    }
+  });
+
+  renderPbDynamic();
+  pbPanel.append(pbHeader, pbActions, aiBox, pbDynamic);
+  stageWrap.appendChild(pbPanel);
+
   if (usesDownloadFallback()) {
     const dlNote = document.createElement('p');
     dlNote.className = 'pv-muted';
@@ -801,13 +2292,14 @@ export function renderStep5Leverera(
   const zipNote = document.createElement('p');
   zipNote.className = 'pv-muted';
   zipNote.textContent =
-    'Leveranspaketet (.zip) innehåller detaljplan.gpkg, detaljplan_ngp_v4.geojson, plankarta.pdf och manifest.json (SHA-256).';
+    'Standardpaketet (.zip) innehåller detaljplan.gpkg, detaljplan_ngp_v4.geojson, plankarta.pdf och manifest.json (SHA-256). Valfria bilagor läggs till när du markerar dem.';
 
   const attrEl = document.createElement('p');
   attrEl.className = 'pv-muted';
   attrEl.textContent = CATALOG_ATTRIBUTION;
 
-  panelEl.append(infoSec, zipNote, attrEl);
+  infoSec.append(zipNote, attrEl);
+  panelEl.append(infoSec);
 
   return () => {
     disposed = true;

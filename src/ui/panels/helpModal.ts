@@ -37,6 +37,7 @@ const STEP_HELP: Record<HelpStepId, StepHelpEntry> = {
     bullets: [
       'Välj först bestämmelse (t.ex. B, GATA, Prickmark, Korsmark eller h₁) och klicka på ytorna — flera egenskapsbestämmelser kan läggas på samma yta; klicka igen för att ta bort eller stansa ur.',
       'Växla enkelt i toppbandet mellan «Klicka på ytor», «Rita ny yta» och «Rektangel» — eller använd «Hämta från CAD» för att föra över linjer/ytor direkt från synliga CAD-lager.',
+      'Använd Pipett (I) för att hämta bestämmelser direkt från ett ritat objekt, Objektfokus-ikonen i teckenförklaringen för att markera och zooma till alla objekt med vald bestämmelse, och Höjdskikt för 3D-fastigheter i RH 2000.',
       'Dra beteckningar (B, GATA, h₁) direkt på kartan eller med verktyget «Flytta text»; använd OSNAP (F3), OTRACK (F11 / T), Orto (F8) och Polär spårning (F10) för CAD-precision.',
     ],
   },
@@ -74,6 +75,7 @@ const STEP_HELP: Record<HelpStepId, StepHelpEntry> = {
 
 const KEYBOARD_SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
   ['Q', 'Markera / välj objekt (Alt+dra kopierar)'],
+  ['I', 'Pipett — hämta användning och bestämmelser från ett ritat objekt'],
   ['W', 'Rita användningsgräns'],
   ['E', 'Rita egenskapslinje'],
   ['M', 'Mät sträcka, bäring och area (utan att ändra planen)'],

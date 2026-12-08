@@ -192,6 +192,11 @@ function normalizeDeg(deg: number): number {
   return Object.is(rounded, -0) ? 0 : rounded;
 }
 
+function roundElevationM(v: number): number {
+  const r = Math.round(v * 1000) / 1000;
+  return Object.is(r, -0) ? 0 : r;
+}
+
 function arcPointsRad(
   cx: number,
   cy: number,
@@ -538,7 +543,7 @@ function mapOcsItemDwg(item: DecodedItem, ocs: OcsTransform, z: number): Decoded
     if ('elevation' in properties) properties.elevation = null;
     if ('hojd' in properties) properties.hojd = null;
   } else {
-    const wcsHeight = ocs.wcsZ(0, 0, z);
+    const wcsHeight = roundElevationM(ocs.wcsZ(0, 0, z));
     if ('elevation' in properties && properties.elevation !== null) properties.elevation = wcsHeight;
     if ('hojd' in properties && properties.hojd !== null) properties.hojd = String(wcsHeight);
   }
@@ -673,8 +678,14 @@ function decodeDwgEntityPlanar(
         Math.hypot(mEnt.direction.x, mEnt.direction.y) > 1e-9
       ) {
         rotDeg = normalizeDeg(Math.atan2(mEnt.direction.y, mEnt.direction.x) * RAD_TO_DEG);
-      } else if (Number.isFinite(mEnt.rotation)) {
-        rotDeg = normalizeDeg(mEnt.rotation * RAD_TO_DEG);
+      } else {
+        if (Number.isFinite(mEnt.rotation)) {
+          rotDeg = normalizeDeg(mEnt.rotation * RAD_TO_DEG);
+        }
+        const mtextOcs = ocsTransform((mEnt as unknown as OcsCarrier).extrusionDirection);
+        if (mtextOcs?.flipped) {
+          rotDeg = normalizeDeg(180 - rotDeg);
+        }
       }
       return [
         {
@@ -777,7 +788,15 @@ function decodeDwgEntityPlanar(
                 props.text_height_m = props.text_height_m * Math.abs(sy);
               }
               if (typeof props.rotation_deg === 'number') {
-                props.rotation_deg = normalizeDeg(props.rotation_deg + rotDeg);
+                let childRot = props.rotation_deg;
+                if (sx < 0 && sy >= 0) {
+                  childRot = 180 - childRot;
+                } else if (sx >= 0 && sy < 0) {
+                  childRot = -childRot;
+                } else if (sx < 0 && sy < 0) {
+                  childRot = childRot + 180;
+                }
+                props.rotation_deg = normalizeDeg(childRot + rotDeg);
               }
               out.push({
                 ...item,
@@ -800,7 +819,7 @@ function decodeDwgEntityPlanar(
       const a: Coord2D = [lEnt.startPoint.x, lEnt.startPoint.y];
       const b: Coord2D = [lEnt.endPoint.x, lEnt.endPoint.y];
       const z = lEnt.startPoint.z;
-      const elev = Number.isFinite(z) && z !== 0 ? z : null;
+      const elev = Number.isFinite(z) && z !== 0 ? roundElevationM(z) : null;
       return [
         {
           dxfLayer,
@@ -978,7 +997,7 @@ function decodeDwgEntityPlanar(
       const hasElevFlag = (lwEnt.flag & LWPOLYLINE_FLAG_HAS_ELEVATION) !== 0;
       const elev =
         Number.isFinite(lwEnt.elevation) && (hasElevFlag || lwEnt.elevation !== 0)
-          ? lwEnt.elevation
+          ? roundElevationM(lwEnt.elevation)
           : null;
       const targetGroup = classifyDxfLayerToGrundkarta(dxfLayer);
       const treatAsArea =
@@ -1033,10 +1052,11 @@ function decodeDwgEntityPlanar(
       }
       const open = openRing(points);
       const isClosed = closedFlag || open.length < points.length;
-      const elev =
+      const rawElev =
         Number.isFinite(p2Ent.elevation) && p2Ent.elevation !== 0
           ? p2Ent.elevation
-          : (firstZ ?? null);
+          : firstZ;
+      const elev = rawElev !== undefined ? roundElevationM(rawElev) : null;
       const targetGroup = classifyDxfLayerToGrundkarta(dxfLayer);
       const treatAsArea =
         isClosed &&
@@ -1080,7 +1100,7 @@ function decodeDwgEntityPlanar(
       }
       const open = openRing(pts);
       const isClosed = closedFlag || open.length < pts.length;
-      const elev = firstZ ?? null;
+      const elev = firstZ !== undefined ? roundElevationM(firstZ) : null;
       const targetGroup = classifyDxfLayerToGrundkarta(dxfLayer);
       const treatAsArea =
         isClosed &&
@@ -1297,7 +1317,7 @@ export function convertDwgDatabaseToGrundkarta(
       } else if (group === 'gk_hojdkurvor' && props.hojd === undefined) {
         props.hojd =
           props.elevation !== null && props.elevation !== undefined
-            ? String(props.elevation)
+            ? String(roundElevationM(Number(props.elevation)))
             : props.text !== undefined
               ? String(props.text)
               : '';

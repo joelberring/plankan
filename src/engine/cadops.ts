@@ -549,9 +549,45 @@ function multiAreaM2(mp: PcMultiPolygon): number {
   return sum;
 }
 
+function parseVerticalBound(val: unknown): number | null {
+  if (val === null || val === undefined || typeof val === 'boolean') return null;
+  if (typeof val === 'string' && val.trim() === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Mirrors `validator.ts:hasNonOverlappingVerticalBounds`:
+ * returns `true` if the two features' vertical ranges (`vertikal_avgransning_min`/`max`)
+ * overlap (or if either lacks vertical bounds), and `false` when both define
+ * disjoint vertical intervals (`hiA <= loB || hiB <= loA`).
+ */
+export function verticalRangesOverlap(
+  propsA: FeatureProperties,
+  propsB: FeatureProperties,
+): boolean {
+  const minA = parseVerticalBound(propsA.vertikal_avgransning_min);
+  const maxA = parseVerticalBound(propsA.vertikal_avgransning_max);
+  const minB = parseVerticalBound(propsB.vertikal_avgransning_min);
+  const maxB = parseVerticalBound(propsB.vertikal_avgransning_max);
+
+  const hasA = minA !== null || maxA !== null;
+  const hasB = minB !== null || maxB !== null;
+  if (!hasA || !hasB) return true;
+
+  const loA = minA ?? -Infinity;
+  const hiA = maxA ?? Infinity;
+  const loB = minB ?? -Infinity;
+  const hiB = maxB ?? Infinity;
+
+  if (loA > hiA || loB > hiB) return true;
+  return !(hiA <= loB || hiB <= loA);
+}
+
 /**
  * Adapted from O-Tid `fill-over.ts`: subtracts the new area from existing faces
- * in `targetLayer` and inserts the new face cleanly.
+ * in `targetLayer` (skipping vertically disjoint `anvandningsomrade` layers)
+ * and inserts the new face cleanly.
  */
 export function fillOverArea(
   graph: PlanarGraph,
@@ -578,6 +614,9 @@ export function fillOverArea(
 
   for (const face of Array.from(graph.faces.values())) {
     if (face.layer !== targetLayer) continue;
+    if (targetLayer === 'anvandningsomrade' && !verticalRangesOverlap(face.properties, properties)) {
+      continue;
+    }
     const existingPoly = toPcPolygon(face.outer, face.holes);
     let overlap: PcMultiPolygon;
     try {
@@ -1935,9 +1974,11 @@ export function inspectCellProvisions(
 
   let exactUseFaceId: string | null = null;
   const activeSig = activeProps ? provisionPropertiesSignature(targetLayer, activeProps) : '';
+  const reqFormLower = activeProps ? propStrClean(activeProps, 'anvandningsform').toLowerCase() : '';
 
   for (const face of graph.faces.values()) {
     if (face.layer !== 'anvandningsomrade' && face.layer !== 'egenskapsomrade') continue;
+    if (activeProps && !verticalRangesOverlap(face.properties, activeProps)) continue;
     const interArea = overlapAreaM2(cellOuter, cellHoles, face.outer, face.holes);
     if (interArea <= 0.01) continue;
     const fArea = faceAreaM2(face.outer, face.holes);
@@ -1947,20 +1988,30 @@ export function inspectCellProvisions(
     const coversCell = ratioCell >= 0.985;
 
     if (face.layer === 'anvandningsomrade') {
-      if (interArea > bestUseOverlap) {
+      const faceForm = propStrClean(face.properties, 'anvandningsform') || null;
+      const curBestMatchesForm = Boolean(
+        reqFormLower && underlyingUse?.anvandningsform?.toLowerCase() === reqFormLower,
+      );
+      const candMatchesForm = Boolean(
+        reqFormLower && faceForm?.toLowerCase() === reqFormLower,
+      );
+      if (
+        interArea > bestUseOverlap + 1e-3 ||
+        (Math.abs(interArea - bestUseOverlap) <= 1e-3 && candMatchesForm && !curBestMatchesForm)
+      ) {
         bestUseOverlap = interArea;
         underlyingUse = {
           faceId: face.id,
           beteckning:
             propStrClean(face.properties, 'kombinerad_beteckning') ||
             propStrClean(face.properties, 'primar_beteckning'),
-          anvandningsform: propStrClean(face.properties, 'anvandningsform') || null,
+          anvandningsform: faceForm,
         };
       }
       if (coversCell && coveringUseFaceId === null) {
         coveringUseFaceId = face.id;
       }
-      if (isExact) {
+      if (isExact && exactUseFaceId === null) {
         exactUseFaceId = face.id;
       }
     } else if (face.layer === 'egenskapsomrade' && coversCell) {
@@ -2213,6 +2264,7 @@ export function applyProvisionToCell(
       const cellPoly = toPcPolygon(cellOuter, cellHoles);
       for (const face of Array.from(graph.faces.values())) {
         if (face.layer !== 'egenskapsomrade') continue;
+        if (!verticalRangesOverlap(face.properties, properties)) continue;
         if (provisionPropertiesSignature('egenskapsomrade', face.properties) !== activeSig) continue;
         const existingPoly = toPcPolygon(face.outer, face.holes);
         let overlap: PcMultiPolygon;
