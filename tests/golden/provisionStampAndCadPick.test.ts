@@ -1512,4 +1512,127 @@ describe('Round 2 UX & Topology: buildPlanBoundaryFromUseAreas, instant HUD refr
     expect(modelCustom.provisionsLeadLines.join(' ')).toBe('Anpassad ingress för denna detaljplan.');
     expect(modelCustom.upplysningar.pblLine).toBe('Upprättad med utökat förfarande enligt PBL.');
   });
+
+  it('combines uses in 1 click (B + C -> BC), rejects cross-form combine, toggles secondary off, and passes validator with 0 errors', () => {
+    const catalog = BoverketCatalog.load();
+    const bItem = createLegendItemFromEntry(catalog.getByCode('DP_KM_B2')!, catalog);
+    const cItem = createLegendItemFromEntry(catalog.getByCode('DP_KM_C2')!, catalog);
+    const gataItem = createLegendItemFromEntry(catalog.getByCode('DP_AP_Gata')!, catalog);
+
+    const bProps = buildFeaturePropsFromLegendItem(bItem);
+    const cProps = buildFeaturePropsFromLegendItem(cItem);
+    const gataProps = buildFeaturePropsFromLegendItem(gataItem);
+
+    const graph = new PlanarGraph();
+    const ring: Coord2D[] = [
+      [0, 0],
+      [40, 0],
+      [40, 30],
+      [0, 30],
+      [0, 0],
+    ];
+    graph.addFace('planomrade', ring, [], {
+      plan_uuid: 'plan-1',
+      plannamn: 'Kombitest',
+      crs_plan: 'EPSG:3011',
+      crs_hojd: 'RH 2000',
+      genomforandetid_ar: 10,
+      huvudmannaskap: 'Kommunalt',
+      katalog_release: '7 (20251201)',
+    }, 'planomradesgrans');
+    graph.addFace('anvandningsomrade', ring, [], bProps, 'anvandningsgrans');
+
+    const ctrl = new DrawController(graph, []);
+    ctrl.activateLegendPlacement(
+      {
+        id: cItem.id,
+        title: cItem.beteckning,
+        formulering: cItem.formulering,
+        targetLayer: 'anvandningsomrade',
+        anvandningsform: cItem.anvandningsform,
+      },
+      cProps,
+      'stamp',
+    );
+    ctrl.setCombineUseMode(true);
+    ctrl.pointerMove([20, 15], 0.25);
+    expect(ctrl.getDraftState().liveHud?.extraLabel).toContain('Kombinera B + C');
+
+    ctrl.pointerDown([20, 15], 0.25);
+    const afterCombine = Array.from(graph.faces.values()).filter((f) => f.layer === 'anvandningsomrade');
+    expect(afterCombine).toHaveLength(1);
+    expect(afterCombine[0].properties.primar_beteckning).toBe('B');
+    expect(afterCombine[0].properties.sekundar_anvandning).toBe('C');
+    expect(afterCombine[0].properties.kombinerad_beteckning).toBe('BC');
+
+    const project = graph.exportToPlanProject(
+      {
+        plan_uuid: '11111111-1111-4111-8111-111111111111',
+        kommunkod: '0180',
+        kommunnamn: 'Stockholm',
+        plannamn: 'Kombitest',
+        diarienummer: 'S-Dp 2026-00001',
+        aktbeteckning: null,
+        lagrum: 'PBL (2010:900)',
+        status: 'Påbörjad',
+        skede: 'Samråd',
+        datum_paborjad: null,
+        datum_beslut: null,
+        datum_laga_kraft: null,
+        genomforandetid_ar: 10,
+        huvudmannaskap: 'Kommunalt',
+        crs_plan: 'EPSG:3011',
+        crs_hojd: 'RH 2000',
+        grundkarta_datum: null,
+        upprattad_av: null,
+        katalog_release: '7 (20251201)',
+        stadsdel: null,
+        planchef: null,
+        planhandlaggare: null,
+        kartingenjor: null,
+      },
+      'EPSG:3011',
+    );
+    const report = validateDetaljplan(project.layers, 'EPSG:3011', 'test.gpkg', catalog);
+    expect(report.error_count, JSON.stringify(report.issues)).toBe(0);
+    expect(report.is_valid).toBe(true);
+
+    // Trying to combine Kvartersmark (BC) with Allmän plats (GATA) fails safely without altering BC
+    ctrl.activateLegendPlacement(
+      {
+        id: gataItem.id,
+        title: gataItem.beteckning,
+        formulering: gataItem.formulering,
+        targetLayer: 'anvandningsomrade',
+        anvandningsform: gataItem.anvandningsform,
+      },
+      gataProps,
+      'stamp',
+    );
+    expect(ctrl.getCombineUseMode()).toBe(true);
+    ctrl.pointerDown([20, 15], 0.25);
+    expect(afterCombine[0].properties.kombinerad_beteckning).toBe('BC');
+    expect(ctrl.getDraftState().statusMessage?.kind).toBe('err');
+
+    // Re-select C and click again in combine mode -> uncombines back to B, Undo restores BC
+    ctrl.activateLegendPlacement(
+      {
+        id: cItem.id,
+        title: cItem.beteckning,
+        formulering: cItem.formulering,
+        targetLayer: 'anvandningsomrade',
+        anvandningsform: cItem.anvandningsform,
+      },
+      cProps,
+      'stamp',
+    );
+    ctrl.pointerDown([20, 15], 0.25);
+    const afterUncombine = Array.from(graph.faces.values()).filter((f) => f.layer === 'anvandningsomrade');
+    expect(afterUncombine[0].properties.kombinerad_beteckning).toBe('B');
+    expect(afterUncombine[0].properties.sekundar_anvandning).toBeNull();
+
+    ctrl.undo();
+    const afterUndo = Array.from(graph.faces.values()).filter((f) => f.layer === 'anvandningsomrade');
+    expect(afterUndo[0].properties.kombinerad_beteckning).toBe('BC');
+  });
 });

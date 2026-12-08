@@ -1865,7 +1865,7 @@ export function provisionPropertiesSignature(
   return `${layer}|${kat}|${bet}|${form}`;
 }
 
-export type CellStampAction = 'add' | 'replace' | 'remove' | 'punch_out';
+export type CellStampAction = 'add' | 'replace' | 'combine' | 'uncombine' | 'remove' | 'punch_out';
 
 export interface CellInspectionResult {
   readonly cellAreaM2: number;
@@ -1917,10 +1917,12 @@ export function inspectCellProvisions(
   cellHoles: readonly (readonly Coord2D[])[],
   targetLayer: FaceLayerName,
   activeProps?: FeatureProperties,
+  opts?: { readonly combineUse?: boolean },
 ): CellInspectionResult {
   const cellArea = faceAreaM2(cellOuter, cellHoles);
   let underlyingUse: CellInspectionResult['underlyingUse'] = null;
   let bestUseOverlap = 0;
+  let coveringUseFaceId: string | null = null;
   const existingEgenskaper: Array<{
     readonly faceId: string;
     readonly beteckning: string;
@@ -1955,6 +1957,9 @@ export function inspectCellProvisions(
           anvandningsform: propStrClean(face.properties, 'anvandningsform') || null,
         };
       }
+      if (coversCell && coveringUseFaceId === null) {
+        coveringUseFaceId = face.id;
+      }
       if (isExact) {
         exactUseFaceId = face.id;
       }
@@ -1976,7 +1981,36 @@ export function inspectCellProvisions(
   let formMismatchWarning: string | null = null;
 
   if (targetLayer === 'anvandningsomrade') {
-    if (exactUseFaceId) {
+    const baseUseId = exactUseFaceId ?? coveringUseFaceId;
+    if (opts?.combineUse && baseUseId && activeProps) {
+      const baseFace = graph.faces.get(baseUseId);
+      if (baseFace) {
+        const newForm = propStrClean(activeProps, 'anvandningsform');
+        const existForm = propStrClean(baseFace.properties, 'anvandningsform');
+        if (newForm && existForm && newForm.toLowerCase() !== existForm.toLowerCase()) {
+          formMismatchWarning = `Kan inte kombinera ${newForm} med ${existForm} på samma yta.`;
+        }
+        const primBet = propStrClean(baseFace.properties, 'primar_beteckning');
+        const primUuid = propStrClean(baseFace.properties, 'katalog_uuid');
+        const secBet = propStrClean(baseFace.properties, 'sekundar_anvandning');
+        const secUuid = propStrClean(baseFace.properties, 'sekundar_katalog_uuid');
+        const newBet =
+          propStrClean(activeProps, 'primar_beteckning') ||
+          propStrClean(activeProps, 'kombinerad_beteckning');
+        const newUuid = propStrClean(activeProps, 'katalog_uuid');
+
+        if (secBet && newBet === secBet && (!newUuid || !secUuid || newUuid === secUuid)) {
+          predictedAction = 'uncombine';
+          matchingFaceId = baseFace.id;
+        } else if (newBet === primBet && (!newUuid || !primUuid || newUuid === primUuid)) {
+          predictedAction = 'replace';
+          matchingFaceId = baseFace.id;
+        } else {
+          predictedAction = 'combine';
+          matchingFaceId = baseFace.id;
+        }
+      }
+    } else if (exactUseFaceId) {
       predictedAction = 'replace';
       matchingFaceId = exactUseFaceId;
     } else {
@@ -2036,11 +2070,14 @@ export function applyProvisionToCell(
   cellOuter: readonly Coord2D[],
   cellHoles: readonly (readonly Coord2D[])[],
   properties: FeatureProperties,
-  opts?: { readonly toggleIfSame?: boolean; readonly minPieceAreaM2?: number },
+  opts?: { readonly toggleIfSame?: boolean; readonly minPieceAreaM2?: number; readonly combineUse?: boolean },
 ): ApplyProvisionCellResult {
   const toggleIfSame = opts?.toggleIfSame ?? true;
   const minPiece = opts?.minPieceAreaM2 ?? 0.01;
-  const inspection = inspectCellProvisions(graph, cellOuter, cellHoles, targetLayer, properties);
+  const combineUse = Boolean(opts?.combineUse);
+  const inspection = inspectCellProvisions(graph, cellOuter, cellHoles, targetLayer, properties, {
+    combineUse,
+  });
 
   if (targetLayer === 'planomrade') {
     const existingPlans = Array.from(graph.faces.values()).filter((f) => f.layer === 'planomrade');
@@ -2053,6 +2090,70 @@ export function applyProvisionToCell(
   }
 
   if (targetLayer === 'anvandningsomrade') {
+    if (combineUse && inspection.formMismatchWarning) {
+      return {
+        ok: false,
+        action: 'combine',
+        faceId: null,
+        warning: inspection.formMismatchWarning,
+      };
+    }
+
+    if (
+      combineUse &&
+      (inspection.predictedAction === 'combine' || inspection.predictedAction === 'uncombine') &&
+      inspection.matchingFaceId
+    ) {
+      const baseFace = graph.faces.get(inspection.matchingFaceId);
+      if (baseFace) {
+        const primBet = propStrClean(baseFace.properties, 'primar_beteckning');
+        const newBet =
+          propStrClean(properties, 'primar_beteckning') ||
+          propStrClean(properties, 'kombinerad_beteckning');
+        const newUuid = propStrClean(properties, 'katalog_uuid');
+
+        const patchProps: FeatureProperties =
+          inspection.predictedAction === 'combine'
+            ? {
+                sekundar_anvandning: newBet || null,
+                sekundar_katalog_uuid: newUuid || null,
+                kombinerad_beteckning: primBet ? `${primBet}${newBet}` : newBet,
+              }
+            : {
+                sekundar_anvandning: null,
+                sekundar_katalog_uuid: null,
+                kombinerad_beteckning: primBet || null,
+              };
+
+        const baseArea = faceAreaM2(baseFace.outer, baseFace.holes);
+        const interArea = overlapAreaM2(cellOuter, cellHoles, baseFace.outer, baseFace.holes);
+        const isExact = baseArea > 1e-6 && interArea / baseArea >= 0.985;
+
+        if (isExact) {
+          graph.updateFaceProperties(baseFace.id, patchProps);
+          return {
+            ok: true,
+            action: inspection.predictedAction,
+            faceId: baseFace.id,
+            warning: null,
+          };
+        }
+
+        const subProps: FeatureProperties = {
+          ...baseFace.properties,
+          ...patchProps,
+          objekt_uuid: createUuid(),
+        };
+        const fo = fillOverArea(graph, 'anvandningsomrade', cellOuter, cellHoles, subProps, minPiece);
+        return {
+          ok: true,
+          action: inspection.predictedAction,
+          faceId: fo.createdFaceId,
+          warning: null,
+        };
+      }
+    }
+
     if (inspection.predictedAction === 'replace' && inspection.matchingFaceId) {
       const existingFace = graph.faces.get(inspection.matchingFaceId);
       if (existingFace) {

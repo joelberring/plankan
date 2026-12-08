@@ -324,6 +324,7 @@ export class DrawController {
   private activeLegendMeta: ActiveLegendMeta | null = null;
   private legendAreaMode: LegendAreaMode = 'stamp';
   private legendLineMode: LegendLineMode = 'edge';
+  private combineUseMode = false;
   private pickCadTargetRole: BoundaryRole = 'planomradesgrans';
   private lastPickedCadLayer: string | null = null;
   private lastStampInspection: CellInspectionResult | null = null;
@@ -443,6 +444,7 @@ export class DrawController {
       this.defaultFillProps = {};
       this.defaultLineProps = {};
       this.defaultPointProps = {};
+      this.combineUseMode = false;
       this.lastStampInspection = null;
       this.hoveredEdgeForLineAttach = null;
     }
@@ -495,6 +497,18 @@ export class DrawController {
     return this.legendLineMode;
   }
 
+  public getCombineUseMode(): boolean {
+    return this.combineUseMode;
+  }
+
+  public setCombineUseMode(enabled: boolean): void {
+    this.combineUseMode = enabled;
+    if (this.tool === 'magic_fill' && this.cursorPoint) {
+      this.refreshMagicFillPreviewAt(this.cursorPoint);
+    }
+    this.emit();
+  }
+
   public hasEnclosedCellsForLayer(layer: FaceLayerName): boolean {
     if (layer === 'planomrade') {
       return this.graph.edges.size >= 3;
@@ -517,6 +531,9 @@ export class DrawController {
     this.statusMessage = null;
 
     if (meta.targetLayer === 'anvandningsomrade' || meta.targetLayer === 'egenskapsomrade') {
+      if (meta.targetLayer !== 'anvandningsomrade') {
+        this.combineUseMode = false;
+      }
       this.targetFillLayer = meta.targetLayer;
       this.rectTargetLayer = meta.targetLayer;
       this.defaultFillProps = { ...props };
@@ -567,6 +584,7 @@ export class DrawController {
     this.defaultFillProps = {};
     this.defaultLineProps = {};
     this.defaultPointProps = {};
+    this.combineUseMode = false;
     this.lastStampInspection = null;
     this.hoveredEdgeForLineAttach = null;
     this.setTool('select');
@@ -1145,7 +1163,7 @@ export class DrawController {
     return true;
   }
 
-  private refreshMagicFillPreviewAt(pt: Coord2D): void {
+  private refreshMagicFillPreviewAt(pt: Coord2D, shiftKey = false): void {
     const nextPreview = previewMagicFill(
       this.graph,
       pt,
@@ -1161,6 +1179,10 @@ export class DrawController {
             nextPreview.holes,
             this.targetFillLayer,
             this.defaultFillProps,
+            {
+              combineUse:
+                this.targetFillLayer === 'anvandningsomrade' && (this.combineUseMode || shiftKey),
+            },
           )
         : null;
     this.lastLiveHud = this.buildLiveHud(pt, null, null, null, null);
@@ -1381,9 +1403,13 @@ export class DrawController {
             ? `Ta bort ${title}`
             : insp.predictedAction === 'punch_out'
               ? `Ta bort ${title} här`
-              : insp.predictedAction === 'replace'
-                ? `Byt till ${title}`
-                : `Lägg till ${title}`;
+              : insp.predictedAction === 'combine'
+                ? `Kombinera ${insp.underlyingUse?.beteckning ?? ''} + ${title}`
+                : insp.predictedAction === 'uncombine'
+                  ? `Ta bort ${title} från ${insp.underlyingUse?.beteckning ?? 'ytan'}`
+                  : insp.predictedAction === 'replace'
+                    ? `Byt till ${title}`
+                    : `Lägg till ${title}`;
         const existingCodes = insp.existingEgenskaper
           .map((e) => e.beteckning || formatSymbolTypLabelSv(e.symbolTyp))
           .filter(Boolean);
@@ -1675,6 +1701,11 @@ export class DrawController {
           this.lastMagicPreview.holes,
           this.targetFillLayer,
           this.defaultFillProps,
+          {
+            combineUse:
+              this.targetFillLayer === 'anvandningsomrade' &&
+              (this.combineUseMode || Boolean(modifiers?.shift)),
+          },
         );
       } else {
         this.lastStampInspection = null;
@@ -1774,6 +1805,11 @@ export class DrawController {
           this.lastMagicPreview.holes,
           this.targetFillLayer,
           this.defaultFillProps,
+          {
+            combineUse:
+              this.targetFillLayer === 'anvandningsomrade' &&
+              (this.combineUseMode || Boolean(modifiers?.shift)),
+          },
         );
       } else {
         this.lastStampInspection = null;
@@ -2162,13 +2198,16 @@ export class DrawController {
               autoNodeIntersections: true,
             });
           }
+          const combineUse =
+            this.targetFillLayer === 'anvandningsomrade' &&
+            (this.combineUseMode || Boolean(modifiers?.shift));
           const applied = applyProvisionToCell(
             this.graph,
             this.targetFillLayer,
             preview.outer,
             preview.holes,
             this.freshFeatureProps(this.defaultFillProps),
-            { toggleIfSame: true },
+            { toggleIfSame: true, combineUse },
           );
           if (!applied.ok) {
             this.statusMessage = {
@@ -2187,14 +2226,18 @@ export class DrawController {
               ? `Tog bort ${meta.title} från ytan.`
               : applied.action === 'punch_out'
                 ? `Tog bort ${meta.title} från delområdet.`
-                : applied.action === 'replace'
-                  ? `Uppdaterade ytan till ${meta.title}.`
-                  : `Lade till ${meta.title} på ytan (${formatera(preview.areaM2, 1)} m²).`;
+                : applied.action === 'combine'
+                  ? `Kombinerade ytan med ${meta.title}.`
+                  : applied.action === 'uncombine'
+                    ? `Tog bort ${meta.title} som sekundär användning.`
+                    : applied.action === 'replace'
+                      ? `Uppdaterade ytan till ${meta.title}.`
+                      : `Lade till ${meta.title} på ytan (${formatera(preview.areaM2, 1)} m²).`;
           this.statusMessage = {
             kind: 'info',
             text: applied.warning ? `${actionText} ${applied.warning}` : actionText,
           };
-          this.refreshMagicFillPreviewAt(clickPt);
+          this.refreshMagicFillPreviewAt(clickPt, Boolean(modifiers?.shift));
           return applied.ok;
         });
         return;

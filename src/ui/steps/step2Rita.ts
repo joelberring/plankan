@@ -1865,6 +1865,39 @@ export function renderStep2Rita(
         });
         modeWrap.appendChild(mb);
       }
+      if (item.targetLayer === 'anvandningsomrade' && curMode === 'stamp') {
+        const isCombine = controller.getCombineUseMode();
+        const repBtn = document.createElement('button');
+        repBtn.type = 'button';
+        repBtn.className = !isCombine ? 'pv-btn pv-btn-sm is-toggled' : 'pv-btn pv-btn-sm';
+        repBtn.setAttribute('data-testid', 'legend-use-mode-replace');
+        repBtn.textContent = 'Byt yta';
+        setElementTooltip(repBtn, {
+          title: 'Byt ytans användning',
+          desc: 'Ersätter användningen på klickad yta.',
+          side: 'bottom',
+        });
+        repBtn.addEventListener('click', () => {
+          controller.setCombineUseMode(false);
+          syncActiveLegendBanner();
+        });
+
+        const combBtn = document.createElement('button');
+        combBtn.type = 'button';
+        combBtn.className = isCombine ? 'pv-btn pv-btn-sm is-toggled' : 'pv-btn pv-btn-sm';
+        combBtn.setAttribute('data-testid', 'legend-use-mode-combine');
+        combBtn.textContent = '+ Kombinera';
+        setElementTooltip(combBtn, {
+          title: 'Kombinera användningar (t.ex. BC₁)',
+          desc: 'Lägger till som sekundär användning på befintlig yta utan att byta bort den (även Shift+klick).',
+          side: 'bottom',
+        });
+        combBtn.addEventListener('click', () => {
+          controller.setCombineUseMode(true);
+          syncActiveLegendBanner();
+        });
+        modeWrap.append(repBtn, combBtn);
+      }
     } else if (item.targetLayer === 'egenskapslinje') {
       const curMode = controller.getLegendLineMode();
       for (const [mId, mLbl] of [

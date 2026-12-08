@@ -635,9 +635,19 @@ export function countLegendItemUsage(item: PlanLegendItem, layers: PlanLayersMap
   if (item.targetLayer === 'anvandningsomrade') {
     return layers.anvandningsomrade.filter((f) => {
       const kat = propStr(f.properties, 'katalog_uuid');
-      const bet = propStr(f.properties, 'primar_beteckning') || propStr(f.properties, 'kombinerad_beteckning');
+      const primBet = propStr(f.properties, 'primar_beteckning');
+      const bet = primBet || propStr(f.properties, 'kombinerad_beteckning');
       const form = propStr(f.properties, 'formulering');
-      return `${'anvandningsomrade'}|${kat}|${bet}|${form}` === sig || (kat === item.katalogUuid && bet === item.beteckning);
+      const secKat = propStr(f.properties, 'sekundar_katalog_uuid');
+      const secBet = propStr(f.properties, 'sekundar_anvandning');
+      const matchesPrimary =
+        `${'anvandningsomrade'}|${kat}|${bet}|${form}` === sig ||
+        (kat === item.katalogUuid && bet === item.beteckning);
+      const matchesSecondary =
+        Boolean(secBet) &&
+        secBet === item.beteckning &&
+        (!secKat || !item.katalogUuid || secKat === item.katalogUuid);
+      return matchesPrimary || matchesSecondary;
     }).length;
   }
   const bucket = layers[item.targetLayer];

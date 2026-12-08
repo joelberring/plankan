@@ -68,10 +68,12 @@ test('Teckenförklaring (kategorival + klick-och-rita) och manuell flytt av text
   await expect(page.getByTestId('legend-category-admin:Huvudmannaskap')).toBeVisible();
   await expect(page.getByTestId('legend-category-admin:Fastighetsindelningsbestämmelser')).toBeVisible();
 
-  // 3. Add B (Bostäder) in 1 click -> filter tab stays on Användning
+  // 3. Add B (Bostäder) + C (Centrum) in 1 click -> filter tab stays on Användning
   await page.getByTestId('legend-filter-anvandning').click();
   await page.getByTestId('legend-add-DP_KM_B2').click();
+  await page.getByTestId('legend-add-DP_KM_C2').click();
   await expect(page.getByTestId('plan-legend-panel')).toContainText('Bostäder');
+  await expect(page.getByTestId('plan-legend-panel')).toContainText('Centrum');
   await expect(page.getByTestId('legend-filter-anvandning')).toHaveAttribute('aria-selected', 'true');
 
   // Switch to Egenskapsbestämmelser, add parameterized h₁ = 12 AND verify filter stays on Egenskapsbestämmelser
@@ -215,12 +217,28 @@ test('Teckenförklaring (kategorival + klick-och-rita) och manuell flytt av text
     )
     .toBe('0');
 
-  // Stamp h₁ onto B area, then test hover tooltips on rail/legend & select-mode canvas hover
+  // Stamp h₁ onto B area, combine B + C -> BC in 1 click, then test hover tooltips & select-mode canvas hover
   const hLegendBtn = page.locator('[data-testid^="rita-legend-item-"]', { hasText: 'h₁' }).first();
   await hLegendBtn.click();
   const canvasBox = await page.getByTestId('map-canvas').boundingBox();
   expect(canvasBox).not.toBeNull();
   await page.mouse.click(canvasBox!.x + canvasBox!.width * 0.5, canvasBox!.y + canvasBox!.height * 0.5);
+
+  const cLegendBtn = page.locator('[data-testid^="rita-legend-item-"]', { hasText: 'Centrum' }).first();
+  await cLegendBtn.click();
+  await expect(page.getByTestId('legend-use-mode-combine')).toBeVisible();
+  await page.getByTestId('legend-use-mode-combine').click();
+  await page.mouse.click(canvasBox!.x + canvasBox!.width * 0.5, canvasBox!.y + canvasBox!.height * 0.5);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const parsed = JSON.parse(
+          document.querySelector<HTMLCanvasElement>('[data-testid="map-canvas"]')?.dataset.placedLabels ?? '[]',
+        ) as Array<{ text: string }>;
+        return parsed.some((l) => l.text === 'BC');
+      }),
+    )
+    .toBe(true);
 
   // Instant custom tooltip on left tool rail (no native title attribute)
   const fillOverTool = page.getByTestId('tool-fill_over');
