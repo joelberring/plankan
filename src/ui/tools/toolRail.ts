@@ -243,8 +243,8 @@ export function renderToolRail(
     btn.title = item.keyHint ? `${item.label} (${item.keyHint}) — ${item.help}` : `${item.label} — ${item.help}`;
 
     const svg = createElement(item.iconNode);
-    svg.setAttribute('width', '17');
-    svg.setAttribute('height', '17');
+    svg.setAttribute('width', '16');
+    svg.setAttribute('height', '16');
     svg.setAttribute('aria-hidden', 'true');
     btn.appendChild(svg);
 

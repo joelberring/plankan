@@ -1,3 +1,4 @@
+import type { BoundaryRole } from '../../engine';
 import { attachCollapsibleHeading } from './collapsible';
 
 /*
@@ -253,7 +254,9 @@ export interface GrundkartaPanelOptions {
   readonly collapsedSections?: Set<string>;
   readonly sectionId?: string;
   readonly onRemoveUnderlay?: (sourceFileName: string) => void;
-  readonly onImportLayerToPlan?: (layer: GrundkartaLayerState) => void;
+  readonly importTargetRole?: BoundaryRole;
+  readonly onImportTargetRoleChanged?: (role: BoundaryRole) => void;
+  readonly onImportLayerToPlan?: (layer: GrundkartaLayerState, targetRole: BoundaryRole) => void;
 }
 
 const gkFilterQueryBySection = new Map<string, string>();
@@ -319,6 +322,39 @@ export function renderGrundkartaLayerPanel(
     body.appendChild(empty);
     container.appendChild(body);
     return;
+  }
+
+  let selectedImportRole: BoundaryRole = options?.importTargetRole ?? 'egenskapsgrans';
+
+  if (options?.onImportLayerToPlan) {
+    const importRoleRow = document.createElement('div');
+    importRoleRow.className = 'pv-layer-import-role-row';
+    const roleLbl = document.createElement('label');
+    roleLbl.className = 'pv-muted';
+    roleLbl.htmlFor = `gk-import-role-${secKey}`;
+    roleLbl.textContent = 'Hämta lager som:';
+    const roleSel = document.createElement('select');
+    roleSel.id = `gk-import-role-${secKey}`;
+    roleSel.className = 'pv-select pv-select-sm';
+    roleSel.setAttribute('data-testid', 'gk-import-role-select');
+    for (const [val, txt] of [
+      ['egenskapsgrans', 'Egenskapsgräns'],
+      ['anvandningsgrans', 'Användningsgräns'],
+      ['planomradesgrans', 'Plangräns / Planområde'],
+      ['egenskapslinje', 'Egenskapslinje'],
+    ] as const) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = txt;
+      if (val === selectedImportRole) opt.selected = true;
+      roleSel.appendChild(opt);
+    }
+    roleSel.addEventListener('change', () => {
+      selectedImportRole = roleSel.value as BoundaryRole;
+      options.onImportTargetRoleChanged?.(selectedImportRole);
+    });
+    importRoleRow.append(roleLbl, roleSel);
+    body.appendChild(importRoleRow);
   }
 
   // Search filter for large multi-layer Stockholm DWGs
@@ -486,7 +522,9 @@ export function renderGrundkartaLayerPanel(
             impBtn.className = 'pv-btn pv-btn-sm pv-layer-import-btn';
             impBtn.textContent = 'Hämta';
             impBtn.title = `Hämta geometri från lagret «${layer.label}» till plankartan`;
-            impBtn.addEventListener('click', () => options.onImportLayerToPlan?.(layer));
+            impBtn.addEventListener('click', () =>
+              options.onImportLayerToPlan?.(layer, selectedImportRole),
+            );
             topRow.appendChild(impBtn);
           }
 

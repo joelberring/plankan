@@ -2538,3 +2538,96 @@ export function extractPolylinesFromCadLayer(
   );
   return [...extractPolylinesFromCadFeatures(matching, maxItems).pieces];
 }
+
+export interface PlanBoundaryFromUsesResult {
+  readonly ok: boolean;
+  readonly faceIds: readonly string[];
+  readonly totalAreaM2: number;
+  readonly message: string;
+}
+
+/**
+ * Computes the union of all `anvandningsomrade` faces in `graph` and creates/replaces
+ * `planomrade` around their outer boundary ring(s).
+ */
+export function buildPlanBoundaryFromUseAreas(
+  graph: PlanarGraph,
+  minAreaM2 = 0.01,
+): PlanBoundaryFromUsesResult {
+  const useFaces = Array.from(graph.faces.values()).filter(
+    (f) => f.layer === 'anvandningsomrade',
+  );
+  if (useFaces.length === 0) {
+    return {
+      ok: false,
+      faceIds: [],
+      totalAreaM2: 0,
+      message: 'Det finns inga användningsområden att skapa plangräns runt.',
+    };
+  }
+
+  const polys = useFaces.map((f) => toPcPolygon(f.outer, f.holes));
+  let merged: PcMultiPolygon;
+  try {
+    merged =
+      polys.length === 1
+        ? [polys[0]]
+        : polygonClipping.union(polys[0], ...polys.slice(1));
+  } catch {
+    return {
+      ok: false,
+      faceIds: [],
+      totalAreaM2: 0,
+      message: 'Kunde inte beräkna sammanslagen yttre plangräns.',
+    };
+  }
+
+  const validPolys = merged.filter((p) => p.length > 0 && multiAreaM2([p]) >= minAreaM2);
+  if (validPolys.length === 0) {
+    return {
+      ok: false,
+      faceIds: [],
+      totalAreaM2: 0,
+      message: 'Användningsområdena har för liten sammanlagd area.',
+    };
+  }
+
+  const existingPlans = Array.from(graph.faces.values()).filter(
+    (f) => f.layer === 'planomrade',
+  );
+  const preservedProps: FeatureProperties =
+    existingPlans.length > 0 ? { ...existingPlans[0].properties } : {};
+  for (const old of existingPlans) {
+    graph.deleteFace(old.id);
+  }
+
+  const createdIds: string[] = [];
+  let totalAreaM2 = 0;
+  validPolys.forEach((poly, idx) => {
+    const outer = ensureClosedRing(poly[0].map(([x, y]): Coord2D => [x, y]));
+    const holes = poly
+      .slice(1)
+      .map((h) => ensureClosedRing(h.map(([x, y]): Coord2D => [x, y])))
+      .filter((h) => Math.abs(signedRingArea(h)) >= minAreaM2);
+    const props: FeatureProperties =
+      idx === 0
+        ? {
+            ...preservedProps,
+            objekt_uuid: propStrClean(preservedProps, 'objekt_uuid') || createUuid(),
+          }
+        : { ...preservedProps, objekt_uuid: createUuid() };
+    const fid = graph.addFace('planomrade', outer, holes, props, 'planomradesgrans');
+    createdIds.push(fid);
+    totalAreaM2 += multiAreaM2([poly]);
+  });
+
+  return {
+    ok: true,
+    faceIds: createdIds,
+    totalAreaM2,
+    message:
+      createdIds.length === 1
+        ? `Plangräns skapad runt ritade ytor (${totalAreaM2.toFixed(1)} m²).`
+        : `Plangräns skapad runt ${createdIds.length} delområden (${totalAreaM2.toFixed(1)} m²).`,
+  };
+}

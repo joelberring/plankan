@@ -141,10 +141,38 @@ function sortCategories(
   });
 }
 
+const CANONICAL_BEGRANSNING_CODE_ORDER: Readonly<Record<string, number>> = {
+  DP_KM_Eg_BegransningAvMarkensUtnyttjande_EjByggnadsverk_Prickmark: 0,
+  DP_KM_Eg_BegransningAvMarkensUtnyttjande_TypByggnadsverk_Korsmark: 1,
+  DP_KM_Eg_BegransningAvMarkensUtnyttjande_ByggnadsverkUnderMark_Ringmark: 2,
+  DP_KM_Eg_BegransningAvMarkensUtnyttjande_EjByggnadsverk_EjByggnadsverkPrickmark: 3,
+};
+
 function sortEntriesInGroup(
   entries: ProvisionEntry[],
   kind: Exclude<CatalogFilterKind, 'all'>,
+  catalog: BoverketCatalog,
 ): ProvisionEntry[] {
+  const paramRank = (e: ProvisionEntry): number => {
+    const hasPlaceholders = catalog.extractPlaceholders(e).length > 0;
+    const hasHash = e.beteckning.includes('#');
+    if (!hasPlaceholders && !hasHash) return 0;
+    if (!hasPlaceholders && hasHash) return 1;
+    const startsWithBracket = e.bestammelseformulering.trim().startsWith('[');
+    return startsWithBracket ? 3 : 2;
+  };
+
+  const canonicalRank = (e: ProvisionEntry): number => {
+    const explicit = CANONICAL_BEGRANSNING_CODE_ORDER[e.bestammelsekod];
+    if (explicit !== undefined) return explicit;
+    const hasPlaceholders = catalog.extractPlaceholders(e).length > 0;
+    const hasHash = e.beteckning.includes('#');
+    if (!hasPlaceholders && !hasHash && e.symbol) return 10;
+    if (!hasPlaceholders && !hasHash) return 20;
+    if (!hasPlaceholders && hasHash) return 30;
+    return e.bestammelseformulering.trim().startsWith('[') ? 50 : 40;
+  };
+
   return [...entries].sort((a, b) => {
     if (kind === 'anvandning') {
       const ba = a.beteckning.replace(/#/g, '').trim();
@@ -153,7 +181,14 @@ function sortEntriesInGroup(
       const pb = PRIORITY_USE_CODES.has(bb) ? 0 : 1;
       if (pa !== pb) return pa - pb;
       if (ba !== bb) return ba.localeCompare(bb, 'sv');
+      const ra = paramRank(a);
+      const rb = paramRank(b);
+      if (ra !== rb) return ra - rb;
+      return a.bestammelseformulering.localeCompare(b.bestammelseformulering, 'sv');
     }
+    const ca = canonicalRank(a);
+    const cb = canonicalRank(b);
+    if (ca !== cb) return ca - cb;
     return a.bestammelseformulering.localeCompare(b.bestammelseformulering, 'sv');
   });
 }
@@ -506,7 +541,7 @@ export function renderStep2Teckenforklaring(
       const sortedCats = sortCategories(Array.from(groupMap.keys()), kind);
       for (const catName of sortedCats) {
         const groupKey = `${kind}:${catName}`;
-        const entries = sortEntriesInGroup(groupMap.get(catName) ?? [], kind);
+        const entries = sortEntriesInGroup(groupMap.get(catName) ?? [], kind, catalog);
         const isOpen = q.length > 0 || filterKind !== 'all' || openGroups.has(groupKey);
 
         const groupEl = document.createElement('section');
@@ -688,7 +723,7 @@ export function renderStep2Teckenforklaring(
     starterBtn.type = 'button';
     starterBtn.className = 'pv-btn pv-btn-sm pv-mt-sm';
     starterBtn.setAttribute('data-testid', 'legend-add-defaults-btn');
-    starterBtn.textContent = 'Lägg till vanliga (B, C, GATA, PARK, Prickmark)';
+    starterBtn.textContent = 'Lägg till vanliga (B, C, GATA, PARK, NATUR, Prickmark, Korsmark)';
     starterBtn.addEventListener('click', () => callbacks.onAddStarterLegend());
     emptyBox.append(p, starterBtn);
     panelWrap.appendChild(emptyBox);

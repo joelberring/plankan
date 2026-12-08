@@ -124,7 +124,7 @@ export interface PlacedPlanLabel {
   readonly paperY: number;
   readonly fontPt: number;
   readonly bold: boolean;
-  readonly align: 'center' | 'left';
+  readonly align: 'center' | 'left' | 'right';
   readonly baseline: 'middle' | 'bottom';
   readonly haloWidthMm: number;
   readonly box: PaperBBox;
@@ -1016,13 +1016,13 @@ function estimatePlanLabelBox(
   y: number,
   text: string,
   fontPt: number,
-  align: 'center' | 'left' = 'center',
+  align: 'center' | 'left' | 'right' = 'center',
   baseline: 'middle' | 'bottom' = 'middle',
 ): PaperBBox {
   const h = fontPt * PT_TO_MM_LBL * 1.05;
   const w = Math.max(h * 0.8, text.length * fontPt * PT_TO_MM_LBL * 0.62);
-  const minX = align === 'center' ? x - w * 0.5 : x;
-  const maxX = align === 'center' ? x + w * 0.5 : x + w;
+  const minX = align === 'center' ? x - w * 0.5 : align === 'right' ? x - w : x;
+  const maxX = align === 'center' ? x + w * 0.5 : align === 'right' ? x : x + w;
   const minY = baseline === 'middle' ? y - h * 0.5 : y - h;
   const maxY = baseline === 'middle' ? y + h * 0.5 : y;
   return { minX, minY, maxX, maxY };
@@ -1321,6 +1321,8 @@ export function computePlacedPlanLabels(
       const ov = overrides?.[key];
       if (ov) {
         const [ox, oy] = worldToPaperMm(ov[0], ov[1], vp);
+        const ovBox = estimatePlanLabelBox(ox, oy, lbl, 8.5, 'center', 'middle');
+        placedLabelBoxes.push(ovBox);
         out.push({
           key,
           kind: 'punkt',
@@ -1334,27 +1336,59 @@ export function computePlacedPlanLabels(
           align: 'center',
           baseline: 'middle',
           haloWidthMm: 0.7,
-          box: estimatePlanLabelBox(ox, oy, lbl, 8.5, 'center', 'middle'),
+          box: ovBox,
           isCustom: true,
         });
       } else {
-        const tx = px + 1.5;
-        const ty = py - 1.2;
-        const [we, wn] = paperMmToWorld(tx, ty, vp);
+        const pointOffsets: ReadonlyArray<
+          readonly [number, number, 'left' | 'right' | 'center', 'bottom' | 'middle']
+        > = [
+          [1.5, -1.2, 'left', 'bottom'],
+          [1.5, 2.8, 'left', 'bottom'],
+          [-1.5, -1.2, 'right', 'bottom'],
+          [-1.5, 2.8, 'right', 'bottom'],
+          [0, -2.8, 'center', 'bottom'],
+          [0, 3.2, 'center', 'bottom'],
+          // Wider escape offsets when a point marker falls directly on top of a large 20pt use label (e.g. PARK)
+          [0, -4.6, 'center', 'bottom'],
+          [0, 7.2, 'center', 'bottom'],
+          [1.5, -5.2, 'left', 'bottom'],
+          [1.5, 7.8, 'left', 'bottom'],
+        ];
+        let chosenTx = px + 1.5;
+        let chosenTy = py - 1.2;
+        let chosenAlign: 'left' | 'right' | 'center' = 'left';
+        let chosenBaseline: 'bottom' | 'middle' = 'bottom';
+        let chosenBox = estimatePlanLabelBox(chosenTx, chosenTy, lbl, 8.5, chosenAlign, chosenBaseline);
+        for (const [dx, dy, alignCand, baseCand] of pointOffsets) {
+          const cx = px + dx;
+          const cy = py + dy;
+          const candBox = estimatePlanLabelBox(cx, cy, lbl, 8.5, alignCand, baseCand);
+          if (!collidesAny(candBox)) {
+            chosenTx = cx;
+            chosenTy = cy;
+            chosenAlign = alignCand;
+            chosenBaseline = baseCand;
+            chosenBox = candBox;
+            break;
+          }
+        }
+        placedLabelBoxes.push(chosenBox);
+        const [we, wn] = paperMmToWorld(chosenTx, chosenTy, vp);
         out.push({
           key,
           kind: 'punkt',
           text: lbl,
           worldE: we,
           worldN: wn,
-          paperX: tx,
-          paperY: ty,
+          paperX: chosenTx,
+          paperY: chosenTy,
           fontPt: 8.5,
           bold: false,
-          align: 'left',
-          baseline: 'bottom',
+          align: chosenAlign,
+          baseline: chosenBaseline,
           haloWidthMm: 0.7,
-          box: estimatePlanLabelBox(tx, ty, lbl, 8.5, 'left', 'bottom'),
+          box: chosenBox,
           isCustom: false,
         });
       }

@@ -21,6 +21,7 @@ import {
 import {
   NEUTRAL_PROFILE_ID,
   formatera,
+  getOverlappingFacesForFace,
   GRID_STEP_OPTIONS_M,
   OSNAP_TOGGLE_MODES,
   POLAR_STEP_OPTIONS,
@@ -72,6 +73,7 @@ import {
 import { renderProvisionPanel } from '../panels/provisionPanel';
 import {
   CAD_TOOL_HINTS_SV,
+  formatSymbolTypLabelSv,
   type ArcSubMode,
   type CadSelection,
   type DrawController,
@@ -844,6 +846,7 @@ export function renderStep2Rita(
   callbacks: Step2Callbacks,
 ): () => void {
   railEl.replaceChildren();
+  railEl.classList.add('pv-tool-rail-cad');
   stageEl.replaceChildren();
   panelEl.replaceChildren();
 
@@ -1128,6 +1131,7 @@ export function renderStep2Rita(
   }
 
   const crsSelect = document.createElement('select');
+  crsSelect.id = 'cad-crs-select';
   crsSelect.className = 'pv-select';
   crsSelect.setAttribute('data-testid', 'cad-crs-select');
   for (const [epsgStr, zon] of Object.entries(SWEREF99_ZONER)) {
@@ -1173,7 +1177,9 @@ export function renderStep2Rita(
   fitBtn.type = 'button';
   fitBtn.className = 'pv-btn pv-btn-sm';
   fitBtn.setAttribute('data-testid', 'cad-fit-btn');
-  fitBtn.append(makeIcon(Maximize2), document.createTextNode(I18N_SV.step1.fitToPlan));
+  fitBtn.title = I18N_SV.step1.fitToPlan;
+  fitBtn.setAttribute('aria-label', I18N_SV.step1.fitToPlan);
+  fitBtn.append(makeIcon(Maximize2), document.createTextNode('Anpassa'));
 
   const newPlanBtn = document.createElement('button');
   newPlanBtn.type = 'button';
@@ -1535,13 +1541,32 @@ export function renderStep2Rita(
     lastMagicFailGaps = [];
   });
 
-  draftActionsEl.append(bridgeGapsBtn, finishDraftBtn, cancelDraftBtn);
-  statusBar.append(statusTextEl, draftActionsEl);
-
+  let numericBarCollapsed = false;
   const numBar = createNumericInputBar(controller, () => {
     syncControls();
     scheduleDraw();
   });
+
+  const toggleNumericBarBtn = document.createElement('button');
+  toggleNumericBarBtn.type = 'button';
+  toggleNumericBarBtn.className = 'pv-btn pv-btn-sm pv-toggle-num-btn';
+  toggleNumericBarBtn.setAttribute('data-testid', 'toggle-numeric-bar-btn');
+  toggleNumericBarBtn.setAttribute('aria-expanded', 'true');
+  toggleNumericBarBtn.title = 'Visa eller dölj mått- och koordinatraden';
+  toggleNumericBarBtn.textContent = 'Mått ▾';
+  const setNumericBarCollapsed = (collapsed: boolean): void => {
+    numericBarCollapsed = collapsed;
+    numBar.element.hidden = collapsed;
+    toggleNumericBarBtn.setAttribute('aria-expanded', String(!collapsed));
+    toggleNumericBarBtn.textContent = collapsed ? 'Mått ▴' : 'Mått ▾';
+    scheduleDraw();
+  };
+  toggleNumericBarBtn.addEventListener('click', () => {
+    setNumericBarCollapsed(!numericBarCollapsed);
+  });
+
+  draftActionsEl.append(bridgeGapsBtn, finishDraftBtn, cancelDraftBtn, toggleNumericBarBtn);
+  statusBar.append(statusTextEl, draftActionsEl);
 
   mapCard.append(toolbar, toolOptionsBar, activeLegendBanner, viewportEl, statusBar, numBar.element);
   stageEl.appendChild(mapCard);
@@ -1762,6 +1787,7 @@ export function renderStep2Rita(
   let activePanelTab: 'teckenforklaring' | 'objekt' | 'lager' =
     state.hasFocusedIssue || state.highlightPoint ? 'objekt' : 'teckenforklaring';
   let activeLegendId: string | null = state.activeLegendItemId ?? null;
+  let layerPanelImportRole: BoundaryRole = 'egenskapsgrans';
   const planLayerVis: PlanLayerVisibility = createDefaultPlanLayerVisibility();
 
   const findActiveLegendItem = (): PlanLegendItem | null => {
@@ -1949,19 +1975,37 @@ export function renderStep2Rita(
       if (activePanelTab === 'teckenforklaring') return;
       activePanelTab = 'teckenforklaring';
       syncPanel();
+      syncControls();
     });
 
+    const curSelection = controller.getSelection();
+    const selStackCount =
+      curSelection?.kind === 'face'
+        ? Math.max(1, getOverlappingFacesForFace(controller.graph, curSelection.id).length)
+        : curSelection
+          ? 1
+          : 0;
     const objTab = document.createElement('button');
     objTab.type = 'button';
     objTab.setAttribute('role', 'tab');
     objTab.setAttribute('aria-selected', String(activePanelTab === 'objekt'));
     objTab.setAttribute('data-testid', 'step2-tab-objekt');
-    objTab.className = activePanelTab === 'objekt' ? 'pv-panel-tab is-active' : 'pv-panel-tab';
-    objTab.append(makeIcon(SlidersHorizontal, 14), document.createTextNode('Objekt'));
+    objTab.className = [
+      'pv-panel-tab',
+      activePanelTab === 'objekt' ? 'is-active' : '',
+      selStackCount > 0 ? 'has-selection' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    objTab.append(
+      makeIcon(SlidersHorizontal, 14),
+      document.createTextNode(selStackCount > 0 ? `Objekt (${selStackCount})` : 'Objekt'),
+    );
     objTab.addEventListener('click', () => {
       if (activePanelTab === 'objekt') return;
       activePanelTab = 'objekt';
       syncPanel();
+      syncControls();
     });
 
     const gkCount = state.grundkartaLayerStates?.length ?? 0;
@@ -1979,6 +2023,7 @@ export function renderStep2Rita(
       if (activePanelTab === 'lager') return;
       activePanelTab = 'lager';
       syncPanel();
+      syncControls();
     });
 
     tabBar.append(legendTab, objTab, layerTab);
@@ -2057,6 +2102,19 @@ export function renderStep2Rita(
       }
 
       boundaryCard.appendChild(boundaryList);
+
+      if (planLayers.planomrade.length === 0 && planLayers.anvandningsomrade.length > 0) {
+        const autoPlanBtn = document.createElement('button');
+        autoPlanBtn.type = 'button';
+        autoPlanBtn.className = 'pv-btn pv-btn-primary pv-btn-sm pv-mt-sm pv-btn-full';
+        autoPlanBtn.setAttribute('data-testid', 'create-planomrade-from-uses-btn');
+        autoPlanBtn.textContent = 'Skapa plangräns runt ritade ytor';
+        autoPlanBtn.addEventListener('click', () => {
+          controller.createPlanBoundaryFromUseAreas();
+        });
+        boundaryCard.appendChild(autoPlanBtn);
+      }
+
       paletteRoot.appendChild(boundaryCard);
 
       // Card 2: Planens teckenförklaring (välj bestämmelse -> klicka på ytorna)
@@ -2274,7 +2332,11 @@ export function renderStep2Rita(
             collapsedSections: state.collapsedPanelSections,
             sectionId: 'step2:gk',
             onRemoveUnderlay: callbacks.onRemoveCadUnderlay,
-            onImportLayerToPlan: (layerState) => {
+            importTargetRole: layerPanelImportRole,
+            onImportTargetRoleChanged: (role) => {
+              layerPanelImportRole = role;
+            },
+            onImportLayerToPlan: (layerState, targetRole) => {
               const matchedItem = state.grundkartaLayers.find(
                 (item) =>
                   (item.sourceFileName ?? '') === (layerState.sourceFileName ?? '') &&
@@ -2282,9 +2344,9 @@ export function renderStep2Rita(
                   (item.sourceDxfLayer ?? '') === (layerState.sourceDxfLayer ?? ''),
               );
               if (matchedItem) {
-                controller.importCadFeatures(matchedItem.features, layerState.label);
+                controller.importCadFeatures(matchedItem.features, layerState.label, targetRole);
               } else if (layerState.sourceDxfLayer) {
-                controller.importCadLayer(layerState.sourceDxfLayer);
+                controller.importCadLayer(layerState.sourceDxfLayer, targetRole);
               }
             },
           },
@@ -2381,8 +2443,36 @@ export function renderStep2Rita(
       }
       statusTextEl.className = 'pv-muted';
     } else {
-      statusTextEl.textContent = CAD_TOOL_HINTS_SV[tool];
-      statusTextEl.className = 'pv-muted';
+      const sel = controller.getSelection();
+      if (tool === 'select' && activePanelTab === 'teckenforklaring' && sel?.kind === 'face') {
+        const stack = getOverlappingFacesForFace(controller.graph, sel.id);
+        if (stack.length > 0) {
+          const ordered = [...stack].sort((a, b) => {
+            if (a.layer !== b.layer) {
+              return a.layer === 'anvandningsomrade' ? -1 : 1;
+            }
+            const la = a.beteckning || formatSymbolTypLabelSv(a.symbolTyp) || '';
+            const lb = b.beteckning || formatSymbolTypLabelSv(b.symbolTyp) || '';
+            return la.localeCompare(lb, 'sv');
+          });
+          const labels = ordered.map(
+            (s) =>
+              s.beteckning ||
+              formatSymbolTypLabelSv(s.symbolTyp) ||
+              (s.layer === 'anvandningsomrade' ? 'Användning' : 'Egenskap'),
+          );
+          const countLbl =
+            stack.length === 1 ? '1 bestämmelse' : `${stack.length} bestämmelser`;
+          statusTextEl.textContent = `Vald plats: ${labels.join(', ')} (${countLbl}) — öppna fliken Objekt för att redigera`;
+          statusTextEl.className = 'pv-status-info';
+        } else {
+          statusTextEl.textContent = CAD_TOOL_HINTS_SV[tool];
+          statusTextEl.className = 'pv-muted';
+        }
+      } else {
+        statusTextEl.textContent = CAD_TOOL_HINTS_SV[tool];
+        statusTextEl.className = 'pv-muted';
+      }
     }
 
     viewportEl.dataset.tool = tool;
@@ -2796,6 +2886,17 @@ export function renderStep2Rita(
 
   canvas.addEventListener('pointerup', (ev) => endPointer(ev, false));
   canvas.addEventListener('pointercancel', (ev) => endPointer(ev, true));
+  canvas.addEventListener('pointerleave', () => {
+    clearOtrackHoverTimer();
+    if (hoveredLabelKey) {
+      hoveredLabelKey = null;
+      canvas.style.cursor = '';
+      scheduleDraw();
+    }
+    if (!panState && !activeLabelDrag && !controller.getDraftState().activeVertexDrag) {
+      controller.clearHoverPreview();
+    }
+  });
 
   canvas.addEventListener('dblclick', (ev) => {
     if (controller.getTool() === 'select' || controller.getTool() === 'move_label') {
@@ -2902,6 +3003,7 @@ export function renderStep2Rita(
       if (!tgt || !tgt.closest('input, textarea, select')) {
         if (controller.getDraftState().draftPoints.length > 0) {
           ev.preventDefault();
+          if (numericBarCollapsed) setNumericBarCollapsed(false);
           numBar.focusCommand();
         }
       }
@@ -2933,6 +3035,7 @@ export function renderStep2Rita(
   return () => {
     destroyed = true;
     clearOtrackHoverTimer();
+    railEl.classList.remove('pv-tool-rail-cad');
     if (rafId !== 0) window.cancelAnimationFrame(rafId);
     if (zoomDebounceTimer !== null) {
       window.clearTimeout(zoomDebounceTimer);
@@ -2941,6 +3044,7 @@ export function renderStep2Rita(
     gkCache.dispose();
     if (closeToolWheel) closeToolWheel();
     unsubController();
+    controller.clearHoverPreview();
     detachShortcuts();
     window.removeEventListener('pointerdown', onDocPointerDownForOsnap, true);
     window.removeEventListener('keydown', onSpaceDown);

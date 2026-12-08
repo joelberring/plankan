@@ -6,6 +6,7 @@ import {
   applyProvisionToCell,
   BoverketCatalog,
   build3dEnvelope,
+  buildPlanBoundaryFromUseAreas,
   findInteriorPointInFace,
   findNearestCadFeature,
   getOverlappingFacesAtPoint,
@@ -17,6 +18,7 @@ import {
   type Coord2D,
   type EngineFeature,
 } from '../../src/engine';
+import { computePlacedPlanLabels, type MapViewport } from '../../src/render/mapView';
 import { parseDxfToGrundkarta } from '../../src/io/dxf';
 import {
   buildFeaturePropsFromLegendItem,
@@ -928,5 +930,309 @@ describe('CAD Geometry Pick (Hämta från CAD) & CAD Layer Import', () => {
     expect(impMany.count).toBe(400);
     expect(impMany.truncated).toBe(true);
     expect(impMany.message).toContain('begränsat från 425');
+  });
+
+  it('pick_cad bypasses OSNAP snapping during pointerMove even directly over a CAD/graph vertex', () => {
+    const graph = new PlanarGraph();
+    graph.addEdge(
+      [
+        [0, 0],
+        [40, 0],
+      ],
+      ['anvandningsgrans'],
+    );
+    const cadPoly: EngineFeature = {
+      fid: 1,
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [0, 0],
+            [40, 0],
+            [40, 30],
+            [0, 30],
+            [0, 0],
+          ],
+        ],
+      },
+      properties: { dxf_layer: 'A_FASAD' },
+    };
+
+    const ctrl = new DrawController(graph, [cadPoly]);
+    ctrl.setSnapEnabled(true);
+    ctrl.setTool('pick_cad');
+
+    // Hover directly on corner (0, 0) where OSNAP would normally snap to vertex/endpoint
+    ctrl.pointerMove([0.05, 0.05], 0.2);
+    const draft = ctrl.getDraftState();
+    expect(draft.snapHit).toBeNull();
+    expect(draft.cadPickPreview).not.toBeNull();
+    expect(draft.cadPickPreview?.dxfLayer).toBe('A_FASAD');
+    expect(draft.liveHud?.snapLabel).toBeNull();
+    expect(draft.liveHud?.extraLabel).toContain('CAD: A_FASAD');
+
+    // clearHoverPreview clears CAD preview and HUD while keeping tool active
+    ctrl.clearHoverPreview();
+    const afterClear = ctrl.getDraftState();
+    expect(afterClear.cadPickPreview).toBeNull();
+    expect(afterClear.liveHud).toBeNull();
+    expect(afterClear.tool).toBe('pick_cad');
+  });
+});
+
+describe('Round 2 UX & Topology: buildPlanBoundaryFromUseAreas, instant HUD refresh & point label collision', () => {
+  it('buildPlanBoundaryFromUseAreas unions single, multi-area, and disjoint uses and supports Undo', () => {
+    const emptyGraph = new PlanarGraph();
+    expect(buildPlanBoundaryFromUseAreas(emptyGraph).ok).toBe(false);
+
+    const graph = new PlanarGraph();
+    const ctrl = new DrawController(graph);
+    const catalog = BoverketCatalog.load();
+    const bEntry = catalog.getByCode('DP_KM_B2')!;
+    const parkEntry = catalog.getByCode('DP_AP_Park')!;
+    const bProps = buildFeaturePropsFromLegendItem(createLegendItemFromEntry(bEntry, catalog));
+    const parkProps = buildFeaturePropsFromLegendItem(createLegendItemFromEntry(parkEntry, catalog));
+
+    // Single area B (0..40 x 0..30 = 1200 m²)
+    graph.addFace(
+      'anvandningsomrade',
+      [
+        [0, 0],
+        [40, 0],
+        [40, 30],
+        [0, 30],
+        [0, 0],
+      ],
+      [],
+      bProps,
+      'anvandningsgrans',
+    );
+
+    const r1 = ctrl.createPlanBoundaryFromUseAreas();
+    expect(r1.ok).toBe(true);
+    expect(r1.faceIds).toHaveLength(1);
+    expect(r1.totalAreaM2).toBeCloseTo(1200, 1);
+    expect(Array.from(graph.faces.values()).filter((f) => f.layer === 'planomrade')).toHaveLength(1);
+
+    // Undo removes the auto-created planomrade cleanly
+    expect(ctrl.undo()).toBe(true);
+    expect(Array.from(graph.faces.values()).filter((f) => f.layer === 'planomrade')).toHaveLength(0);
+
+    // Add adjacent PARK (40..70 x 0..30 = 900 m²) -> union must produce 1 single outer planomrade of 2100 m²
+    graph.addFace(
+      'anvandningsomrade',
+      [
+        [40, 0],
+        [70, 0],
+        [70, 30],
+        [40, 30],
+        [40, 0],
+      ],
+      [],
+      parkProps,
+      'anvandningsgrans',
+    );
+    const r2 = ctrl.createPlanBoundaryFromUseAreas();
+    expect(r2.ok).toBe(true);
+    expect(r2.faceIds).toHaveLength(1);
+    expect(r2.totalAreaM2).toBeCloseTo(2100, 1);
+
+    // Validate 0 topology gap/overlap errors between planomrade and anvandningsomrade
+    const proj = graph.exportToPlanProject(
+      {
+        plan_uuid: '44444444-4444-4444-8444-444444444444',
+        kommunkod: '0180',
+        kommunnamn: 'Stockholm',
+        plannamn: 'Auto Plangräns',
+        diarienummer: 'S-Dp 2026-00004',
+        aktbeteckning: null,
+        lagrum: 'PBL (2010:900)',
+        status: 'Påbörjad',
+        skede: 'Samråd',
+        datum_paborjad: null,
+        datum_beslut: null,
+        datum_laga_kraft: null,
+        genomforandetid_ar: 10,
+        huvudmannaskap: 'Kommunalt',
+        crs_plan: 'EPSG:3011',
+        crs_hojd: 'RH 2000',
+        grundkarta_datum: null,
+        upprattad_av: null,
+        katalog_release: '7 (20251201)',
+        stadsdel: null,
+        planchef: null,
+        planhandlaggare: null,
+        kartingenjor: null,
+      },
+      'EPSG:3011',
+    );
+    const val = validateDetaljplan(proj.layers);
+    expect(val.error_count).toBe(0);
+
+    // Add disjoint island (100..120 x 0..20 = 400 m²) -> union produces 2 clean planomrade faces totaling 2500 m²
+    graph.addFace(
+      'anvandningsomrade',
+      [
+        [100, 0],
+        [120, 0],
+        [120, 20],
+        [100, 20],
+        [100, 0],
+      ],
+      [],
+      bProps,
+      'anvandningsgrans',
+    );
+    const r3 = ctrl.createPlanBoundaryFromUseAreas();
+    expect(r3.ok).toBe(true);
+    expect(r3.faceIds).toHaveLength(2);
+    expect(r3.totalAreaM2).toBeCloseTo(2500, 1);
+  });
+
+  it('immediately refreshes Live HUD after stamping & toggling off Prickmark (with capitalized symbol label) and clears on clearHoverPreview()', () => {
+    const catalog = BoverketCatalog.load();
+    const bItem = createLegendItemFromEntry(catalog.getByCode('DP_KM_B2')!, catalog);
+    const prickItem = createLegendItemFromEntry(
+      catalog.getByCode('DP_KM_Eg_BegransningAvMarkensUtnyttjande_EjByggnadsverk_Prickmark')!,
+      catalog,
+    );
+
+    const graph = new PlanarGraph();
+    graph.addFace(
+      'planomrade',
+      [
+        [0, 0],
+        [50, 0],
+        [50, 40],
+        [0, 40],
+        [0, 0],
+      ],
+      [],
+      {},
+      'planomradesgrans',
+    );
+    graph.addFace(
+      'anvandningsomrade',
+      [
+        [0, 0],
+        [50, 0],
+        [50, 40],
+        [0, 40],
+        [0, 0],
+      ],
+      [],
+      buildFeaturePropsFromLegendItem(bItem),
+      'anvandningsgrans',
+    );
+
+    const ctrl = new DrawController(graph);
+    ctrl.activateLegendPlacement(
+      {
+        id: prickItem.id,
+        title: legendItemDisplayTitle(prickItem),
+        formulering: prickItem.formulering,
+        targetLayer: 'egenskapsomrade',
+        anvandningsform: prickItem.anvandningsform,
+      },
+      buildFeaturePropsFromLegendItem(prickItem),
+      'stamp',
+    );
+
+    const center: Coord2D = [25, 20];
+    // Hover before clicking -> HUD says "Lägg till Prickmark"
+    ctrl.pointerMove(center, 0.25);
+    expect(ctrl.getDraftState().liveHud?.extraLabel).toContain('Lägg till Prickmark');
+
+    // Click to ADD Prickmark -> HUD must IMMEDIATELY flip to "Ta bort Prickmark" with capitalized "Prickmark" (never lowercase "prickmark")
+    ctrl.pointerDown(center, 0.25);
+    const hudAfterAdd = ctrl.getDraftState().liveHud?.extraLabel ?? '';
+    expect(hudAfterAdd).toContain('Ta bort Prickmark');
+    expect(hudAfterAdd).toContain('har: Prickmark');
+    expect(hudAfterAdd).not.toContain('har: prickmark');
+
+    // Click again WITHOUT moving mouse -> toggles Prickmark OFF, HUD must IMMEDIATELY flip back to "Lägg till Prickmark"!
+    ctrl.pointerDown(center, 0.25);
+    const hudAfterRemove = ctrl.getDraftState().liveHud?.extraLabel ?? '';
+    expect(hudAfterRemove).toContain('Lägg till Prickmark');
+    expect(hudAfterRemove).not.toContain('Ta bort Prickmark');
+    expect(hudAfterRemove).not.toContain('har: Prickmark');
+
+    // Leaving canvas/step via clearHoverPreview clears both HUD and preview polygon while keeping legend active
+    ctrl.clearHoverPreview();
+    const cleared = ctrl.getDraftState();
+    expect(cleared.liveHud).toBeNull();
+    expect(cleared.magicFillPreview).toBeNull();
+    expect(cleared.stampInspection).toBeNull();
+    expect(cleared.activeLegendMeta?.id).toBe(prickItem.id);
+  });
+
+  it('computePlacedPlanLabels shifts colliding egenskapspunkt height label away from PARK label', () => {
+    const vp: MapViewport = {
+      boxMm: [0, 0, 200, 150],
+      centerE: 50,
+      centerN: 50,
+      scale: 500,
+      originE: 0,
+      originN: 0,
+      fs: 1.0,
+    };
+    const labels = computePlacedPlanLabels(
+      {
+        planLayers: {
+          planomrade: [],
+          anvandningsomrade: [
+            {
+              fid: 1,
+              geometry: {
+                type: 'Polygon',
+                coordinates: [
+                  [
+                    [20, 20],
+                    [80, 20],
+                    [80, 80],
+                    [20, 80],
+                    [20, 20],
+                  ],
+                ],
+              },
+              properties: { objekt_uuid: 'park-1', primar_beteckning: 'PARK' },
+            },
+          ],
+          egenskapsomrade: [],
+          egenskapslinje: [],
+          egenskapspunkt: [
+            {
+              fid: 2,
+              geometry: { type: 'Point', coordinates: [50, 50] },
+              properties: {
+                objekt_uuid: 'pt-1',
+                symbol_typ: 'hojd_rh2000',
+                varde_numeriskt: 22.1,
+                beteckning: '+22,1',
+              },
+            },
+          ],
+          administrativ_bestammelse: [],
+          planbestammelser: [],
+          illustration_yta: [],
+          illustration_linje: [],
+          illustration_punkt: [],
+          byggratt_3d: [],
+        },
+        profileId: 'boverket_standard',
+      },
+      vp,
+    );
+
+    const parkLbl = labels.find((l) => l.text === 'PARK');
+    const ptLbl = labels.find((l) => l.text === '+22,1');
+    expect(parkLbl).toBeDefined();
+    expect(ptLbl).toBeDefined();
+
+    // Bounding boxes of PARK and +22,1 must NOT overlap
+    const a = parkLbl!.box;
+    const b = ptLbl!.box;
+    const overlaps = a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY;
+    expect(overlaps).toBe(false);
   });
 });

@@ -11,6 +11,7 @@
 import {
   applyProvisionToCell,
   buildCircleFromCenterEdge,
+  buildPlanBoundaryFromUseAreas,
   buildSnapIndex,
   buildThreeClickRectangle,
   buildThreePointArc,
@@ -60,6 +61,7 @@ import {
   type MeasureResult,
   type OtrackHit,
   type OtrackPoint,
+  type PlanBoundaryFromUsesResult,
   type PlanarGraphSnapshot,
   type PointLayerName,
   type PolarOrthoResult,
@@ -178,6 +180,26 @@ const ROLE_BY_FACE_LAYER: Readonly<Record<FaceLayerName, BoundaryRole>> = {
   egenskapsomrade: 'egenskapsgrans',
   illustration_yta: 'illustration',
 };
+
+const SYMBOL_TYP_LABELS_SV: Readonly<Record<string, string>> = {
+  prickmark: 'Prickmark',
+  korsmark: 'Korsmark',
+  ringmark: 'Ringmark',
+  undermark: 'Under mark',
+  under_mark: 'Under mark',
+  byggnadsverk_under_mark: 'Under mark',
+  utfartsforbud: 'Utfartsförbud',
+  stangsel: 'Stängsel',
+  fasadliv: 'Fasadliv',
+  hojd_rh2000: 'Markhöjd',
+  lutning: 'Lutning',
+};
+
+export function formatSymbolTypLabelSv(symbolTyp: string): string {
+  const trimmed = symbolTyp.trim();
+  if (!trimmed) return '';
+  return SYMBOL_TYP_LABELS_SV[trimmed.toLowerCase()] ?? trimmed;
+}
 
 export interface PointerModifiers {
   readonly pointerType?: 'mouse' | 'touch' | 'pen';
@@ -628,6 +650,32 @@ export class DrawController {
       (f) => String(f.properties['dxf_layer'] ?? '').trim().toLowerCase() === target,
     );
     return this.importCadFeatures(matching, dxfLayer, targetRole);
+  }
+
+  public createPlanBoundaryFromUseAreas(): PlanBoundaryFromUsesResult {
+    let result: PlanBoundaryFromUsesResult = {
+      ok: false,
+      faceIds: [],
+      totalAreaM2: 0,
+      message: 'Kunde inte skapa plangräns.',
+    };
+    this.recordMutation('Skapa plangräns runt ritade ytor', () => {
+      result = buildPlanBoundaryFromUseAreas(this.graph);
+      if (!result.ok) {
+        this.statusMessage = { kind: 'err', text: result.message };
+        return false;
+      }
+      if (result.faceIds.length > 0) {
+        this.selection = { kind: 'face', id: result.faceIds[0] };
+      }
+      this.statusMessage = {
+        kind: 'info',
+        text: `Plangräns skapad runt ritade ytor (${formatera(result.totalAreaM2, 1)} m²).`,
+      };
+      return true;
+    });
+    if (!result.ok) this.emit();
+    return result;
   }
 
   public isSnapEnabled(): boolean {
@@ -1297,7 +1345,7 @@ export class DrawController {
                 ? `Byt till ${title}`
                 : `Lägg till ${title}`;
         const existingCodes = insp.existingEgenskaper
-          .map((e) => e.beteckning || e.symbolTyp)
+          .map((e) => e.beteckning || formatSymbolTypLabelSv(e.symbolTyp))
           .filter(Boolean);
         const alreadyTxt =
           this.activeLegendMeta.targetLayer === 'egenskapsomrade' && existingCodes.length > 0
@@ -1488,7 +1536,7 @@ export class DrawController {
     modifiers?: PointerModifiers,
   ): void {
     // Area-stamping (magic_fill) and CAD-picking must test the exact cursor position (rawPt),
-    // never OSNAP-snapped boundary vertices that could pull the pointer out of narrow cells.
+    // never OSNAP-snapped boundary vertices that could pull the pointer out of narrow cells or CAD lines.
     if (this.tool === 'magic_fill' && !this.activeDrag && !this.altCopyDrag) {
       this.cursorPoint = rawPt;
       this.lastSnapHit = null;
@@ -1513,6 +1561,25 @@ export class DrawController {
         );
       } else {
         this.lastStampInspection = null;
+      }
+      this.lastLiveHud = this.buildLiveHud(rawPt, null, null, null, null);
+      this.emit();
+      return;
+    }
+
+    if (this.tool === 'pick_cad' && !this.activeDrag && !this.altCopyDrag) {
+      this.cursorPoint = rawPt;
+      this.lastSnapHit = null;
+      this.lastSmartGuide = null;
+      this.lastOtrackHit = null;
+      this.lastPolarOrtho = null;
+      this.lastMagicPreview = null;
+      this.lastStampInspection = null;
+      this.hoveredEdgeForLineAttach = null;
+      const pickTolM = this.pickToleranceM(meterPerPx, modifiers) * 1.4;
+      this.lastCadPickPreview = findNearestCadFeature(this.grundkartaFeatures, rawPt, pickTolM);
+      if (this.lastCadPickPreview) {
+        this.lastPickedCadLayer = this.lastCadPickPreview.dxfLayer;
       }
       this.lastLiveHud = this.buildLiveHud(rawPt, null, null, null, null);
       this.emit();
@@ -1770,6 +1837,11 @@ export class DrawController {
 
     // 1b. Pick geometry directly from visible Grundkarta / CAD underlay
     if (this.tool === 'pick_cad') {
+      this.cursorPoint = rawPt;
+      this.lastSnapHit = null;
+      this.lastSmartGuide = null;
+      this.lastOtrackHit = null;
+      this.lastPolarOrtho = null;
       const hit = findNearestCadFeature(this.grundkartaFeatures, rawPt, pickTolM * 1.4);
       if (!hit) {
         this.statusMessage = {
@@ -1949,6 +2021,7 @@ export class DrawController {
         if (!preview.ok) {
           this.lastMagicPreview = preview;
           this.lastStampInspection = null;
+          this.lastLiveHud = this.buildLiveHud(clickPt, null, null, null, null);
           this.statusMessage = {
             kind: 'err',
             text:
@@ -1997,6 +2070,7 @@ export class DrawController {
             kind: 'info',
             text: applied.warning ? `${actionText} ${applied.warning}` : actionText,
           };
+          this.lastMagicPreview = preview;
           this.lastStampInspection = inspectCellProvisions(
             this.graph,
             preview.outer,
@@ -2004,6 +2078,7 @@ export class DrawController {
             this.targetFillLayer,
             this.defaultFillProps,
           );
+          this.lastLiveHud = this.buildLiveHud(clickPt, null, null, null, null);
           return applied.ok;
         });
         return;
@@ -3134,6 +3209,38 @@ export class DrawController {
     }
     this.emit();
     return true;
+  }
+
+  public clearHoverPreview(): void {
+    const hadAny =
+      this.cursorPoint !== null ||
+      this.lastLiveHud !== null ||
+      this.lastSnapHit !== null ||
+      this.lastSmartGuide !== null ||
+      this.lastOtrackHit !== null ||
+      this.lastPolarOrtho !== null ||
+      this.lastMagicPreview !== null ||
+      this.lastStampInspection !== null ||
+      this.lastCadPickPreview !== null ||
+      this.hoveredEdgeForLineAttach !== null ||
+      this.lastRectPreview !== null ||
+      this.lastOffsetPreview !== null ||
+      this.lastArcPreview !== null;
+    if (!hadAny) return;
+    this.cursorPoint = null;
+    this.lastLiveHud = null;
+    this.lastSnapHit = null;
+    this.lastSmartGuide = null;
+    this.lastOtrackHit = null;
+    this.lastPolarOrtho = null;
+    this.lastMagicPreview = null;
+    this.lastStampInspection = null;
+    this.lastCadPickPreview = null;
+    this.hoveredEdgeForLineAttach = null;
+    this.lastRectPreview = null;
+    this.lastOffsetPreview = null;
+    this.lastArcPreview = null;
+    this.emit();
   }
 
   public cancel(): void {

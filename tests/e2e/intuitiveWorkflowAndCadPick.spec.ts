@@ -63,8 +63,44 @@ test('Intuitive "Välj bestämmelse -> Klicka på ytor" workflow with stacking, 
   await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
   await createNewPlan(page, { goToRita: false });
 
-  // 1. Step 2 Teckenförklaring: add starter provisions & check real Stockholm swatches
-  await page.getByTestId('legend-add-defaults-btn').click();
+  // 1. Step 2 Teckenförklaring: check catalog sorting & starter legend copy
+  const kmRows = page.locator(
+    '[data-testid="legend-category-anvandning:Kvartersmark"] [data-testid^="legend-catalog-row-"]',
+  );
+  const kmCodes = await kmRows.evaluateAll((els) =>
+    els.slice(0, 10).map((e) => e.getAttribute('data-testid') ?? ''),
+  );
+  const idxPlainB = kmCodes.indexOf('legend-catalog-row-DP_KM_B2');
+  const idxParamB = kmCodes.indexOf('legend-catalog-row-DP_KM_B2_Annan');
+  expect(idxPlainB).toBeGreaterThanOrEqual(0);
+  expect(idxParamB).toBeGreaterThan(idxPlainB);
+  const idxPlainC = kmCodes.indexOf('legend-catalog-row-DP_KM_C2');
+  const idxParamC = kmCodes.indexOf('legend-catalog-row-DP_KM_C2_Annan');
+  const idxBibC = kmCodes.indexOf('legend-catalog-row-DP_KM_C2_Bibliotek');
+  expect(idxPlainC).toBeGreaterThanOrEqual(0);
+  if (idxBibC >= 0) expect(idxBibC).toBeGreaterThan(idxPlainC);
+  if (idxParamC >= 0) expect(idxParamC).toBeGreaterThan(idxPlainC);
+
+  const begCodes = await page
+    .locator(
+      '[data-testid="legend-category-egenskap:Begränsning av markens utnyttjande"] [data-testid^="legend-catalog-row-"]',
+    )
+    .evaluateAll((els) => els.slice(0, 4).map((e) => e.getAttribute('data-testid') ?? ''));
+  expect(begCodes[0]).toBe(
+    'legend-catalog-row-DP_KM_Eg_BegransningAvMarkensUtnyttjande_EjByggnadsverk_Prickmark',
+  );
+  expect(begCodes[1]).toBe(
+    'legend-catalog-row-DP_KM_Eg_BegransningAvMarkensUtnyttjande_TypByggnadsverk_Korsmark',
+  );
+  expect(begCodes[2]).toBe(
+    'legend-catalog-row-DP_KM_Eg_BegransningAvMarkensUtnyttjande_ByggnadsverkUnderMark_Ringmark',
+  );
+
+  // Starter button copy accurately reflects added items
+  const starterBtn = page.getByTestId('legend-add-defaults-btn');
+  await expect(starterBtn).toContainText('NATUR');
+  await expect(starterBtn).toContainText('Korsmark');
+  await starterBtn.click();
   const legendPanel = page.getByTestId('plan-legend-panel');
   await expect(legendPanel).toContainText('Bostäder');
   await expect(legendPanel).toContainText('Prickmark');
@@ -159,7 +195,7 @@ test('Intuitive "Välj bestämmelse -> Klicka på ytor" workflow with stacking, 
   await page.mouse.click(rightParkPt.x, rightParkPt.y);
   await expect(parkBtn).toContainText('(1 st)');
 
-  // 4. Stamp Prickmark on outer ring, then STACK h₁ + f₁ on inner building box!
+  // 4. Stamp Prickmark on outer ring, verify instant HUD refresh (add -> remove -> add) with capitalized label!
   const prickBtn = page
     .locator('[data-testid^="rita-legend-item-"]', { hasText: 'Prickmark' })
     .first();
@@ -167,6 +203,47 @@ test('Intuitive "Välj bestämmelse -> Klicka på ytor" workflow with stacking, 
   expect((await page.getByTestId('cad-status-text').innerText()).toLowerCase()).not.toContain(
     'fyll över',
   );
+  await page.mouse.move(leftRingPt.x, leftRingPt.y);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.querySelector<HTMLCanvasElement>('[data-testid="map-canvas"]')?.dataset.liveHud ?? '',
+      ),
+    )
+    .toContain('Lägg till Prickmark');
+
+  await page.mouse.click(leftRingPt.x, leftRingPt.y);
+  await expect(prickBtn).toContainText('(1 st)');
+  // Immediately after adding Prickmark (without moving cursor), HUD must flip to "Ta bort Prickmark" and show capitalized "har: Prickmark"
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.querySelector<HTMLCanvasElement>('[data-testid="map-canvas"]')?.dataset.liveHud ?? '',
+      ),
+    )
+    .toContain('Ta bort Prickmark');
+  const hudWithPrick = await page.evaluate(
+    () => document.querySelector<HTMLCanvasElement>('[data-testid="map-canvas"]')?.dataset.liveHud ?? '',
+  );
+  expect(hudWithPrick).toContain('har: Prickmark');
+  expect(hudWithPrick).not.toContain('har: prickmark');
+
+  // Toggle Prickmark OFF without moving cursor -> HUD must IMMEDIATELY flip back to "Lägg till Prickmark" (no stale "Ta bort Prickmark")
+  await page.mouse.click(leftRingPt.x, leftRingPt.y);
+  await expect(prickBtn).not.toContainText('(1 st)');
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.querySelector<HTMLCanvasElement>('[data-testid="map-canvas"]')?.dataset.liveHud ?? '',
+      ),
+    )
+    .toContain('Lägg till Prickmark');
+  const hudAfterToggleOff = await page.evaluate(
+    () => document.querySelector<HTMLCanvasElement>('[data-testid="map-canvas"]')?.dataset.liveHud ?? '',
+  );
+  expect(hudAfterToggleOff).not.toContain('Ta bort Prickmark');
+
+  // Re-add Prickmark on outer ring, then STACK h₁ + f₁ on inner building box!
   await page.mouse.click(leftRingPt.x, leftRingPt.y);
   await expect(prickBtn).toContainText('(1 st)');
 
@@ -204,8 +281,13 @@ test('Intuitive "Välj bestämmelse -> Klicka på ytor" workflow with stacking, 
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('active-legend-banner')).toBeHidden();
 
-  // Select inner box -> open Objekt tab -> verify stacked-provisions-list shows all 3 provisions!
+  // Select inner box -> status bar shows stacked summary & Objekt tab shows count while still on Teckenförklaring tab
   await page.mouse.click(innerBoxPt.x, innerBoxPt.y);
+  await expect(page.getByTestId('cad-status-text')).toContainText('Vald plats:');
+  await expect(page.getByTestId('cad-status-text')).toContainText('3 bestämmelser');
+  await expect(page.getByTestId('step2-tab-objekt')).toContainText('Objekt (3)');
+
+  // Open Objekt tab -> verify stacked-provisions-list shows all 3 provisions!
   await page.getByTestId('step2-tab-objekt').click();
   const stackedList = page.getByTestId('stacked-provisions-list');
   await expect(stackedList).toBeVisible();
@@ -312,8 +394,9 @@ test('Multi-CAD underlay (A/L), layer filtering, Hämta från CAD (pick_cad / la
   await page.getByTestId('rita-legend-pick-cad').click();
   await expect(page.getByTestId('cad-pick-target-select')).toBeVisible();
 
-  // Switch to Lager tab and import an entire CAD layer with 1 click!
+  // Switch to Lager tab: verify "Hämta lager som" defaults safely to egenskapsgrans, then import a CAD layer
   await page.getByTestId('step2-tab-lager').click();
+  await expect(page.getByTestId('gk-import-role-select')).toHaveValue('egenskapsgrans');
   const firstImportBtn = page.locator('.pv-layer-import-btn').first();
   await expect(firstImportBtn).toBeVisible();
   await firstImportBtn.click();
@@ -334,6 +417,120 @@ test('Multi-CAD underlay (A/L), layer filtering, Hämta från CAD (pick_cad / la
   await page.getByTestId('restore-draft-btn').click();
   await page.locator('nav[aria-label="Arbetssteg"] button[data-step="1"]').click();
   await expect(page.getByTestId('layer-panel')).toContainText('CAD-underlag: test_stockholm.dxf');
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('Round 2 layout & ergonomics: 0 clipped CAD rail tools (1440x900 & 1100x800), single-row toolbar, collapsible numeric bar & 1-click planomrade', async ({
+  context,
+  page,
+}) => {
+  expect(fs.existsSync(DIST_HTML_PATH)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  const pageErrors: string[] = [];
+  await context.route('**', (route) => {
+    const u = route.request().url();
+    if (u.startsWith('file:') || u.startsWith('data:') || u.startsWith('blob:')) {
+      return route.continue();
+    }
+    return route.abort();
+  });
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+
+  await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
+  await createNewPlan(page, { goToRita: false });
+  await page.getByTestId('legend-add-defaults-btn').click();
+  await page.getByTestId('legend-go-to-draw-btn').click();
+  await expect(page.getByTestId('cad-tool-rail')).toBeVisible();
+
+  // 1. Assert zero clipped tools in cad-tool-rail at 1440x900 (including move_label, measure, delete)
+  const assertAllRailToolsVisible = async (label: string): Promise<void> => {
+    const check = await page.evaluate(() => {
+      const rail = document.querySelector<HTMLElement>('.pv-tool-rail');
+      if (!rail) return { ok: false, clipped: ['no rail'], total: 0 };
+      const rRect = rail.getBoundingClientRect();
+      const btns = Array.from(rail.querySelectorAll<HTMLElement>('[data-testid^="tool-"]'));
+      const clipped: string[] = [];
+      for (const b of btns) {
+        const br = b.getBoundingClientRect();
+        if (br.top < rRect.top - 1 || br.bottom > rRect.bottom + 1) {
+          clipped.push(b.getAttribute('data-testid') ?? 'unknown');
+        }
+      }
+      return { ok: clipped.length === 0, clipped, total: btns.length };
+    });
+    expect(check.total, `${label}: expected all 26 CAD tools`).toBe(26);
+    expect(check.clipped, `${label}: clipped tools in rail`).toEqual([]);
+    await expect(page.getByTestId('tool-move_label')).toBeVisible();
+    await expect(page.getByTestId('tool-measure')).toBeVisible();
+    await expect(page.getByTestId('tool-delete')).toBeVisible();
+  };
+
+  await assertAllRailToolsVisible('1440x900');
+
+  // 2. Assert Step 3 top toolbar sits on ONE single row at 1440x900
+  const toolbarMetrics = await page.evaluate(() => {
+    const tb = document.querySelector<HTMLElement>('.pv-cad-card > .pv-map-toolbar');
+    if (!tb) return { height: 999, rowCount: 99 };
+    const visibleControls = Array.from(tb.querySelectorAll<HTMLElement>('button, select')).filter(
+      (el) => !el.hidden && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0,
+    );
+    const tops = visibleControls.map((el) => Math.round(el.getBoundingClientRect().top));
+    const minTop = Math.min(...tops);
+    const maxTop = Math.max(...tops);
+    return {
+      height: Math.round(tb.getBoundingClientRect().height),
+      topSpreadPx: maxTop - minTop,
+    };
+  });
+  expect(toolbarMetrics.height, 'Step 3 toolbar must stay compact single-row at 1440x900').toBeLessThanOrEqual(52);
+  expect(toolbarMetrics.topSpreadPx, 'All Step 3 toolbar controls must align on one row').toBeLessThanOrEqual(6);
+
+  // 3. Collapsible numeric bar toggle
+  await expect(page.getByTestId('cad-numeric-bar')).toBeVisible();
+  await page.getByTestId('toggle-numeric-bar-btn').click();
+  await expect(page.getByTestId('cad-numeric-bar')).toBeHidden();
+  await page.getByTestId('toggle-numeric-bar-btn').click();
+  await expect(page.getByTestId('cad-numeric-bar')).toBeVisible();
+
+  // 4. Draw B first WITHOUT drawing planomrade -> 1-click "Skapa plangräns runt ritade ytor" appears and succeeds!
+  const bBtn = page.locator('[data-testid^="rita-legend-item-"]', { hasText: 'Bostäder' }).first();
+  await bBtn.click();
+  await page.getByTestId('legend-mode-rect').click();
+  const e0 = 142380;
+  const n0 = 6582380;
+  const r1 = await worldToCanvasClient(page, e0, n0);
+  const r2 = await worldToCanvasClient(page, e0 + 40, n0);
+  const r3 = await worldToCanvasClient(page, e0 + 40, n0 + 30);
+  await page.mouse.click(r1.x, r1.y);
+  await page.mouse.click(r2.x, r2.y);
+  await page.mouse.click(r3.x, r3.y);
+
+  const autoPlanBtn = page.getByTestId('create-planomrade-from-uses-btn');
+  await expect(autoPlanBtn).toBeVisible();
+  await autoPlanBtn.click();
+  await expect(autoPlanBtn).toBeHidden();
+
+  // Switching to Step 4 Granska -> verify 0 topology errors and clean HUD on return to Step 3!
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="4"]').click();
+  const traffic = page.getByTestId('validation-traffic-light');
+  await expect(traffic).toBeVisible();
+  await expect(page.getByTestId('validation-issues-list')).not.toContainText('MISSING_PLANOMRADE');
+  await expect(page.getByTestId('validation-issues-list')).not.toContainText('TOPOLOGY_GAP');
+
+  // Return to Step 3 and verify liveHud is clean (never frozen from before)
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="3"]').click();
+  await expect(page.getByTestId('cad-tool-rail')).toBeVisible();
+  const hudAfterReturn = await page.evaluate(
+    () => document.querySelector<HTMLCanvasElement>('[data-testid="map-canvas"]')?.dataset.liveHud ?? '',
+  );
+  expect(hudAfterReturn).toBe('');
+
+  // 5. Assert zero clipped CAD rail tools at 1100x800 narrow viewport too!
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.waitForTimeout(80);
+  await assertAllRailToolsVisible('1100x800');
 
   expect(pageErrors).toEqual([]);
 });
