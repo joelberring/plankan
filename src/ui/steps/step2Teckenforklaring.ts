@@ -33,6 +33,7 @@ import {
   type PlanLegendItem,
 } from '../legend/planLegend';
 import { isAdminCatalogEntry } from '../panels/provisionPanel';
+import { setElementTooltip } from '../tooltip';
 
 export type CatalogFilterKind = 'all' | 'anvandning' | 'egenskap' | 'admin';
 
@@ -255,7 +256,7 @@ export function renderStep2Teckenforklaring(
     const b = document.createElement('button');
     b.type = 'button';
     b.className = isActive ? 'pv-rail-badge is-active' : 'pv-rail-badge';
-    b.title = label;
+    setElementTooltip(b, { title: label, side: 'right' });
     b.setAttribute('aria-label', label);
     b.appendChild(makeIcon(iconNode, 18));
     b.addEventListener('click', onClick);
@@ -1052,7 +1053,11 @@ export function renderStep2Teckenforklaring(
         editBtn.className = 'pv-legend-preview-main';
         editBtn.setAttribute('data-testid', `legend-edit-trigger-${item.id}`);
         editBtn.setAttribute('aria-expanded', String(isEditing));
-        editBtn.title = 'Klicka för att ändra bestämmelse';
+        setElementTooltip(editBtn, {
+          title: legendItemDisplayTitle(item) || item.kategori,
+          desc: `${item.formulering} — Klicka för att ändra`,
+          side: 'left',
+        });
 
         const swatch = renderLegendSwatchSvg(item, state.profileId);
 
@@ -1091,7 +1096,7 @@ export function renderStep2Teckenforklaring(
         rmBtn.type = 'button';
         rmBtn.className = 'pv-btn pv-btn-sm pv-legend-remove-btn';
         rmBtn.setAttribute('data-testid', `legend-remove-${item.id}`);
-        rmBtn.title = 'Ta bort från teckenförklaringen';
+        setElementTooltip(rmBtn, { title: 'Ta bort från teckenförklaringen', side: 'left' });
         rmBtn.setAttribute('aria-label', `Ta bort ${item.beteckning || item.formulering}`);
         rmBtn.appendChild(makeIcon(X, 13));
         rmBtn.addEventListener('click', () => {

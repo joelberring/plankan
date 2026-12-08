@@ -28,6 +28,7 @@ import {
   type MapViewport,
 } from '../../render/mapView';
 import { getSwedishLayerLabel, I18N_SV } from '../i18n-sv';
+import { setElementTooltip } from '../tooltip';
 
 const CSS_PX_PER_MM = 96.0 / 25.4;
 
@@ -158,7 +159,7 @@ export function renderStep3Granska(
   const revalidateBtn = document.createElement('button');
   revalidateBtn.type = 'button';
   revalidateBtn.className = 'pv-rail-badge';
-  revalidateBtn.title = 'Kör granskning igen';
+  setElementTooltip(revalidateBtn, { title: 'Kör granskning igen', side: 'right' });
   revalidateBtn.setAttribute('aria-label', 'Kör granskning igen');
   revalidateBtn.appendChild(makeIcon(RefreshCw, 18));
   revalidateBtn.addEventListener('click', () => callbacks.onRevalidate());
@@ -166,7 +167,7 @@ export function renderStep3Granska(
   const editBtn = document.createElement('button');
   editBtn.type = 'button';
   editBtn.className = 'pv-rail-badge';
-  editBtn.title = 'Åtgärda i Rita plan';
+  setElementTooltip(editBtn, { title: 'Åtgärda i Rita plan', side: 'right' });
   editBtn.setAttribute('aria-label', 'Åtgärda i Rita plan');
   editBtn.appendChild(makeIcon(PenTool, 18));
   editBtn.addEventListener('click', () => callbacks.onOpenInEditor(localFocused));

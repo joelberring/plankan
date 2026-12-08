@@ -32,6 +32,7 @@ import {
   followEdgePath,
   formatera,
   GEOM_TOL_M,
+  getOverlappingFacesAtPoint,
   inspectCellProvisions,
   measurePath,
   mergeAdjacentFaces,
@@ -328,6 +329,7 @@ export class DrawController {
   private lastStampInspection: CellInspectionResult | null = null;
   private lastCadPickPreview: CadPickHit | null = null;
   private hoveredEdgeForLineAttach: Coord2D[] | null = null;
+  private hoveredSelectSummary: string | null = null;
 
   private draftPoints: Coord2D[] = [];
   private cursorPoint: Coord2D | null = null;
@@ -1404,6 +1406,8 @@ export class DrawController {
       this.hoveredEdgeForLineAttach
     ) {
       extraLabel = `Klicka på gränslinjen för ${this.activeLegendMeta.title}`;
+    } else if (this.tool === 'select' && this.hoveredSelectSummary) {
+      extraLabel = this.hoveredSelectSummary;
     }
 
     if (lengthM === null && !snapLabel && !extraLabel) return null;
@@ -1414,6 +1418,81 @@ export class DrawController {
       snapLabel,
       extraLabel,
     };
+  }
+
+  private inspectHoveredObjectsForSelect(rawPt: Coord2D, pickTolM: number): string | null {
+    const shorten = (s: string, maxLen: number): string =>
+      s.length > maxLen ? `${s.slice(0, maxLen - 1).trimEnd()}…` : s;
+
+    const formatPart = (bet: string, sym: string, form: string, maxFormLen: number): string => {
+      const b = bet.replace(/#/g, '').trim();
+      const s = formatSymbolTypLabelSv(sym);
+      const label = b || s;
+      const f = form.trim();
+      if (label && f) {
+        if (label.toLowerCase() === f.toLowerCase()) return label;
+        return `${label} — ${shorten(f, maxFormLen)}`;
+      }
+      return label || (f ? shorten(f, maxFormLen) : '');
+    };
+
+    const parts: string[] = [];
+    const seen = new Set<string>();
+    const pushPart = (txt: string): void => {
+      if (!txt || seen.has(txt)) return;
+      seen.add(txt);
+      parts.push(txt);
+    };
+
+    const faces = getOverlappingFacesAtPoint(this.graph, rawPt);
+    const useFaces = faces.filter((f) => f.layer === 'anvandningsomrade');
+    const egFaces = faces.filter((f) => f.layer === 'egenskapsomrade');
+    const planFaces = faces.filter((f) => f.layer === 'planomrade');
+    const stackedCount = useFaces.length + egFaces.length;
+    const maxFormLen = stackedCount <= 1 ? 52 : 28;
+
+    for (const f of useFaces) {
+      pushPart(formatPart(f.beteckning, f.symbolTyp, f.formulering, maxFormLen));
+    }
+    for (const f of egFaces) {
+      pushPart(formatPart(f.beteckning, f.symbolTyp, f.formulering, maxFormLen));
+    }
+
+    const ptId = this.hitTestPoint(rawPt, pickTolM);
+    if (ptId) {
+      const pt = this.graph.points.get(ptId);
+      if (pt) {
+        pushPart(
+          formatPart(
+            String(pt.properties['beteckning'] ?? ''),
+            String(pt.properties['symbol_typ'] ?? ''),
+            String(pt.properties['formulering'] ?? ''),
+            maxFormLen,
+          ),
+        );
+      }
+    } else {
+      const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+      if (edgeHit) {
+        const edge = this.graph.edges.get(edgeHit.edgeId);
+        if (edge && edge.roles.includes('egenskapslinje')) {
+          pushPart(
+            formatPart(
+              String(edge.properties['beteckning'] ?? ''),
+              String(edge.properties['symbol_typ'] ?? ''),
+              String(edge.properties['formulering'] ?? ''),
+              maxFormLen,
+            ),
+          );
+        }
+      }
+    }
+
+    if (parts.length === 0 && planFaces.length > 0) {
+      pushPart('Planområde (utan användning)');
+    }
+    if (parts.length === 0) return null;
+    return shorten(parts.join(' · '), 120);
   }
 
   private resolveSelectionTarget(rawPt: Coord2D, pickTolM: number): TransformTarget | null {
@@ -1671,7 +1750,11 @@ export class DrawController {
 
     this.lastCadPickPreview = null;
     this.hoveredEdgeForLineAttach = null;
-    if (this.tool === 'pick_cad') {
+    this.hoveredSelectSummary = null;
+    if (this.tool === 'select') {
+      const pickTolM = this.pickToleranceM(meterPerPx, modifiers);
+      this.hoveredSelectSummary = this.inspectHoveredObjectsForSelect(rawPt, pickTolM);
+    } else if (this.tool === 'pick_cad') {
       const pickTolM = this.pickToleranceM(meterPerPx, modifiers) * 1.4;
       this.lastCadPickPreview = findNearestCadFeature(this.grundkartaFeatures, rawPt, pickTolM);
       if (this.lastCadPickPreview) {
@@ -3256,6 +3339,7 @@ export class DrawController {
       this.lastStampInspection !== null ||
       this.lastCadPickPreview !== null ||
       this.hoveredEdgeForLineAttach !== null ||
+      this.hoveredSelectSummary !== null ||
       this.lastRectPreview !== null ||
       this.lastOffsetPreview !== null ||
       this.lastArcPreview !== null;
@@ -3270,6 +3354,7 @@ export class DrawController {
     this.lastStampInspection = null;
     this.lastCadPickPreview = null;
     this.hoveredEdgeForLineAttach = null;
+    this.hoveredSelectSummary = null;
     this.lastRectPreview = null;
     this.lastOffsetPreview = null;
     this.lastArcPreview = null;
@@ -3304,6 +3389,7 @@ export class DrawController {
     this.lastStampInspection = null;
     this.lastCadPickPreview = null;
     this.hoveredEdgeForLineAttach = null;
+    this.hoveredSelectSummary = null;
     this.lastRectPreview = null;
     this.lastOffsetPreview = null;
     this.offsetSourceEdgeId = null;

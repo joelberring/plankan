@@ -119,6 +119,7 @@ import {
 } from './steps/step4Blad';
 import { buildDeliveryZipBytes, renderStep5Leverera } from './steps/step5Leverera';
 import { DrawController } from './tools/drawController';
+import { installGlobalTooltip, setElementTooltip, type TooltipController } from './tooltip';
 
 export interface ExportPdfHookOptions {
   readonly pageFormat?: PageFormat;
@@ -306,6 +307,7 @@ export class PlanverktygetApp {
   private readonly handleVisibilityChangeBound: () => void;
   private readonly handleDocPointerDownBound: (ev: PointerEvent) => void;
   private cleanupActiveStep: (() => void) | null = null;
+  private readonly tooltipCtrl: TooltipController;
   private coordNEl: HTMLElement | null = null;
   private coordEEl: HTMLElement | null = null;
   private scaleEl: HTMLElement | null = null;
@@ -321,6 +323,7 @@ export class PlanverktygetApp {
 
   constructor(root: HTMLElement) {
     this.root = root;
+    this.tooltipCtrl = installGlobalTooltip(this.root);
     this.state = {
       activeStep: 1,
       step4Tab: 'plankarta',
@@ -1580,6 +1583,7 @@ export class PlanverktygetApp {
     window.removeEventListener('beforeunload', this.handlePageHideBound);
     document.removeEventListener('visibilitychange', this.handleVisibilityChangeBound);
     window.removeEventListener('pointerdown', this.handleDocPointerDownBound, true);
+    this.tooltipCtrl.destroy();
   }
 
   private feedbackForStep(step: StepId): { kind: 'ok' | 'err'; message: string } | null {
@@ -1913,6 +1917,7 @@ export class PlanverktygetApp {
   }
 
   public render(): void {
+    this.tooltipCtrl.hide();
     if (this.cleanupActiveStep) {
       this.cleanupActiveStep();
       this.cleanupActiveStep = null;
@@ -1977,7 +1982,10 @@ export class PlanverktygetApp {
         'aria-label',
         this.state.isPanelCollapsed ? 'Visa sidopanel' : 'Dölj sidopanel',
       );
-      panelToggleBtn.title = this.state.isPanelCollapsed ? 'Visa sidopanel' : 'Dölj sidopanel';
+      setElementTooltip(panelToggleBtn, {
+        title: this.state.isPanelCollapsed ? 'Visa sidopanel' : 'Dölj sidopanel',
+        side: 'bottom',
+      });
       panelToggleBtn.replaceChildren(
         makeIcon(this.state.isPanelCollapsed ? PanelRightOpen : PanelRightClose),
         document.createTextNode(this.state.isPanelCollapsed ? 'Visa panel' : 'Dölj panel'),

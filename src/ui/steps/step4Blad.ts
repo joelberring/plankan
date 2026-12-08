@@ -27,6 +27,7 @@ import {
 } from '../../engine';
 import type { SolstudieOverridesRecord } from '../../io/draftStore';
 import { saveBinaryFile } from '../../io/files';
+import { setElementTooltip } from '../tooltip';
 import {
   getCachedEngineFeaturesForGpkgLayer,
   type GpkgDocument,
@@ -604,7 +605,7 @@ export function renderStep4Blad(
       const railExportBtn = document.createElement('button');
       railExportBtn.type = 'button';
       railExportBtn.className = 'pv-rail-badge';
-      railExportBtn.title = I18N_SV.step4.exportPdfBtn;
+      setElementTooltip(railExportBtn, { title: I18N_SV.step4.exportPdfBtn, side: 'right' });
       railExportBtn.setAttribute('aria-label', I18N_SV.step4.exportPdfBtn);
       railExportBtn.appendChild(makeIcon(FileDown));
       railExportBtn.addEventListener('click', () => {
@@ -614,7 +615,7 @@ export function renderStep4Blad(
       const railRedrawBtn = document.createElement('button');
       railRedrawBtn.type = 'button';
       railRedrawBtn.className = 'pv-rail-badge';
-      railRedrawBtn.title = I18N_SV.step1.fitToPlan;
+      setElementTooltip(railRedrawBtn, { title: I18N_SV.step1.fitToPlan, side: 'right' });
       railRedrawBtn.setAttribute('aria-label', I18N_SV.step1.fitToPlan);
       railRedrawBtn.appendChild(makeIcon(Maximize2));
       railRedrawBtn.addEventListener('click', () => {
@@ -791,7 +792,8 @@ export function renderStep4Blad(
       const railIllPdf = document.createElement('button');
       railIllPdf.type = 'button';
       railIllPdf.className = 'pv-rail-badge';
-      railIllPdf.title = I18N_SV.step4.exportIllPdfBtn;
+      setElementTooltip(railIllPdf, { title: I18N_SV.step4.exportIllPdfBtn, side: 'right' });
+      railIllPdf.setAttribute('aria-label', I18N_SV.step4.exportIllPdfBtn);
       railIllPdf.appendChild(makeIcon(FileDown));
       railIllPdf.addEventListener('click', () => exportPdfBtn.click());
       railEl.replaceChildren(railIllPdf);
@@ -954,7 +956,8 @@ export function renderStep4Blad(
       const railBoxBtn = document.createElement('button');
       railBoxBtn.type = 'button';
       railBoxBtn.className = 'pv-rail-badge';
-      railBoxBtn.title = I18N_SV.step4.exportVolPdfBtn;
+      setElementTooltip(railBoxBtn, { title: I18N_SV.step4.exportVolPdfBtn, side: 'right' });
+      railBoxBtn.setAttribute('aria-label', I18N_SV.step4.exportVolPdfBtn);
       railBoxBtn.appendChild(makeIcon(FileDown));
       railBoxBtn.addEventListener('click', () => exportPdfBtn.click());
       railEl.replaceChildren(railBoxBtn);
@@ -1092,7 +1095,8 @@ export function renderStep4Blad(
     const railSun = document.createElement('button');
     railSun.type = 'button';
     railSun.className = 'pv-rail-badge is-active';
-    railSun.title = I18N_SV.step4.solstudieExportPdfBtn;
+    setElementTooltip(railSun, { title: I18N_SV.step4.solstudieExportPdfBtn, side: 'right' });
+    railSun.setAttribute('aria-label', I18N_SV.step4.solstudieExportPdfBtn);
     railSun.appendChild(makeIcon(Sun));
     railSun.addEventListener('click', () => exportSolPdfBtn.click());
     railEl.replaceChildren(railSun);

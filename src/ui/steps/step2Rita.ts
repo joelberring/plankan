@@ -55,6 +55,7 @@ import {
   type PlacedPlanLabel,
 } from '../../render/mapView';
 import { I18N_SV } from '../i18n-sv';
+import { setElementTooltip } from '../tooltip';
 import { renderBoundarySwatchSvg, renderLegendSwatchSvg } from '../legend/legendSwatch';
 import {
   buildFeaturePropsFromLegendItem,
@@ -880,7 +881,7 @@ export function renderStep2Rita(
   undoBtn.type = 'button';
   undoBtn.className = 'pv-btn pv-btn-sm';
   undoBtn.setAttribute('data-testid', 'cad-undo-btn');
-  undoBtn.title = isMacPlatform ? 'Ångra (⌘Z)' : 'Ångra (Ctrl+Z)';
+  setElementTooltip(undoBtn, { title: 'Ångra', kbd: isMacPlatform ? '⌘Z' : 'Ctrl+Z', side: 'bottom' });
   undoBtn.append(makeIcon(Undo2), document.createTextNode('Ångra'));
   undoBtn.addEventListener('click', () => {
     controller.undo();
@@ -890,7 +891,11 @@ export function renderStep2Rita(
   redoBtn.type = 'button';
   redoBtn.className = 'pv-btn pv-btn-sm';
   redoBtn.setAttribute('data-testid', 'cad-redo-btn');
-  redoBtn.title = isMacPlatform ? 'Gör om (⌘⇧Z / ⌘Y)' : 'Gör om (Ctrl+Y)';
+  setElementTooltip(redoBtn, {
+    title: 'Gör om',
+    kbd: isMacPlatform ? '⌘⇧Z / ⌘Y' : 'Ctrl+Y',
+    side: 'bottom',
+  });
   redoBtn.append(makeIcon(Redo2), document.createTextNode('Gör om'));
   redoBtn.addEventListener('click', () => {
     controller.redo();
@@ -904,7 +909,7 @@ export function renderStep2Rita(
   snapBtn.type = 'button';
   snapBtn.className = 'pv-btn pv-btn-sm pv-osnap-main-btn';
   snapBtn.setAttribute('data-testid', 'cad-snap-btn');
-  snapBtn.title = 'Växla objektfästning / OSNAP (F3)';
+  setElementTooltip(snapBtn, { title: 'Objektfästning / OSNAP', kbd: 'F3', side: 'bottom' });
   snapBtn.append(makeIcon(Magnet), document.createTextNode('Snäpp'));
   snapBtn.addEventListener('click', () => {
     controller.setSnapEnabled(!controller.isSnapEnabled());
@@ -916,7 +921,11 @@ export function renderStep2Rita(
   osnapCaretBtn.setAttribute('data-testid', 'cad-osnap-popover-btn');
   osnapCaretBtn.setAttribute('aria-label', 'OSNAP-inställningar');
   osnapCaretBtn.setAttribute('aria-expanded', 'false');
-  osnapCaretBtn.title = 'Öppna OSNAP-inställningar, rutnätssteg och OTRACK';
+  setElementTooltip(osnapCaretBtn, {
+    title: 'OSNAP-inställningar',
+    desc: 'Rutnätssteg, snäpplägen och OTRACK',
+    side: 'bottom',
+  });
   osnapCaretBtn.appendChild(makeIcon(ChevronDown, 13));
 
   const osnapPopover = document.createElement('div');
@@ -1050,7 +1059,7 @@ export function renderStep2Rita(
   angleBtn.type = 'button';
   angleBtn.className = 'pv-btn pv-btn-sm';
   angleBtn.setAttribute('data-testid', 'cad-angle-lock-btn');
-  angleBtn.title = 'Orto-lås 0°/90°/180°/270° (F8)';
+  setElementTooltip(angleBtn, { title: 'Orto-lås', kbd: 'F8', desc: 'Lås till 0° / 90° / 180° / 270°', side: 'bottom' });
   angleBtn.append(makeIcon(Crosshair, 14), document.createTextNode('Orto'));
   angleBtn.addEventListener('click', () => {
     controller.setOrthoEnabled(!controller.isOrthoEnabled());
@@ -1062,7 +1071,7 @@ export function renderStep2Rita(
   polarBtn.type = 'button';
   polarBtn.className = 'pv-btn pv-btn-sm';
   polarBtn.setAttribute('data-testid', 'cad-polar-btn');
-  polarBtn.title = 'Polär spårning (F10) — mjuk vinkelsnäppning';
+  setElementTooltip(polarBtn, { title: 'Polär spårning', kbd: 'F10', desc: 'Mjuk vinkelsnäppning', side: 'bottom' });
   polarBtn.append(makeIcon(Compass, 14), document.createTextNode('Polär'));
   polarBtn.addEventListener('click', () => {
     controller.setPolarEnabled(!controller.isPolarEnabled());
@@ -1090,7 +1099,7 @@ export function renderStep2Rita(
   followBtn.type = 'button';
   followBtn.className = 'pv-btn pv-btn-sm';
   followBtn.setAttribute('data-testid', 'cad-follow-edge-btn');
-  followBtn.title = 'Följ befintlig kant mellan noder (F)';
+  setElementTooltip(followBtn, { title: 'Följ befintlig kant mellan noder', kbd: 'F', side: 'bottom' });
   followBtn.textContent = 'Följ kant';
   followBtn.addEventListener('click', () => {
     controller.setFollowEdge(!controller.isFollowEdge());
@@ -1165,20 +1174,22 @@ export function renderStep2Rita(
   const zoomInBtn = document.createElement('button');
   zoomInBtn.type = 'button';
   zoomInBtn.className = 'pv-btn pv-btn-sm';
-  zoomInBtn.title = I18N_SV.step1.zoomIn;
+  zoomInBtn.setAttribute('aria-label', I18N_SV.step1.zoomIn);
+  setElementTooltip(zoomInBtn, { title: I18N_SV.step1.zoomIn, side: 'bottom' });
   zoomInBtn.appendChild(makeIcon(ZoomIn));
 
   const zoomOutBtn = document.createElement('button');
   zoomOutBtn.type = 'button';
   zoomOutBtn.className = 'pv-btn pv-btn-sm';
-  zoomOutBtn.title = I18N_SV.step1.zoomOut;
+  zoomOutBtn.setAttribute('aria-label', I18N_SV.step1.zoomOut);
+  setElementTooltip(zoomOutBtn, { title: I18N_SV.step1.zoomOut, side: 'bottom' });
   zoomOutBtn.appendChild(makeIcon(ZoomOut));
 
   const fitBtn = document.createElement('button');
   fitBtn.type = 'button';
   fitBtn.className = 'pv-btn pv-btn-sm';
   fitBtn.setAttribute('data-testid', 'cad-fit-btn');
-  fitBtn.title = I18N_SV.step1.fitToPlan;
+  setElementTooltip(fitBtn, { title: I18N_SV.step1.fitToPlan, side: 'bottom' });
   fitBtn.setAttribute('aria-label', I18N_SV.step1.fitToPlan);
   fitBtn.append(makeIcon(Maximize2), document.createTextNode('Anpassa'));
 
@@ -1568,7 +1579,7 @@ export function renderStep2Rita(
   toggleNumericBarBtn.className = 'pv-btn pv-btn-sm pv-toggle-num-btn';
   toggleNumericBarBtn.setAttribute('data-testid', 'toggle-numeric-bar-btn');
   toggleNumericBarBtn.setAttribute('aria-expanded', 'true');
-  toggleNumericBarBtn.title = 'Visa eller dölj mått- och koordinatraden';
+  setElementTooltip(toggleNumericBarBtn, { title: 'Visa eller dölj mått- och koordinatraden', side: 'top' });
   toggleNumericBarBtn.textContent = 'Mått ▾';
   const setNumericBarCollapsed = (collapsed: boolean): void => {
     numericBarCollapsed = collapsed;
@@ -2074,10 +2085,10 @@ export function renderStep2Rita(
       const boundaryList = document.createElement('div');
       boundaryList.className = 'pv-rita-legend-list';
       const curTool = controller.getTool();
-      for (const [bTool, bLbl] of [
-        ['planomradesgrans', 'Plangräns / Planområde'],
-        ['anvandningsgrans', 'Användningsgräns'],
-        ['egenskapsgrans', 'Egenskapsgräns'],
+      for (const [bTool, bLbl, bDesc] of [
+        ['planomradesgrans', 'Plangräns / Planområde', 'Rita yttre gräns runt hela detaljplanen'],
+        ['anvandningsgrans', 'Användningsgräns', 'Rita gräns mellan t.ex. B, C, GATA och PARK'],
+        ['egenskapsgrans', 'Egenskapsgräns', 'Rita gräns för prickmark, korsmark, höjd m.m.'],
       ] as const) {
         const bBtn = document.createElement('button');
         bBtn.type = 'button';
@@ -2086,6 +2097,7 @@ export function renderStep2Rita(
             ? 'pv-rita-legend-item is-active'
             : 'pv-rita-legend-item';
         bBtn.setAttribute('data-testid', `rita-legend-boundary-${bTool}`);
+        setElementTooltip(bBtn, { title: bLbl, desc: bDesc, side: 'left' });
         bBtn.append(renderBoundarySwatchSvg(bTool));
         const txt = document.createElement('span');
         txt.className = 'pv-rita-legend-item-label';
@@ -2109,6 +2121,11 @@ export function renderStep2Rita(
             ? 'pv-rita-legend-item is-active'
             : 'pv-rita-legend-item';
         pickBtn.setAttribute('data-testid', 'rita-legend-pick-cad');
+        setElementTooltip(pickBtn, {
+          title: 'Hämta linje/yta från CAD',
+          desc: 'Hämta geometri direkt från grundkarta / CAD-ritning till plankartan',
+          side: 'left',
+        });
         const icWrap = document.createElement('span');
         icWrap.className = 'pv-legend-icon-swatch';
         icWrap.appendChild(makeIcon(Import, 16));
@@ -2201,11 +2218,18 @@ export function renderStep2Rita(
                   String(af.properties['formulering'] ?? '') === item.formulering,
               );
             const isSelected = activeLegendId === item.id || isAdminActive;
+            const used = countLegendItemUsage(item, planLayers);
 
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = isSelected ? 'pv-rita-legend-item is-active' : 'pv-rita-legend-item';
             btn.setAttribute('data-testid', `rita-legend-item-${item.id}`);
+            const itemTitle = legendItemDisplayTitle(item);
+            const itemDesc =
+              item.targetLayer === 'administrativ_bestammelse'
+                ? `${item.formulering} · ${item.kategori}${isAdminActive ? ' · Aktiv för hela planen' : ''}`
+                : `${item.formulering} · ${item.kategori}${used > 0 ? ` (${used} st ritade)` : ''}`;
+            setElementTooltip(btn, { title: itemTitle, desc: itemDesc, side: 'left' });
             btn.appendChild(
               renderLegendSwatchSvg(item, state.profileId ?? NEUTRAL_PROFILE_ID),
             );
@@ -2213,10 +2237,9 @@ export function renderStep2Rita(
             const txtWrap = document.createElement('span');
             txtWrap.className = 'pv-rita-legend-item-text';
             const topTxt = document.createElement('strong');
-            topTxt.textContent = legendItemDisplayTitle(item);
+            topTxt.textContent = itemTitle;
             const subTxt = document.createElement('span');
             subTxt.className = 'pv-rita-legend-item-sub';
-            const used = countLegendItemUsage(item, planLayers);
             if (item.targetLayer === 'administrativ_bestammelse') {
               subTxt.textContent = isAdminActive
                 ? `${item.formulering} · Aktiv ✓`

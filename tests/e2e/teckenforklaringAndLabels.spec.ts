@@ -215,12 +215,39 @@ test('Teckenförklaring (kategorival + klick-och-rita) och manuell flytt av text
     )
     .toBe('0');
 
-  // Stamp h₁ onto B area, then go back to Step 2 and edit h₁ formulering + value -> propagates to drawn map object
+  // Stamp h₁ onto B area, then test hover tooltips on rail/legend & select-mode canvas hover
   const hLegendBtn = page.locator('[data-testid^="rita-legend-item-"]', { hasText: 'h₁' }).first();
   await hLegendBtn.click();
   const canvasBox = await page.getByTestId('map-canvas').boundingBox();
   expect(canvasBox).not.toBeNull();
   await page.mouse.click(canvasBox!.x + canvasBox!.width * 0.5, canvasBox!.y + canvasBox!.height * 0.5);
+
+  // Instant custom tooltip on left tool rail (no native title attribute)
+  const fillOverTool = page.getByTestId('tool-fill_over');
+  await expect(fillOverTool).not.toHaveAttribute('title', /.+/);
+  await fillOverTool.hover();
+  const tooltip = page.getByTestId('ui-hover-tooltip');
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toContainText('Fyll över');
+
+  // Instant custom tooltip on right-panel legend item shows full formulering
+  await expect(hLegendBtn).not.toHaveAttribute('title', /.+/);
+  await hLegendBtn.hover();
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toContainText('h₁');
+  await expect(tooltip).toContainText('16,5');
+
+  // Hovering drawn area in Markera (select) mode shows active provisions in live HUD
+  await page.getByTestId('tool-select').click();
+  await expect(tooltip).toBeHidden();
+  await page.mouse.move(canvasBox!.x + canvasBox!.width * 0.5, canvasBox!.y + canvasBox!.height * 0.5);
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.querySelector<HTMLCanvasElement>('[data-testid="map-canvas"]')?.dataset.liveHud ?? ''),
+    )
+    .toContain('Bostäder');
+
+  // Go back to Step 2 and edit h₁ formulering + value -> propagates to drawn map object
   await page.locator('nav[aria-label="Arbetssteg"] button[data-step="2"]').click();
   await page.locator('[data-testid^="legend-edit-trigger-"]', { hasText: 'h₁' }).first().click();
   await expect(page.getByTestId('legend-edit-form')).toBeVisible();

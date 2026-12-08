@@ -3357,6 +3357,51 @@ textarea {
   background: var(--pk-ljus);
 }
 
+/* ---------- Snabb hover-tooltip (aldrig beskuren av overflow) ---------- */
+.pv-tooltip {
+  position: fixed;
+  z-index: 160;
+  max-width: 300px;
+  padding: 7px 10px;
+  background: var(--pk-umbra);
+  color: var(--pk-ljus);
+  border-left: 4px solid var(--pk-ockra);
+  pointer-events: none;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.pv-tooltip[hidden] {
+  display: none;
+}
+
+.pv-tooltip-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--pk-ljus);
+}
+
+.pv-tooltip-kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  background: var(--pk-umbra-2);
+  color: var(--pk-ockra-ljus);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.pv-tooltip-desc {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #e3cbb0;
+}
+
 /* ---------- Smala fönster (< 1200 px och < 1100 px) ---------- */
 @media (max-width: 1199px) {
   .pv-panel {

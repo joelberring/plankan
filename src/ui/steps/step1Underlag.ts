@@ -25,6 +25,7 @@ import {
   type GpkgDocument,
 } from '../../io/gpkg';
 import { openBinaryFile, saveBinaryFile, usesDownloadFallback } from '../../io/files';
+import { setElementTooltip } from '../tooltip';
 import {
   isDwgBytesHeader,
   parseDwgToGpkgInWorker,
@@ -378,7 +379,7 @@ export function renderStep1Underlag(
   const railNewBtn = document.createElement('button');
   railNewBtn.type = 'button';
   railNewBtn.className = 'pv-rail-badge';
-  railNewBtn.title = I18N_SV.step2.newPlanBtn;
+  setElementTooltip(railNewBtn, { title: I18N_SV.step2.newPlanBtn, side: 'right' });
   railNewBtn.setAttribute('aria-label', I18N_SV.step2.newPlanBtn);
   railNewBtn.appendChild(makeIcon(FilePlus2));
   railNewBtn.addEventListener('click', () => callbacks.onCreateNewPlan());
@@ -386,7 +387,7 @@ export function renderStep1Underlag(
   const railOpenBtn = document.createElement('button');
   railOpenBtn.type = 'button';
   railOpenBtn.className = 'pv-rail-badge';
-  railOpenBtn.title = I18N_SV.step1.openPlanBtn;
+  setElementTooltip(railOpenBtn, { title: I18N_SV.step1.openPlanBtn, side: 'right' });
   railOpenBtn.setAttribute('aria-label', I18N_SV.step1.openPlanBtn);
   railOpenBtn.appendChild(makeIcon(FolderOpen));
   railOpenBtn.addEventListener('click', () => void handleOpenPlan());
@@ -394,7 +395,7 @@ export function renderStep1Underlag(
   const railSaveBtn = document.createElement('button');
   railSaveBtn.type = 'button';
   railSaveBtn.className = 'pv-rail-badge';
-  railSaveBtn.title = I18N_SV.step1.savePlanBtn;
+  setElementTooltip(railSaveBtn, { title: I18N_SV.step1.savePlanBtn, side: 'right' });
   railSaveBtn.setAttribute('aria-label', I18N_SV.step1.savePlanBtn);
   railSaveBtn.disabled = !state.planDoc;
   railSaveBtn.appendChild(makeIcon(Save));
@@ -403,7 +404,7 @@ export function renderStep1Underlag(
   const railGkBtn = document.createElement('button');
   railGkBtn.type = 'button';
   railGkBtn.className = 'pv-rail-badge';
-  railGkBtn.title = I18N_SV.step1.openGrundkartaBtn;
+  setElementTooltip(railGkBtn, { title: I18N_SV.step1.openGrundkartaBtn, side: 'right' });
   railGkBtn.setAttribute('aria-label', I18N_SV.step1.openGrundkartaBtn);
   railGkBtn.appendChild(makeIcon(Layers));
   railGkBtn.addEventListener('click', () => void handleOpenGrundkarta());
@@ -474,7 +475,7 @@ export function renderStep1Underlag(
   zoomInBtn.type = 'button';
   zoomInBtn.className = 'pv-btn pv-btn-sm';
   zoomInBtn.setAttribute('aria-label', I18N_SV.step1.zoomIn);
-  zoomInBtn.title = I18N_SV.step1.zoomIn;
+  setElementTooltip(zoomInBtn, { title: I18N_SV.step1.zoomIn, side: 'bottom' });
   zoomInBtn.setAttribute('data-testid', 'zoom-in-btn');
   zoomInBtn.appendChild(makeIcon(ZoomIn));
 
@@ -482,7 +483,7 @@ export function renderStep1Underlag(
   zoomOutBtn.type = 'button';
   zoomOutBtn.className = 'pv-btn pv-btn-sm';
   zoomOutBtn.setAttribute('aria-label', I18N_SV.step1.zoomOut);
-  zoomOutBtn.title = I18N_SV.step1.zoomOut;
+  setElementTooltip(zoomOutBtn, { title: I18N_SV.step1.zoomOut, side: 'bottom' });
   zoomOutBtn.setAttribute('data-testid', 'zoom-out-btn');
   zoomOutBtn.appendChild(makeIcon(ZoomOut));
 

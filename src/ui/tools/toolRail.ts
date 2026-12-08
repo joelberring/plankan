@@ -33,6 +33,7 @@ import {
   Type,
 } from 'lucide';
 import { CAD_TOOL_LABELS_SV, type CadTool } from './drawController';
+import { setElementTooltip } from '../tooltip';
 
 export interface RailToolItem {
   readonly id: CadTool;
@@ -230,7 +231,7 @@ export function renderToolRail(
     if (item.groupStart) {
       const divider = document.createElement('div');
       divider.className = 'pv-rail-divider';
-      divider.title = item.groupStart;
+      divider.setAttribute('aria-label', item.groupStart);
       list.appendChild(divider);
     }
 
@@ -240,7 +241,12 @@ export function renderToolRail(
     btn.setAttribute('aria-label', item.label);
     btn.setAttribute('aria-pressed', String(item.id === activeTool));
     btn.setAttribute('data-testid', `tool-${item.id}`);
-    btn.title = item.keyHint ? `${item.label} (${item.keyHint}) — ${item.help}` : `${item.label} — ${item.help}`;
+    setElementTooltip(btn, {
+      title: item.label,
+      kbd: item.keyHint,
+      desc: item.help,
+      side: 'right',
+    });
 
     const svg = createElement(item.iconNode);
     svg.setAttribute('width', '16');

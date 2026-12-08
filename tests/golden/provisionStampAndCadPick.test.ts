@@ -1368,4 +1368,54 @@ describe('Round 2 UX & Topology: buildPlanBoundaryFromUseAreas, instant HUD refr
     expect(props.beteckning).toBe('h₁');
     expect(JSON.parse(String(props.parameter_json))).toEqual({ '[höjd:decimaltal]': '16,5' });
   });
+
+  it('populates liveHud.extraLabel with stacked provisions when hovering in select mode', () => {
+    const graph = new PlanarGraph();
+    const ring: Coord2D[] = [
+      [0, 0],
+      [20, 0],
+      [20, 20],
+      [0, 20],
+      [0, 0],
+    ];
+    graph.addFace(
+      'anvandningsomrade',
+      ring,
+      [],
+      {
+        anvandningsform: 'Kvartersmark',
+        primar_beteckning: 'B',
+        kombinerad_beteckning: 'B',
+        formulering: 'Bostäder',
+      },
+      'anvandningsgrans',
+    );
+    graph.addFace(
+      'egenskapsomrade',
+      ring,
+      [],
+      {
+        beteckning: 'h₁',
+        formulering: 'Högsta nockhöjd är 16,5 meter',
+        symbol_typ: 'hojd_nock',
+      },
+      'egenskapsgrans',
+    );
+
+    const ctrl = new DrawController(graph, []);
+    ctrl.setTool('select');
+
+    ctrl.pointerMove([10, 10], 0.25);
+    const insideHud = ctrl.getDraftState().liveHud?.extraLabel ?? '';
+    expect(insideHud).toContain('B');
+    expect(insideHud).toContain('h₁');
+    expect(insideHud).toContain('16,5');
+
+    ctrl.pointerMove([50, 50], 0.25);
+    expect(ctrl.getDraftState().liveHud?.extraLabel ?? null).toBeNull();
+
+    ctrl.pointerMove([10, 10], 0.25);
+    ctrl.clearHoverPreview();
+    expect(ctrl.getDraftState().liveHud).toBeNull();
+  });
 });
