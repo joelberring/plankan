@@ -20,13 +20,19 @@ test('Ny plan kräver att användaren väljer kommun och koordinatsystem', async
 
   const kommun = page.locator('[data-testid="kommun-select"]');
   const profile = page.locator('[data-testid="kommun-profile-select"]');
+  const crsSel = page.locator('[data-testid="new-plan-crs-select"]');
   await kommun.selectOption('0180');
   await expect(profile).toHaveValue('stockholm_stil');
+  await expect(crsSel).toHaveValue('EPSG:3011');
   await kommun.selectOption('0380');
   await expect(profile).toHaveValue('boverket_standard');
+  await expect(crsSel).toHaveValue('EPSG:3011');
+  await expect(ok).toBeEnabled();
+
+  await crsSel.selectOption('');
   await expect(ok).toBeDisabled();
 
-  await page.locator('[data-testid="new-plan-crs-select"]').selectOption('EPSG:3006');
+  await crsSel.selectOption('EPSG:3006');
   await expect(ok).toBeEnabled();
   await ok.click();
   await expect(page.locator('[data-testid="kommun-dialog"]')).toHaveCount(0);

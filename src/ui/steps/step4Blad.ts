@@ -34,6 +34,7 @@ import {
   computeSectionProfile,
   computeSunHoursGrid,
   computeVolumeKeyFigures,
+  createDefaultPhysicalModelConfig,
   createDefaultStudioDocument,
   DEFAULT_EXISTING_BUILDING_HEIGHT_M,
   extractExistingBuildings,
@@ -67,6 +68,7 @@ import {
   type Envelope3DResult,
   type IllustrationStudioDocument,
   type LegendEntry,
+  type PhysicalModelConfig,
   type PlanLayersMap,
   type PlanMetadata,
   type PlanProject,
@@ -143,13 +145,18 @@ import { I18N_SV } from '../i18n-sv';
 import type { GrundkartaLayerState } from '../panels/layerPanel';
 import { renderTitleblockPanel } from '../panels/titleblockPanel';
 import { classifyWheelNav } from '../tools/wheelNav';
+import {
+  renderPhysicalModelView,
+  type PhysicalModelViewHandle,
+} from './physicalModelView';
 
 export type Step4TabId =
   | 'plankarta'
   | 'illustrationsplan'
   | 'volymstudie'
   | 'solstudie'
-  | 'sektioner';
+  | 'sektioner'
+  | 'fysisk_modell';
 
 export type SolstudieMode = 'matrix' | 'sunhours';
 
@@ -176,6 +183,7 @@ export interface Step4State {
   readonly solstudieSunHoursDate?: string;
   readonly sectionLines?: readonly SectionLineDef[];
   readonly activeSectionId?: string | null;
+  readonly physicalModelConfig?: PhysicalModelConfig;
 }
 
 export interface Step4Callbacks {
@@ -194,6 +202,7 @@ export interface Step4Callbacks {
   onSolstudieModeChanged?: (mode: SolstudieMode) => void;
   onSolstudieSunHoursDateChanged?: (dateIso: string) => void;
   onSectionLinesChanged?: (lines: SectionLineDef[], activeId: string | null) => void;
+  onPhysicalModelConfigChanged?: (cfg: PhysicalModelConfig) => void;
 }
 
 function makeIcon(iconNode: Parameters<typeof createElement>[0]): SVGElement {
@@ -343,6 +352,7 @@ function buildTabStrip(
     ['volymstudie', I18N_SV.step4.tabVolymstudie],
     ['solstudie', I18N_SV.step4.tabSolstudie],
     ['sektioner', I18N_SV.step4.tabSektioner],
+    ['fysisk_modell', I18N_SV.step4.tabFysiskModell],
   ];
   const bar = document.createElement('div');
   bar.className = 'pv-blad-tabs';
@@ -1578,10 +1588,14 @@ export function renderStep4Blad(
       }))
     : [];
   let currentActiveSectionId: string | null = state.activeSectionId ?? null;
+  let currentPhysicalModelConfig: PhysicalModelConfig = createDefaultPhysicalModelConfig(
+    state.physicalModelConfig,
+  );
 
   let disposed = false;
   let rafId: number | null = null;
   let volController: VolumeSceneController | null = null;
+  let physicalModelHandle: PhysicalModelViewHandle | null = null;
   let resizeHandler: (() => void) | null = null;
   let subViewAbort: AbortController | null = null;
   let panelCollapseObserver: MutationObserver | null = null;
@@ -1710,6 +1724,10 @@ export function renderStep4Blad(
     if (volController) {
       volController.dispose();
       volController = null;
+    }
+    if (physicalModelHandle) {
+      physicalModelHandle.dispose();
+      physicalModelHandle = null;
     }
   };
 
@@ -3604,6 +3622,39 @@ export function renderStep4Blad(
       rafId = requestAnimationFrame(() => {
         rafId = null;
         redrawSolstudie();
+      });
+      return;
+    }
+
+    // -----------------------------------------------------------------
+    // Tab 6: Fysisk modell (3D Hus & Mark, Frigolitskivor 1 m, Papp & Fräs)
+    // -----------------------------------------------------------------
+    if (activeTab === 'fysisk_modell') {
+      physicalModelHandle = renderPhysicalModelView({
+        stageEl,
+        railEl,
+        panelEl,
+        stageNodesPrefix: stageNodes,
+        project,
+        metadata,
+        gkItems,
+        baseName,
+        config: currentPhysicalModelConfig,
+        solOverrides: currentSolOverrides,
+        bindCardClearance,
+        onConfigChanged: (nextCfg) => {
+          currentPhysicalModelConfig = nextCfg;
+          callbacks.onPhysicalModelConfigChanged?.(nextCfg);
+        },
+        onSolOverridesChanged: (nextSol) => {
+          currentSolOverrides = {
+            defaultExistingHeightM: nextSol.defaultExistingHeightM,
+            buildingHeightById: { ...nextSol.buildingHeightById },
+            demolishedBuildingIds: [...nextSol.demolishedBuildingIds],
+          };
+          callbacks.onSolstudieOverridesChanged?.(currentSolOverrides);
+        },
+        onFeedback: (fb) => callbacks.onFeedback(fb),
       });
       return;
     }

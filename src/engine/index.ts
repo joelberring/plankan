@@ -27,3 +27,6 @@ export * from './keyFigures';
 export * from './planbeskrivningTaxonomy';
 export * from './planbeskrivningNgp';
 export * from './sunHours';
+export * from './physicalModel';
+export * from './terrainSlices';
+export * from './pavingCutout';

@@ -2,6 +2,7 @@ import { del, get, set } from 'idb-keyval';
 import type {
   IllustrationStudioDocument,
   NgpReadinessReport,
+  PhysicalModelConfig,
   PlanSection,
 } from '../engine';
 
@@ -53,6 +54,7 @@ export interface PlanDraftRecord {
   illustrationStudio?: IllustrationStudioDocument;
   solstudieMode?: SolstudieModeDraft;
   solstudieSunHoursDate?: string;
+  physicalModelConfig?: PhysicalModelConfig;
   planbeskrivningState?: PlanbeskrivningDraftState | null;
 }
 

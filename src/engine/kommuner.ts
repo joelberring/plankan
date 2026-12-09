@@ -10,11 +10,16 @@ export interface Kommun {
   readonly namn: string;
   /** Länets namn, t.ex. "Uppsala län". */
   readonly lan: string;
+  /** Rekommenderad/använd lokal SWEREF 99-projektionszon, t.ex. "EPSG:3011". */
+  readonly crs: string;
 }
 
 export const KOMMUNER: readonly Kommun[] = rawKommuner as Kommun[];
 
 const BY_KOD = new Map(KOMMUNER.map((k) => [k.kod, k]));
+
+/** Nationellt referenssystem som fallback när kommunkod saknas eller är okänd. */
+export const DEFAULT_KOMMUN_CRS = 'EPSG:3006';
 
 /** Kartstil som används när ingen kommunspecifik stil finns. */
 export const NEUTRAL_PROFILE_ID = 'boverket_standard';
@@ -36,6 +41,11 @@ export function findKommun(kod: string | null | undefined): Kommun | null {
 export function defaultProfileForKommun(kod: string | null | undefined): string {
   const k = findKommun(kod);
   return (k && KOMMUN_PROFILE[k.kod]) ?? NEUTRAL_PROFILE_ID;
+}
+
+/** Lokal SWEREF 99-projektionszon för en kommun, eller EPSG:3006 (SWEREF 99 TM) som fallback. */
+export function defaultCrsForKommun(kod: string | null | undefined): string {
+  return findKommun(kod)?.crs ?? DEFAULT_KOMMUN_CRS;
 }
 
 /**

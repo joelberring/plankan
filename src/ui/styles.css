@@ -2283,6 +2283,10 @@ textarea:focus {
   min-width: 0;
 }
 
+.pv-map-toolbar-group[hidden] {
+  display: none;
+}
+
 .pv-map-toolbar-group > strong {
   font-family: var(--font-serif);
   font-size: 15px;
@@ -4270,6 +4274,230 @@ textarea:focus {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
+}
+
+/* ---------- Kommun modal CRS hint & Fysisk modell ---------- */
+.pv-kommun-crs-hint {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.pv-pm-stage-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  padding: 10px 16px 4px;
+}
+
+.pv-pm-toolbar {
+  flex-wrap: wrap;
+}
+
+.pv-pm-toolbar .pv-map-toolbar-group {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.pv-pm-3d-viewport {
+  margin: 0 !important;
+  width: 100% !important;
+  height: 100%;
+  border: var(--border-subtle);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.pv-pm-canvas-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-surface-solid);
+  border: var(--border-subtle);
+  overflow: hidden;
+}
+
+.pv-pm-2d-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pv-pm-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 8px;
+  background: var(--bg-muted);
+  border: var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.pv-pm-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pv-pm-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-bottom: 10px;
+  border-bottom: var(--border-subtle);
+}
+
+.pv-pm-group:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.pv-pm-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 8px;
+}
+
+.pv-pm-mini-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.pv-panel .pv-pm-mini-field .pv-input,
+.pv-panel .pv-pm-mini-field .pv-select {
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-radius: 0;
+}
+
+.pv-pm-dims-readout {
+  padding: 6px 8px;
+  background: var(--bg-muted);
+  border: var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.pv-pm-bldg-editor {
+  padding: 8px 10px;
+  background: var(--bg-muted);
+  border: var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pv-pm-bldg-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.pv-pm-bldg-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  background: var(--bg-surface-solid);
+  border: var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pv-pm-bldg-item:hover {
+  background: var(--bg-muted);
+}
+
+.pv-pm-bldg-item.is-active {
+  background: var(--accent-sage-bg);
+  color: var(--accent-sage-fg);
+  border-color: var(--accent-sage-border);
+  font-weight: 600;
+}
+
+.pv-pm-bldg-tag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pv-pm-summary-toggle {
+  cursor: pointer;
+  user-select: none;
+}
+
+.pv-pm-checks-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pv-pm-layer-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--bg-surface-solid);
+  border: var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.pv-pm-layer-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pv-pm-zip-btn {
+  width: 100%;
+  justify-content: center;
+  border-radius: 0;
+}
+
+.pv-pm-export-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.pv-pm-export-grid .pv-btn {
+  justify-content: flex-start;
+  padding: 0 7px;
+  font-size: 11px;
+  height: 28px;
+  border-radius: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ---------- View 6: Steg 6 Leverera ---------- */

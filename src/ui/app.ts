@@ -17,12 +17,14 @@ import {
   NEUTRAL_PROFILE_ID,
   KOMMUNER,
   CRS_FRIENDLY_NAMES,
+  defaultCrsForKommun,
   defaultProfileForKommun,
   findKommun,
   getProfile,
   listProfiles,
   type Kommun,
   build3dEnvelope,
+  createDefaultPhysicalModelConfig,
   createDefaultStudioDocument,
   createPlanTemplateProject,
   DEFAULT_EXISTING_BUILDING_HEIGHT_M,
@@ -43,6 +45,7 @@ import {
   type IllustrationStudioDocument,
   type PageFormat,
   type PageOrientation,
+  type PhysicalModelConfig,
   type PlanLayersMap,
   type PlanMetadata,
   type PlanTemplateId,
@@ -237,6 +240,7 @@ export interface AppState {
   solstudieOverrides: SolstudieOverridesRecord;
   solstudieMode: SolstudieMode;
   solstudieSunHoursDate: string;
+  physicalModelConfig: PhysicalModelConfig;
   planbeskrivningState: PlanbeskrivningUiState | null;
   planDoc: GpkgDocument | null;
   planFileName: string | null;
@@ -390,6 +394,7 @@ interface TaraAppSnapshot {
   readonly labelPositions: LabelPositionOverrides;
   readonly solstudieMode: SolstudieMode;
   readonly solstudieSunHoursDate: string;
+  readonly physicalModelConfig: PhysicalModelConfig;
   readonly planbeskrivningState: PlanbeskrivningUiState | null;
   readonly pendingDraft: PlanDraftRecord | null;
   readonly feedback: { kind: 'ok' | 'err'; message: string; step?: StepId } | null;
@@ -456,6 +461,7 @@ export class PlanverktygetApp {
       },
       solstudieMode: 'matrix',
       solstudieSunHoursDate: '2027-06-21',
+      physicalModelConfig: createDefaultPhysicalModelConfig(),
       planbeskrivningState: null,
       planDoc: null,
       planFileName: null,
@@ -655,6 +661,9 @@ export class PlanverktygetApp {
         /^\d{4}-\d{2}-\d{2}$/.test(draft.solstudieSunHoursDate)
           ? draft.solstudieSunHoursDate
           : '2027-06-21';
+      this.state.physicalModelConfig = draft.physicalModelConfig
+        ? createDefaultPhysicalModelConfig(draft.physicalModelConfig)
+        : createDefaultPhysicalModelConfig();
       const sanitizedPb = sanitizePlanbeskrivningDraft(draft.planbeskrivningState ?? null);
       this.state.planbeskrivningState = sanitizedPb
         ? {
@@ -864,6 +873,7 @@ export class PlanverktygetApp {
       illustrationStudio: this.state.illustrationStudio,
       solstudieMode: this.state.solstudieMode,
       solstudieSunHoursDate: this.state.solstudieSunHoursDate,
+      physicalModelConfig: this.state.physicalModelConfig,
       planbeskrivningState: this.state.planbeskrivningState
         ? sanitizePlanbeskrivningDraft({
             sections: this.state.planbeskrivningState.sections,
@@ -1496,6 +1506,7 @@ export class PlanverktygetApp {
     this.state.planbeskrivningState = null;
     this.state.solstudieMode = 'matrix';
     this.state.solstudieSunHoursDate = '2027-06-21';
+    this.state.physicalModelConfig = createDefaultPhysicalModelConfig();
     this.state.illustrationStudio = createDefaultStudioDocument(meta.plannamn);
     this.state.illustrationStyleId = this.state.illustrationStudio.studioStyleId;
     this.autosaveFileHandle = null;
@@ -1557,6 +1568,7 @@ export class PlanverktygetApp {
     this.state.planbeskrivningState = null;
     this.state.solstudieMode = 'matrix';
     this.state.solstudieSunHoursDate = '2027-06-21';
+    this.state.physicalModelConfig = createDefaultPhysicalModelConfig();
     this.state.illustrationStudio = createDefaultStudioDocument(this.state.planMetadata.plannamn);
     this.state.illustrationStyleId = this.state.illustrationStudio.studioStyleId;
     this.autosaveFileHandle = null;
@@ -2039,6 +2051,8 @@ export class PlanverktygetApp {
     body.appendChild(field('Kommun', kommunSel, 'pv-kommun-select'));
 
     let crsSel: HTMLSelectElement | null = null;
+    let crsHintEl: HTMLDivElement | null = null;
+    let crsTouched = false;
     let nameInp: HTMLInputElement | null = null;
     let selectedTemplateId: PlanTemplateId = preselectedTemplateId ?? 'tom';
     if (isNew) {
@@ -2062,7 +2076,12 @@ export class PlanverktygetApp {
         opt.textContent = `${name} (${code})`;
         crsSel.appendChild(opt);
       }
-      body.appendChild(field('Koordinatsystem', crsSel, 'pv-new-plan-crs'));
+      const crsField = field('Koordinatsystem', crsSel, 'pv-new-plan-crs');
+      crsHintEl = document.createElement('div');
+      crsHintEl.className = 'pv-hint pv-kommun-crs-hint';
+      crsHintEl.setAttribute('data-testid', 'new-plan-crs-hint');
+      crsField.appendChild(crsHintEl);
+      body.appendChild(crsField);
 
       const tplWrap = document.createElement('div');
       tplWrap.className = 'pv-field';
@@ -2141,12 +2160,34 @@ export class PlanverktygetApp {
 
     const refresh = (): void => {
       okBtn.disabled = !kommunSel.value || (crsSel !== null && !crsSel.value);
+      if (crsHintEl && crsSel) {
+        const kommun = findKommun(kommunSel.value);
+        if (!kommun) {
+          crsHintEl.textContent =
+            'Välj kommun ovan så föreslås kommunens SWEREF 99-zon automatiskt.';
+        } else {
+          const suggested = defaultCrsForKommun(kommun.kod);
+          const suggestedName = CRS_FRIENDLY_NAMES[suggested] ?? suggested;
+          if (!crsTouched || crsSel.value === suggested) {
+            crsHintEl.textContent = `Förvalt för ${kommun.namn}: ${suggestedName} (${suggested}) — ändra fritt vid behov`;
+          } else {
+            const chosenName = CRS_FRIENDLY_NAMES[crsSel.value] ?? crsSel.value;
+            crsHintEl.textContent = `Manuellt valt: ${chosenName} (${crsSel.value}) · Förvalt för ${kommun.namn}: ${suggestedName} (${suggested})`;
+          }
+        }
+      }
     };
     kommunSel.addEventListener('change', () => {
       if (!profileTouched) profileSel.value = defaultProfileForKommun(kommunSel.value);
+      if (!crsTouched && crsSel) {
+        crsSel.value = kommunSel.value ? defaultCrsForKommun(kommunSel.value) : '';
+      }
       refresh();
     });
-    crsSel?.addEventListener('change', refresh);
+    crsSel?.addEventListener('change', () => {
+      crsTouched = Boolean(crsSel?.value);
+      refresh();
+    });
     refresh();
 
     okBtn.addEventListener('click', () => {
@@ -2339,6 +2380,7 @@ export class PlanverktygetApp {
       labelPositions: { ...this.state.labelPositions },
       solstudieMode: this.state.solstudieMode,
       solstudieSunHoursDate: this.state.solstudieSunHoursDate,
+      physicalModelConfig: this.state.physicalModelConfig,
       planbeskrivningState: this.state.planbeskrivningState,
       pendingDraft: this.state.pendingDraft,
       feedback: this.state.feedback ? { ...this.state.feedback } : null,
@@ -2378,6 +2420,7 @@ export class PlanverktygetApp {
     this.state.labelPositions = {};
     this.state.solstudieMode = 'matrix';
     this.state.solstudieSunHoursDate = '2027-06-21';
+    this.state.physicalModelConfig = createDefaultPhysicalModelConfig();
     this.state.planbeskrivningState = null;
     this.state.focusedIssue = null;
     this.state.pendingDraft = null;
@@ -2508,6 +2551,7 @@ export class PlanverktygetApp {
       this.state.labelPositions = snap.labelPositions;
       this.state.solstudieMode = snap.solstudieMode;
       this.state.solstudieSunHoursDate = snap.solstudieSunHoursDate;
+      this.state.physicalModelConfig = snap.physicalModelConfig;
       this.state.planbeskrivningState = snap.planbeskrivningState;
       this.state.pendingDraft = snap.pendingDraft;
       this.state.feedback = snap.feedback;
@@ -3245,8 +3289,13 @@ export class PlanverktygetApp {
           solstudieSunHoursDate: this.state.solstudieSunHoursDate,
           sectionLines: this.state.sectionLines,
           activeSectionId: this.state.activeSectionId,
+          physicalModelConfig: this.state.physicalModelConfig,
         },
         {
+          onPhysicalModelConfigChanged: (cfg) => {
+            this.state.physicalModelConfig = cfg;
+            this.scheduleDraftSave();
+          },
           onSectionLinesChanged: (lines, activeId) => {
             this.state.sectionLines = lines;
             this.state.activeSectionId = activeId;
@@ -3429,6 +3478,7 @@ export class PlanverktygetApp {
           volymstudie: '[data-testid="export-volume-pdf-btn"]',
           solstudie: '[data-testid="export-solstudie-pdf-btn"]',
           sektioner: '[data-testid="export-sektion-pdf-btn"]',
+          fysisk_modell: '[data-testid="pm-export-assembly-pdf-btn"]',
         };
         const btn =
           workspace.querySelector<HTMLButtonElement>(selectorByTab[this.state.step4Tab]) ??
