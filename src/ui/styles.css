@@ -2258,12 +2258,17 @@ textarea:focus {
   right: calc(var(--pv-panel-w) + 28px);
   z-index: 29;
   min-height: 40px;
-  max-height: 52px;
+  max-height: none;
   padding: 4px 8px;
   gap: 4px;
-  flex-wrap: nowrap;
+  row-gap: 4px;
+  flex-wrap: wrap;
   overflow: visible;
   pointer-events: auto;
+}
+
+.pv-cad-card > .pv-map-toolbar .pv-map-toolbar-group {
+  flex-wrap: wrap;
 }
 
 .pv-shell.is-panel-collapsed .pv-cad-card > .pv-map-toolbar,
@@ -3683,6 +3688,31 @@ textarea:focus {
   flex-shrink: 0;
 }
 
+.pv-workspace[data-step='5']:not(.is-panel-collapsed):has(.pv-panel:not(:empty)) .pv-stage > .pv-banner {
+  margin-right: calc(var(--pv-panel-w) + 28px);
+}
+
+.pv-workspace[data-step='5']:has(.pv-tool-rail:not(:empty)) .pv-stage > .pv-banner {
+  margin-left: calc(16px + var(--pv-rail-w) + 12px);
+}
+
+.pv-blad-empty-banner {
+  margin: 6px 16px 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-shrink: 0;
+}
+
+.pv-blad-empty-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .pv-workspace[data-step='5'] .pv-map-card > .pv-map-toolbar {
   margin: 0 16px;
 }
@@ -3815,8 +3845,13 @@ textarea:focus {
 }
 
 .pv-ill-toolbar .pv-map-toolbar-group {
+  flex-wrap: wrap;
   gap: 4px;
   row-gap: 4px;
+}
+
+.pv-ill-toolbar .pv-map-toolbar-group > strong {
+  white-space: nowrap;
 }
 
 .pv-ill-toolbar .pv-toolbar-field {
@@ -4133,6 +4168,17 @@ textarea:focus {
   font-size: 12px;
 }
 
+.pv-sol-building-row > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pv-sol-building-row .pv-sol-check-row {
+  flex-shrink: 0;
+}
+
 .pv-mode-tabs {
   display: inline-flex;
   align-items: stretch;
@@ -4369,11 +4415,20 @@ textarea:focus {
 .pv-pm-mini-field {
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
   gap: 3px;
   font-size: 11.5px;
   font-weight: 600;
   color: var(--text-secondary);
   min-width: 0;
+}
+
+.pv-pm-field-full {
+  grid-column: 1 / -1;
+}
+
+.pv-pm-panel .pv-sol-buildings-list {
+  max-height: 155px;
 }
 
 .pv-panel .pv-pm-mini-field .pv-input,
@@ -4491,13 +4546,19 @@ textarea:focus {
 
 .pv-pm-export-grid .pv-btn {
   justify-content: flex-start;
-  padding: 0 7px;
+  padding: 0 6px;
+  gap: 4px;
   font-size: 11px;
   height: 28px;
   border-radius: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.pv-pm-export-grid .pv-btn.pv-pm-export-full {
+  grid-column: 1 / -1;
+  justify-content: center;
 }
 
 /* ---------- View 6: Steg 6 Leverera ---------- */

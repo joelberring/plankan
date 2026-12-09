@@ -203,6 +203,7 @@ export interface Step4Callbacks {
   onSolstudieSunHoursDateChanged?: (dateIso: string) => void;
   onSectionLinesChanged?: (lines: SectionLineDef[], activeId: string | null) => void;
   onPhysicalModelConfigChanged?: (cfg: PhysicalModelConfig) => void;
+  onNavigateStep?: (step: 1 | 2 | 3) => void;
 }
 
 function makeIcon(iconNode: Parameters<typeof createElement>[0]): SVGElement {
@@ -278,6 +279,7 @@ export function buildGrundkartaItemsForSheet(
 function attachSheetPreviewZoom(
   viewport: HTMLElement,
   canvas: HTMLCanvasElement,
+  signal?: AbortSignal,
 ): { setBaseSize: (cssW: number, cssH: number) => void; reset: () => void } {
   let zoom = 1.0;
   let baseCssW = 0;
@@ -326,7 +328,7 @@ function attachSheetPreviewZoom(
       viewport.scrollLeft = Math.max(0, (viewport.scrollLeft + relX) * ratio - relX);
       viewport.scrollTop = Math.max(0, (viewport.scrollTop + relY) * ratio - relY);
     },
-    { passive: false },
+    signal ? { passive: false, signal } : { passive: false },
   );
 
   return {
@@ -1408,12 +1410,20 @@ function renderVolumeInfoPanel(
   tbody.appendChild(totTr);
   table.appendChild(tbody);
 
-  const note = document.createElement('p');
-  note.className = 'pv-hint pv-mt-md';
-  note.textContent =
-    'Volymerna visar största möjliga byggrätt enligt planbestämmelserna (byggnadsarea, höjd och takform). Illustration – ej juridiskt bindande. Volym är ungefärlig.';
-
-  sec.append(h, desc, legTitle, legList, figTitle, table, note);
+  if (figs.length === 0) {
+    const emptyNote = document.createElement('p');
+    emptyNote.className = 'pv-hint pv-mt-sm';
+    emptyNote.setAttribute('data-testid', 'volume-empty-hint');
+    emptyNote.textContent =
+      'Inga 3D-volymer ännu. Rita ett användningsområde (t.ex. B) med höjd- eller våningsbestämmelse i Rita plan.';
+    sec.append(h, desc, legTitle, legList, figTitle, table, emptyNote);
+  } else {
+    const note = document.createElement('p');
+    note.className = 'pv-hint pv-mt-md';
+    note.textContent =
+      'Volymerna visar största möjliga byggrätt enligt planbestämmelserna (byggnadsarea, höjd och takform). Illustration – ej juridiskt bindande. Volym är ungefärlig.';
+    sec.append(h, desc, legTitle, legList, figTitle, table, note);
+  }
   panelEl.replaceChildren(sec);
 }
 
@@ -1504,11 +1514,37 @@ function sanitizeFileSlug(raw: string): string {
 
 const DEFAULT_SUN_HOURS_DATE = '2027-06-21';
 
-let lastSolstudieViewState: {
-  planDoc: GpkgDocument | null;
-  mode: SolstudieMode;
-  sunHoursDate: string;
-} | null = null;
+function computePlanGeometryFingerprint(
+  project: PlanProject,
+  gkItems: readonly GrundkartaLayerRenderItem[],
+): string {
+  const summarizeLayer = (feats: readonly { geometry: unknown; properties: Record<string, unknown> }[]): string => {
+    const raw = feats.length;
+    if (raw === 0) return '0';
+    let propHash = '';
+    for (let i = 0; i < Math.min(raw, 24); i++) {
+      const p = feats[i].properties;
+      propHash += `${String(p.primar_beteckning ?? p.beteckning ?? '')}:${String(p.symbol_typ ?? '')}:${String(p.hojd_m ?? p.h_max ?? p.vaningsantal ?? p.extrusion_m ?? '')};`;
+    }
+    return `${raw}:${propHash}`;
+  };
+  const rawBounds = computePlanRawBounds(project.layers);
+  const boundsSig = rawBounds
+    ? rawBounds.map((v) => (Number.isFinite(v) ? v.toFixed(2) : 'x')).join(',')
+    : 'none';
+  const gkSig = gkItems
+    .filter((g) => g.visible && g.opacity > 0)
+    .map((g) => `${g.tableName}:${g.sourceDxfLayer ?? ''}:${g.opacity.toFixed(2)}:${g.features.length}`)
+    .join(',');
+  return [
+    boundsSig,
+    summarizeLayer(project.layers.planomrade),
+    summarizeLayer(project.layers.anvandningsomrade),
+    summarizeLayer(project.layers.egenskapsomrade),
+    summarizeLayer(project.layers.byggratt_3d),
+    gkSig,
+  ].join('#');
+}
 
 export function renderStep4Blad(
   railEl: HTMLElement,
@@ -1518,20 +1554,8 @@ export function renderStep4Blad(
   callbacks: Step4Callbacks,
 ): () => void {
   let activeTab: Step4TabId = state.activeTab ?? 'plankarta';
-  const samePlanDoc =
-    lastSolstudieViewState !== null && lastSolstudieViewState.planDoc === state.planDoc;
-  let currentSolMode: SolstudieMode =
-    state.solstudieMode ?? (samePlanDoc && lastSolstudieViewState ? lastSolstudieViewState.mode : 'matrix');
-  let currentSunHoursDate: string =
-    state.solstudieSunHoursDate ??
-    (samePlanDoc && lastSolstudieViewState
-      ? lastSolstudieViewState.sunHoursDate
-      : DEFAULT_SUN_HOURS_DATE);
-  lastSolstudieViewState = {
-    planDoc: state.planDoc,
-    mode: currentSolMode,
-    sunHoursDate: currentSunHoursDate,
-  };
+  let currentSolMode: SolstudieMode = state.solstudieMode ?? 'matrix';
+  let currentSunHoursDate: string = state.solstudieSunHoursDate ?? DEFAULT_SUN_HOURS_DATE;
   let currentConfig = state.sheetConfig;
   let currentDisplay = state.displayOptions;
   let currentStudio: IllustrationStudioDocument = state.illustrationStudio
@@ -1601,6 +1625,10 @@ export function renderStep4Blad(
   let panelCollapseObserver: MutationObserver | null = null;
 
   const bindCardClearance = (card: HTMLElement, onPanelToggled?: () => void): void => {
+    if (panelCollapseObserver) {
+      panelCollapseObserver.disconnect();
+      panelCollapseObserver = null;
+    }
     const workspaceEl = stageEl.parentElement;
     const apply = (): void => {
       const collapsed = workspaceEl?.classList.contains('is-panel-collapsed') ?? false;
@@ -1611,6 +1639,7 @@ export function renderStep4Blad(
     apply();
     if (workspaceEl) {
       panelCollapseObserver = new MutationObserver(() => {
+        if (disposed) return;
         apply();
         onPanelToggled?.();
       });
@@ -1625,7 +1654,40 @@ export function renderStep4Blad(
     loaded: boolean;
   } | null = null;
 
+  const isSectionLineFinite = (l: SectionLineDef): boolean =>
+    Number.isFinite(l.a[0]) &&
+    Number.isFinite(l.a[1]) &&
+    Number.isFinite(l.b[0]) &&
+    Number.isFinite(l.b[1]);
+
+  const isSectionLineNearBounds = (
+    l: SectionLineDef,
+    bounds: readonly [number, number, number, number],
+  ): boolean => {
+    const span = Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]);
+    const pad = Math.max(2000, span * 10);
+    const minX = Math.min(l.a[0], l.b[0]);
+    const maxX = Math.max(l.a[0], l.b[0]);
+    const minY = Math.min(l.a[1], l.b[1]);
+    const maxY = Math.max(l.a[1], l.b[1]);
+    return (
+      maxX >= bounds[0] - pad &&
+      minX <= bounds[2] + pad &&
+      maxY >= bounds[1] - pad &&
+      minY <= bounds[3] + pad
+    );
+  };
+
   const resolveSectionLinesForProject = (project: PlanProject): SectionLineDef[] => {
+    currentSectionLines = currentSectionLines.filter(isSectionLineFinite);
+    const rawBounds = computePlanRawBounds(project.layers);
+    if (
+      rawBounds &&
+      currentSectionLines.length > 0 &&
+      !currentSectionLines.some((l) => isSectionLineNearBounds(l, rawBounds))
+    ) {
+      currentSectionLines = [];
+    }
     if (currentSectionLines.length === 0) {
       const def = computeDefaultSectionLine(project);
       currentSectionLines = [def];
@@ -1647,11 +1709,9 @@ export function renderStep4Blad(
     const sig = [
       currentConfig.profileId,
       currentVolStyle,
-      project.layers.anvandningsomrade.length,
-      project.layers.egenskapsomrade.length,
-      project.layers.byggratt_3d.length,
-      gkItems.filter((g) => g.visible).length,
+      currentCamPreset,
       state.planFileName ?? '',
+      computePlanGeometryFingerprint(project, gkItems),
     ].join('|');
 
     if (cached3dInset && cached3dInset.signature === sig) {
@@ -1729,6 +1789,84 @@ export function renderStep4Blad(
       physicalModelHandle.dispose();
       physicalModelHandle = null;
     }
+    cached3dInset = null;
+  };
+
+  const navigateToStep = (step: 1 | 2 | 3): void => {
+    if (callbacks.onNavigateStep) {
+      callbacks.onNavigateStep(step);
+      return;
+    }
+    const navBtn = document.querySelector<HTMLButtonElement>(
+      `nav[aria-label="Arbetssteg"] button[data-step="${step}"]`,
+    );
+    navBtn?.click();
+  };
+
+  const buildEmptyGuidanceBanner = (
+    project: PlanProject,
+    tab: Step4TabId,
+  ): HTMLElement | null => {
+    const hasPlanomrade = project.layers.planomrade.length > 0;
+    const hasAnvandning = project.layers.anvandningsomrade.length > 0;
+    const hasEgenskap = project.layers.egenskapsomrade.length > 0;
+    const hasByggratt = project.layers.byggratt_3d.length > 0;
+    const hasGrundkarta = state.grundkartaDoc !== null;
+
+    let msg: string | null = null;
+    let showUnderlag = !hasGrundkarta || !state.planDoc;
+    const showRita = true;
+
+    if (!state.planDoc) {
+      msg = I18N_SV.step4.noProjectWarning;
+      showUnderlag = true;
+    } else if (!hasPlanomrade && !hasAnvandning && !hasEgenskap) {
+      msg = hasGrundkarta
+        ? 'Planen saknar ännu planområde och ritade kvarter. Gå till Rita plan för att rita ytor och lägga på bestämmelser.'
+        : 'Planen är tom och saknar både grundkarta och ritade kvarter. Börja i Underlag eller rita direkt i Rita plan.';
+    } else if (
+      !hasAnvandning &&
+      !hasByggratt &&
+      (tab === 'volymstudie' || tab === 'solstudie' || tab === 'sektioner' || tab === 'fysisk_modell')
+    ) {
+      msg =
+        'Inga kvarter/användningsområden ritade ännu — volymer, skuggor och byggnader visas först när du ritat ytor i Rita plan.';
+    }
+
+    if (!msg) return null;
+
+    const banner = document.createElement('div');
+    banner.className = 'pv-banner pv-banner-ok pv-blad-empty-banner';
+    banner.setAttribute('data-testid', 'step4-empty-guidance');
+
+    const textSpan = document.createElement('span');
+    textSpan.textContent = msg;
+    banner.appendChild(textSpan);
+
+    const actions = document.createElement('div');
+    actions.className = 'pv-blad-empty-actions';
+
+    if (showUnderlag) {
+      const underlagBtn = document.createElement('button');
+      underlagBtn.type = 'button';
+      underlagBtn.className = 'pv-btn pv-btn-sm';
+      underlagBtn.setAttribute('data-testid', 'step4-goto-underlag-btn');
+      underlagBtn.textContent = 'Öppna Underlag';
+      underlagBtn.addEventListener('click', () => navigateToStep(1));
+      actions.appendChild(underlagBtn);
+    }
+    if (showRita) {
+      const ritaBtn = document.createElement('button');
+      ritaBtn.type = 'button';
+      ritaBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
+      ritaBtn.setAttribute('data-testid', 'step4-goto-rita-btn');
+      ritaBtn.textContent = 'Gå till Rita plan';
+      ritaBtn.addEventListener('click', () => navigateToStep(3));
+      actions.appendChild(ritaBtn);
+    }
+
+    banner.appendChild(actions);
+    return banner;
   };
 
   const renderActiveTab = (): void => {
@@ -1752,18 +1890,15 @@ export function renderStep4Blad(
       banner.textContent = state.feedback.message;
       stageNodes.push(banner);
     }
-    if (!state.planDoc) {
-      const warn = document.createElement('div');
-      warn.className = 'pv-banner pv-banner-ok';
-      warn.textContent = I18N_SV.step4.noProjectWarning;
-      stageNodes.push(warn);
-    }
     stageNodes.push(tabStrip);
+    const guidanceBanner = buildEmptyGuidanceBanner(project, activeTab);
 
     // -----------------------------------------------------------------
     // Tab 1: Plankarta
     // -----------------------------------------------------------------
     if (activeTab === 'plankarta') {
+      subViewAbort = new AbortController();
+      const { signal } = subViewAbort;
       const previewCanvas = document.createElement('canvas');
       previewCanvas.className = 'pv-sheet-canvas';
       previewCanvas.setAttribute('data-testid', 'sheet-preview-canvas');
@@ -1775,7 +1910,7 @@ export function renderStep4Blad(
       const viewport = document.createElement('div');
       viewport.className = 'pv-sheet-viewport';
       viewport.appendChild(previewCanvas);
-      const previewZoomCtl = attachSheetPreviewZoom(viewport, previewCanvas);
+      const previewZoomCtl = attachSheetPreviewZoom(viewport, previewCanvas, signal);
 
       const buildPlankartaExtras = (
         latestProject: PlanProject,
@@ -1919,7 +2054,11 @@ export function renderStep4Blad(
       attrib.className = 'pv-attrib';
       attrib.textContent = I18N_SV.step4.catalogAttribution;
 
-      card.append(toolbar, viewport, attrib);
+      if (guidanceBanner) {
+        card.append(toolbar, guidanceBanner, viewport, attrib);
+      } else {
+        card.append(toolbar, viewport, attrib);
+      }
       stageNodes.push(card);
       stageEl.replaceChildren(...stageNodes);
 
@@ -1952,6 +2091,7 @@ export function renderStep4Blad(
 
       rafId = requestAnimationFrame(() => {
         rafId = null;
+        if (disposed || activeTab !== 'plankarta') return;
         redrawPreview();
       });
       return;
@@ -1976,7 +2116,7 @@ export function renderStep4Blad(
       const viewport = document.createElement('div');
       viewport.className = 'pv-sheet-viewport pv-ill-viewport';
       viewport.appendChild(canvasWrap);
-      const illZoomCtl = attachSheetPreviewZoom(viewport, illCanvas);
+      const illZoomCtl = attachSheetPreviewZoom(viewport, illCanvas, signal);
 
       let draftPoints: Coord2D[] = [];
       let hoverWorld: Coord2D | null = null;
@@ -2034,6 +2174,7 @@ export function renderStep4Blad(
           inlineTextBoxEl = null;
         }
       };
+      signal.addEventListener('abort', closeInlineTextBox);
 
       const syncToolbarUi = (): void => {
         styleSel.value = currentStudio.studioStyleId;
@@ -2678,7 +2819,9 @@ export function renderStep4Blad(
       autoPopulateBtn.type = 'button';
       autoPopulateBtn.className = 'pv-btn pv-btn-sm';
       autoPopulateBtn.setAttribute('data-testid', 'ill-autopopulate-btn');
-      autoPopulateBtn.append(makeIcon(Sparkles), document.createTextNode(sv.autopopulateBtn));
+      autoPopulateBtn.setAttribute('aria-label', sv.autopopulateBtn);
+      setElementTooltip(autoPopulateBtn, { title: sv.autopopulateBtn, side: 'bottom' });
+      autoPopulateBtn.append(makeIcon(Sparkles), document.createTextNode('Auto-grönska'));
       autoPopulateBtn.addEventListener('click', () => {
         const latest = buildPlanProjectForSheet(state.planDoc);
         const added = autoPopulateStudioGreenery(latest.project.layers, currentStudio.trees);
@@ -2702,7 +2845,9 @@ export function renderStep4Blad(
       clearStudioBtn.type = 'button';
       clearStudioBtn.className = 'pv-btn pv-btn-sm';
       clearStudioBtn.setAttribute('data-testid', 'ill-clear-studio-btn');
-      clearStudioBtn.append(makeIcon(Eraser), document.createTextNode(sv.clearStudioBtn));
+      clearStudioBtn.setAttribute('aria-label', sv.clearStudioBtn);
+      setElementTooltip(clearStudioBtn, { title: sv.clearStudioBtn, side: 'bottom' });
+      clearStudioBtn.append(makeIcon(Eraser), document.createTextNode('Rensa tillägg'));
       clearStudioBtn.addEventListener('click', () => {
         selectedIllItem = null;
         draftPoints = [];
@@ -2792,7 +2937,9 @@ export function renderStep4Blad(
       saveJsonBtn.type = 'button';
       saveJsonBtn.className = 'pv-btn pv-btn-sm';
       saveJsonBtn.setAttribute('data-testid', 'save-illustration-json-btn');
-      saveJsonBtn.append(makeIcon(Save), document.createTextNode(sv.saveJsonBtn));
+      saveJsonBtn.setAttribute('aria-label', sv.saveJsonBtn);
+      setElementTooltip(saveJsonBtn, { title: sv.saveJsonBtn, side: 'bottom' });
+      saveJsonBtn.append(makeIcon(Save), document.createTextNode('Spara .json'));
       saveJsonBtn.addEventListener('click', async () => {
         const json = serializeStudioDocument(currentStudio);
         const fname = `${baseName}_illustration.json`;
@@ -2804,7 +2951,9 @@ export function renderStep4Blad(
       loadJsonBtn.type = 'button';
       loadJsonBtn.className = 'pv-btn pv-btn-sm';
       loadJsonBtn.setAttribute('data-testid', 'load-illustration-json-btn');
-      loadJsonBtn.append(makeIcon(FolderOpen), document.createTextNode(sv.loadJsonBtn));
+      loadJsonBtn.setAttribute('aria-label', sv.loadJsonBtn);
+      setElementTooltip(loadJsonBtn, { title: sv.loadJsonBtn, side: 'bottom' });
+      loadJsonBtn.append(makeIcon(FolderOpen), document.createTextNode('Öppna .json'));
       loadJsonBtn.addEventListener('click', async () => {
         const opened = await openBinaryFile(['.json'], 'Illustrationsplan (.json)');
         if (!opened) return;
@@ -2848,7 +2997,11 @@ export function renderStep4Blad(
       attrib.className = 'pv-attrib';
       attrib.textContent = `${NON_BINDING_BANNER} · ${I18N_SV.step4.catalogAttribution}`;
 
-      card.append(toolbar, viewport, statusHintEl, attrib);
+      if (guidanceBanner) {
+        card.append(toolbar, guidanceBanner, viewport, statusHintEl, attrib);
+      } else {
+        card.append(toolbar, viewport, statusHintEl, attrib);
+      }
       stageNodes.push(card);
       stageEl.replaceChildren(...stageNodes);
       syncPanel();
@@ -2867,6 +3020,7 @@ export function renderStep4Blad(
 
       rafId = requestAnimationFrame(() => {
         rafId = null;
+        if (disposed || activeTab !== 'illustrationsplan') return;
         redrawIllustration(true);
       });
       return;
@@ -3026,7 +3180,11 @@ export function renderStep4Blad(
       viewport3dWrap.style.padding = '12px 16px 4px';
       viewport3dWrap.appendChild(viewport3d);
 
-      card.append(toolbar, viewport3dWrap, attrib);
+      if (guidanceBanner) {
+        card.append(toolbar, guidanceBanner, viewport3dWrap, attrib);
+      } else {
+        card.append(toolbar, viewport3dWrap, attrib);
+      }
       stageNodes.push(card);
       stageEl.replaceChildren(...stageNodes);
 
@@ -3037,19 +3195,24 @@ export function renderStep4Blad(
         currentVolStyle = styleSel.value;
         callbacks.onVolumeStyleChanged?.(currentVolStyle);
         volController?.setStyle(currentVolStyle);
-        renderVolumeInfoPanel(panelEl, project, currentVolStyle, currentConfig.profileId);
+        const latestProj = buildPlanProjectForSheet(state.planDoc).project;
+        renderVolumeInfoPanel(panelEl, latestProj, currentVolStyle, currentConfig.profileId);
       });
 
       rafId = requestAnimationFrame(() => {
         rafId = null;
+        if (disposed || activeTab !== 'volymstudie') return;
+        const latestProj = buildPlanProjectForSheet(state.planDoc).project;
         volController = mountVolumeScene(viewport3d, {
-          planLayers: project.layers,
+          planLayers: latestProj.layers,
           grundkartaLayers: gkItems,
           profileId: currentConfig.profileId,
           styleId: currentVolStyle,
         });
         volController.setCameraPreset(currentCamPreset);
-        resizeHandler = () => volController?.resize();
+        resizeHandler = () => {
+          if (!disposed && activeTab === 'volymstudie') volController?.resize();
+        };
         window.addEventListener('resize', resizeHandler);
       });
       return;
@@ -3059,6 +3222,8 @@ export function renderStep4Blad(
     // Tab 4: Solstudie (F6S: Skuggmatris + Soltimmeskarta >= 5 h)
     // -----------------------------------------------------------------
     if (activeTab === 'solstudie') {
+      subViewAbort = new AbortController();
+      const { signal } = subViewAbort;
       const solCanvas = document.createElement('canvas');
       solCanvas.className = 'pv-sheet-canvas';
       solCanvas.setAttribute('data-testid', 'solstudie-preview-canvas');
@@ -3135,7 +3300,7 @@ export function renderStep4Blad(
       const viewport = document.createElement('div');
       viewport.className = 'pv-sheet-viewport';
       viewport.appendChild(solCanvas);
-      const solZoomCtl = attachSheetPreviewZoom(viewport, solCanvas);
+      const solZoomCtl = attachSheetPreviewZoom(viewport, solCanvas, signal);
 
       const kpisGrid = document.createElement('div');
       kpisGrid.className = 'pv-kpi-grid';
@@ -3341,11 +3506,6 @@ export function renderStep4Blad(
       const setSolMode = (nextMode: SolstudieMode): void => {
         if (currentSolMode === nextMode) return;
         currentSolMode = nextMode;
-        lastSolstudieViewState = {
-          planDoc: state.planDoc,
-          mode: currentSolMode,
-          sunHoursDate: currentSunHoursDate,
-        };
         callbacks.onSolstudieModeChanged?.(nextMode);
         syncModeUi();
         redrawSolstudie();
@@ -3374,7 +3534,11 @@ export function renderStep4Blad(
       attrib.setAttribute('data-testid', 'solstudie-footer-attrib');
       attrib.textContent = `SOLSTUDIE \u2014 EJ JURIDISKT BINDANDE \u00b7 ${I18N_SV.step4.catalogAttribution}`;
 
-      card.append(toolbar, viewport, attrib);
+      if (guidanceBanner) {
+        card.append(toolbar, guidanceBanner, viewport, attrib);
+      } else {
+        card.append(toolbar, viewport, attrib);
+      }
       stageNodes.push(card);
       stageEl.replaceChildren(...stageNodes);
 
@@ -3527,11 +3691,6 @@ export function renderStep4Blad(
       }
       sunDateSel.addEventListener('change', () => {
         currentSunHoursDate = sunDateSel.value;
-        lastSolstudieViewState = {
-          planDoc: state.planDoc,
-          mode: currentSolMode,
-          sunHoursDate: currentSunHoursDate,
-        };
         callbacks.onSolstudieSunHoursDateChanged?.(currentSunHoursDate);
         redrawSolstudie();
       });
@@ -3605,6 +3764,12 @@ export function renderStep4Blad(
           row.append(nameSpan, demLbl);
           bldgList.appendChild(row);
         }
+        if (existingSpecs.length > 40) {
+          const more = document.createElement('p');
+          more.className = 'pv-hint';
+          more.textContent = `Visar de 40 första av ${existingSpecs.length} befintliga byggnader.`;
+          bldgList.appendChild(more);
+        }
       }
 
       panelSec.append(
@@ -3621,6 +3786,7 @@ export function renderStep4Blad(
 
       rafId = requestAnimationFrame(() => {
         rafId = null;
+        if (disposed || activeTab !== 'solstudie') return;
         redrawSolstudie();
       });
       return;
@@ -3635,6 +3801,7 @@ export function renderStep4Blad(
         railEl,
         panelEl,
         stageNodesPrefix: stageNodes,
+        emptyGuidanceBanner: guidanceBanner,
         project,
         metadata,
         gkItems,
@@ -3692,7 +3859,7 @@ export function renderStep4Blad(
     const viewport = document.createElement('div');
     viewport.className = 'pv-sheet-viewport';
     viewport.appendChild(secCanvas);
-    const secZoomCtl = attachSheetPreviewZoom(viewport, secCanvas);
+    const secZoomCtl = attachSheetPreviewZoom(viewport, secCanvas, signal);
 
     const metaEl = document.createElement('span');
     metaEl.className = 'pv-sheet-meta';
@@ -3721,36 +3888,44 @@ export function renderStep4Blad(
     };
 
     const redrawSection = (): void => {
-      const { project: proj, line, profile } = computeActiveProfile();
-      const mode: SectionMode = line.mode ?? 'combined';
-      const vScale = line.verticalScale ?? 1;
-      const pageFmt = currentConfig.pageFormat === 'A4' ? 'A4' : 'A3';
-      const orient = 'landscape' as const;
-      const cssPxPerMm = 2.0;
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      try {
+        const { project: proj, line, profile } = computeActiveProfile();
+        const mode: SectionMode = line.mode ?? 'combined';
+        const vScale = line.verticalScale ?? 1;
+        const pageFmt = currentConfig.pageFormat === 'A4' ? 'A4' : 'A3';
+        const orient = 'landscape' as const;
+        const cssPxPerMm = 2.0;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
 
-      renderSectionCanvas(secCanvas, profile, {
-        mode,
-        verticalScale: vScale,
-        project: proj,
-        pageFormat: pageFmt,
-        orientation: orient,
-        profileId: currentConfig.profileId,
-        pxPerMm: cssPxPerMm * dpr,
-        showGrid: true,
-        showDimensions: true,
-        showLegend: true,
-        showKeymap: true,
-      });
-      secZoomCtl.setBaseSize(
-        Math.round(secCanvas.width / dpr),
-        Math.round(secCanvas.height / dpr),
-      );
-      secCanvas.dataset.sectionLabel = line.label;
-      secCanvas.dataset.sectionMode = mode;
-      secCanvas.dataset.sectionVscale = String(vScale);
-      secCanvas.dataset.sectionFlip = String(Boolean(line.flip));
-      metaEl.textContent = `${line.label} · ${formatera(profile.lengthM, 1)} m · V-skala ${formatera(vScale, 1)}×`;
+        renderSectionCanvas(secCanvas, profile, {
+          mode,
+          verticalScale: vScale,
+          project: proj,
+          pageFormat: pageFmt,
+          orientation: orient,
+          profileId: currentConfig.profileId,
+          pxPerMm: cssPxPerMm * dpr,
+          showGrid: true,
+          showDimensions: true,
+          showLegend: true,
+          showKeymap: true,
+        });
+        secZoomCtl.setBaseSize(
+          Math.round(secCanvas.width / dpr),
+          Math.round(secCanvas.height / dpr),
+        );
+        secCanvas.dataset.sectionLabel = line.label;
+        secCanvas.dataset.sectionMode = mode;
+        secCanvas.dataset.sectionVscale = String(vScale);
+        secCanvas.dataset.sectionFlip = String(Boolean(line.flip));
+        metaEl.textContent = `${line.label} · ${formatera(profile.lengthM, 1)} m · V-skala ${formatera(vScale, 1)}×`;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        callbacks.onFeedback({
+          kind: 'err',
+          message: `Kunde inte rendera sektion: ${msg}`,
+        });
+      }
     };
 
     const secSelect = document.createElement('select');
@@ -3962,7 +4137,11 @@ export function renderStep4Blad(
     attrib.className = 'pv-attrib';
     attrib.textContent = `SEKTION \u2014 EJ JURIDISKT BINDANDE \u00b7 ${I18N_SV.step4.catalogAttribution}`;
 
-    card.append(toolbar, viewport, attrib);
+    if (guidanceBanner) {
+      card.append(toolbar, guidanceBanner, viewport, attrib);
+    } else {
+      card.append(toolbar, viewport, attrib);
+    }
     stageNodes.push(card);
     stageEl.replaceChildren(...stageNodes);
 
@@ -4431,7 +4610,7 @@ export function renderStep4Blad(
     renderPanelSectionList();
 
     resizeHandler = () => {
-      if (activeTab === 'sektioner') {
+      if (!disposed && activeTab === 'sektioner') {
         redrawKeymap();
       }
     };
@@ -4439,6 +4618,7 @@ export function renderStep4Blad(
 
     rafId = requestAnimationFrame(() => {
       rafId = null;
+      if (disposed || activeTab !== 'sektioner') return;
       void lastProfile;
       redrawSection();
       redrawKeymap();

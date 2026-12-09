@@ -1016,8 +1016,16 @@ export function renderStep2Rita(
   let lastMagicFailGaps: ReadonlyArray<{ distanceM: number }> = [];
   let closeToolWheel: (() => void) | null = null;
 
+  const hideActiveHoverTooltip = (): void => {
+    const tip = document.querySelector<HTMLElement>('[data-testid="ui-hover-tooltip"]');
+    if (tip && !tip.hidden) {
+      tip.hidden = true;
+    }
+  };
+
   // 1. Left Tool Rail
   const rebuildRail = (): void => {
+    hideActiveHoverTooltip();
     const activeTool = controller.getTool();
     renderToolRail(railEl, activeTool, (tool) => {
       controller.setTool(tool);
@@ -1454,6 +1462,9 @@ export function renderStep2Rita(
         ? controller.graph.getEdgeLineProvisions(selEdge.id)
         : [];
 
+    const edgeStackSig = stackedEdgeProvs
+      .map((pr) => `${String(pr['beteckning'] ?? '')}:${String(pr['symbol_typ'] ?? '')}:${String(pr['katalog_uuid'] ?? '')}`)
+      .join('|');
     const showStandaloneTarget =
       !controller.getActiveLegendMeta() &&
       (tool === 'magic_fill' || tool === 'rect_3click' || tool === 'fill_over');
@@ -1469,7 +1480,7 @@ export function renderStep2Rita(
               : tool === 'illustration_text' || (tool === 'select' && isSelectedIllText)
                 ? `ill_text:${tool}:${selPoint?.id ?? 'default'}:${selPoint ? String(selPoint.properties['label'] ?? '') : controller.getIllustrationTextConfig().text}:${selPoint ? String(selPoint.properties['font_size_pt'] ?? '') : controller.getIllustrationTextConfig().fontSizePt}:${selPoint ? String(selPoint.properties['rotation_deg'] ?? '') : controller.getIllustrationTextConfig().rotationDeg}`
                 : tool === 'select' && stackedEdgeProvs.length > 0 && selEdge
-                  ? `edge_stack:${selEdge.id}:${stackedEdgeProvs.length}`
+                  ? `edge_stack:${selEdge.id}:${stackedEdgeProvs.length}:${edgeStackSig}`
                   : showStandaloneTarget
                     ? `target:${tool}`
                     : tool;
@@ -1962,15 +1973,13 @@ export function renderStep2Rita(
   const cancelDraftBtn = document.createElement('button');
   cancelDraftBtn.type = 'button';
   cancelDraftBtn.className = 'pv-btn pv-btn-sm';
+  cancelDraftBtn.setAttribute('data-testid', 'cad-cancel-draft-btn');
   cancelDraftBtn.append(makeIcon(X), document.createTextNode('Avbryt (Esc)'));
   cancelDraftBtn.addEventListener('click', () => {
-    if (controller.getDraftState().draftPoints.length > 0) {
-      controller.cancel();
-    } else if (controller.getActiveLegendMeta()) {
-      controller.clearActiveLegend();
-    } else {
-      controller.cancel();
-    }
+    hideActiveHoverTooltip();
+    closeOsnapPopover();
+    closeInlineTextInput();
+    controller.handleKey({ key: 'Escape' });
   });
 
   const bridgeGapsBtn = document.createElement('button');
@@ -2094,6 +2103,15 @@ export function renderStep2Rita(
   });
   offsetRoleSel.addEventListener('keydown', (ev) => {
     ev.stopPropagation();
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      controller.cancelSelectionOffset();
+      offsetRoleSel.blur();
+    } else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      commitOffsetFromBar();
+      offsetRoleSel.blur();
+    }
   });
 
   const offsetApplyBtn = document.createElement('button');
@@ -2545,6 +2563,9 @@ export function renderStep2Rita(
   let settingFocusSelection = false;
   let extraLegendItems: PlanLegendItem[] = [];
   let layerPanelImportRole: BoundaryRole = 'egenskapsgrans';
+  let inspectorUseLegendId = '';
+  let inspectorEgLegendId = '';
+  let inspectorEdgeLegendId = '';
   const planLayerVis: PlanLayerVisibility = createDefaultPlanLayerVisibility();
 
   const initialBounds = controller.getActiveVerticalBounds();
@@ -2573,6 +2594,7 @@ export function renderStep2Rita(
   };
 
   const syncActiveLegendBanner = (): void => {
+    hideActiveHoverTooltip();
     const activeMeta = controller.getActiveLegendMeta();
     const item = activeMeta
       ? (getAllLegendItems().find((i) => i.id === activeMeta.id) ?? findActiveLegendItem())
@@ -2939,7 +2961,387 @@ export function renderStep2Rita(
     unbound_boundaries: collectUnboundBoundaryEdges(controller).length,
   });
 
+  const renderSelectedObjectInspectorCard = (
+    container: HTMLElement,
+    curSelection: CadSelection | null,
+  ): void => {
+    if (!curSelection) return;
+    const legendItems = getAllLegendItems();
+    const useLegendItems = legendItems.filter((i) => i.targetLayer === 'anvandningsomrade');
+    const egLegendItems = legendItems.filter((i) => i.targetLayer === 'egenskapsomrade');
+    const edgeLegendItems = legendItems.filter((i) => i.targetLayer === 'egenskapslinje');
+
+    if (curSelection.kind === 'face') {
+      const face = controller.graph.faces.get(curSelection.id);
+      if (!face) return;
+
+      const card = document.createElement('section');
+      card.className = 'pv-card';
+      card.setAttribute('data-testid', 'rita-selected-provisions-card');
+
+      const title = document.createElement('h3');
+      title.className = 'pv-card-title';
+      title.textContent = 'Bestämmelser på markerad yta';
+      card.appendChild(title);
+
+      const stacked = getOverlappingFacesForFace(controller.graph, face.id);
+      const ordered = [...stacked].sort((a, b) => {
+        if (a.layer !== b.layer) {
+          return a.layer === 'anvandningsomrade' ? -1 : 1;
+        }
+        const la = a.beteckning || formatSymbolTypLabelSv(a.symbolTyp) || '';
+        const lb = b.beteckning || formatSymbolTypLabelSv(b.symbolTyp) || '';
+        return la.localeCompare(lb, 'sv');
+      });
+
+      const listEl = document.createElement('ul');
+      listEl.className = 'pv-stacked-list';
+      listEl.setAttribute('data-testid', 'rita-inspector-provisions-list');
+
+      const catalog = BoverketCatalog.load();
+      let rmFaceIdx = 0;
+
+      for (const sf of ordered) {
+        const fullFace = controller.graph.faces.get(sf.id);
+        if (!fullFace) continue;
+
+        if (sf.layer === 'anvandningsomrade') {
+          const primBet = String(fullFace.properties['primar_beteckning'] ?? '').trim();
+          const secBet = String(fullFace.properties['sekundar_anvandning'] ?? '').trim();
+          const secUuid = String(fullFace.properties['sekundar_katalog_uuid'] ?? '').trim();
+          const primLabel = primBet || sf.beteckning || 'Användning';
+          const minZ = fullFace.properties['vertikal_avgransning_min'];
+          const maxZ = fullFace.properties['vertikal_avgransning_max'];
+          const hasZ =
+            (minZ !== null && minZ !== undefined && String(minZ).trim() !== '') ||
+            (maxZ !== null && maxZ !== undefined && String(maxZ).trim() !== '');
+          const zSpan = hasZ ? ` [${minZ ?? '…'}–${maxZ ?? '…'} m]` : '';
+
+          const li = document.createElement('li');
+          li.className =
+            sf.id === face.id ? 'pv-stacked-item is-current' : 'pv-stacked-item';
+          const selBtn = document.createElement('button');
+          selBtn.type = 'button';
+          selBtn.className = 'pv-stacked-select-btn';
+          selBtn.textContent = sf.formulering
+            ? `${primLabel} — ${sf.formulering}${zSpan}`
+            : `${primLabel}${zSpan}`;
+          selBtn.addEventListener('click', () => {
+            controller.setSelection({ kind: 'face', id: sf.id });
+          });
+
+          const rmBtn = document.createElement('button');
+          rmBtn.type = 'button';
+          rmBtn.className = 'pv-btn pv-btn-sm';
+          rmBtn.setAttribute('data-testid', `rita-inspector-rm-face-${rmFaceIdx}`);
+          rmFaceIdx += 1;
+          rmBtn.textContent = '×';
+          rmBtn.title = `Ta bort ${primLabel} från ytan (behåller gränslinjer)`;
+          rmBtn.addEventListener('click', () => {
+            controller.removeFaceProvision(sf.id);
+          });
+          li.append(selBtn, rmBtn);
+          listEl.appendChild(li);
+
+          if (secBet) {
+            const secEntry = secUuid ? catalog.getByUuid(secUuid) : null;
+            const secMatch = legendItems.find(
+              (liItem) =>
+                liItem.targetLayer === 'anvandningsomrade' &&
+                ((secUuid && liItem.katalogUuid === secUuid) || liItem.beteckning === secBet),
+            );
+            const secForm =
+              secMatch?.formulering || secEntry?.bestammelseformulering || 'Sekundär användning';
+            const secLi = document.createElement('li');
+            secLi.className =
+              sf.id === face.id ? 'pv-stacked-item is-current' : 'pv-stacked-item';
+            const secLbl = document.createElement('button');
+            secLbl.type = 'button';
+            secLbl.className = 'pv-stacked-select-btn';
+            secLbl.textContent = `+ ${secBet} — ${secForm} (delad användning)`;
+            secLbl.addEventListener('click', () => {
+              controller.setSelection({ kind: 'face', id: sf.id });
+            });
+            const rmSecBtn = document.createElement('button');
+            rmSecBtn.type = 'button';
+            rmSecBtn.className = 'pv-btn pv-btn-sm';
+            rmSecBtn.setAttribute('data-testid', 'rita-inspector-rm-secondary-use');
+            rmSecBtn.textContent = '×';
+            rmSecBtn.title = `Ta bort sekundär användning ${secBet} (behåller ${primLabel})`;
+            rmSecBtn.addEventListener('click', () => {
+              controller.removeSecondaryUseFromFace(sf.id);
+            });
+            secLi.append(secLbl, rmSecBtn);
+            listEl.appendChild(secLi);
+          }
+        } else {
+          const symLabel = formatSymbolTypLabelSv(sf.symbolTyp);
+          const tag = sf.beteckning || symLabel || 'Egenskap';
+          const secBoundary = Number(fullFace.properties['sekundar_grans'] ?? 0) === 1 ? ' (+)' : '';
+          const li = document.createElement('li');
+          li.className =
+            sf.id === face.id ? 'pv-stacked-item is-current' : 'pv-stacked-item';
+          const selBtn = document.createElement('button');
+          selBtn.type = 'button';
+          selBtn.className = 'pv-stacked-select-btn';
+          selBtn.textContent = sf.formulering
+            ? `${tag}${secBoundary} — ${sf.formulering}`
+            : `${tag}${secBoundary}`;
+          selBtn.addEventListener('click', () => {
+            controller.setSelection({ kind: 'face', id: sf.id });
+          });
+
+          const rmBtn = document.createElement('button');
+          rmBtn.type = 'button';
+          rmBtn.className = 'pv-btn pv-btn-sm';
+          rmBtn.setAttribute('data-testid', `rita-inspector-rm-face-${rmFaceIdx}`);
+          rmFaceIdx += 1;
+          rmBtn.textContent = '×';
+          rmBtn.title = `Ta bort ${tag} från ytan (behåller gränslinjer)`;
+          rmBtn.addEventListener('click', () => {
+            controller.removeFaceProvision(sf.id);
+          });
+          li.append(selBtn, rmBtn);
+          listEl.appendChild(li);
+        }
+      }
+
+      if (ordered.length > 0) {
+        card.appendChild(listEl);
+      } else {
+        const emptyHint = document.createElement('p');
+        emptyHint.className = 'pv-muted';
+        emptyHint.textContent =
+          face.layer === 'planomrade'
+            ? 'Planområde utan användning/egenskap på denna yta ännu.'
+            : 'Ingen bestämmelse kopplad till ytan ännu.';
+        card.appendChild(emptyHint);
+      }
+
+      if (useLegendItems.length > 0 || egLegendItems.length > 0) {
+        const quickBox = document.createElement('div');
+        quickBox.className = 'pv-form-grid pv-mt-sm';
+        quickBox.setAttribute('data-testid', 'rita-inspector-quick-edit');
+
+        const qHead = document.createElement('h4');
+        qHead.className = 'pv-panel-subheading';
+        qHead.textContent = 'Ändra / lägg till direkt utan att rita om';
+        quickBox.appendChild(qHead);
+
+        const targetUseFaceId = controller.resolveTargetUseFaceIdForSelection(face.id);
+        const targetUseFace = targetUseFaceId
+          ? controller.graph.faces.get(targetUseFaceId)
+          : null;
+        const targetUseLabel = targetUseFace
+          ? String(targetUseFace.properties['kombinerad_beteckning'] ?? '').trim() ||
+            String(targetUseFace.properties['primar_beteckning'] ?? '').trim()
+          : '';
+        const hasUseOnSpot = Boolean(targetUseFaceId);
+
+        if (useLegendItems.length > 0) {
+          if (!useLegendItems.some((i) => i.id === inspectorUseLegendId)) {
+            inspectorUseLegendId = useLegendItems[0].id;
+          }
+          const useSel = document.createElement('select');
+          useSel.className = 'pv-select pv-select-sm';
+          useSel.setAttribute('data-testid', 'rita-inspector-use-select');
+          for (const item of useLegendItems) {
+            const opt = document.createElement('option');
+            opt.value = item.id;
+            opt.textContent = `${legendItemDisplayTitle(item)} — ${item.formulering}`;
+            if (item.id === inspectorUseLegendId) opt.selected = true;
+            useSel.appendChild(opt);
+          }
+          useSel.addEventListener('change', () => {
+            inspectorUseLegendId = useSel.value;
+          });
+
+          const useBtnRow = document.createElement('div');
+          useBtnRow.className = 'pv-btn-row';
+
+          const swapUseBtn = document.createElement('button');
+          swapUseBtn.type = 'button';
+          swapUseBtn.className = 'pv-btn pv-btn-sm';
+          swapUseBtn.setAttribute('data-testid', 'rita-inspector-swap-use-btn');
+          swapUseBtn.textContent = hasUseOnSpot ? 'Byt användning' : 'Sätt användning';
+          if (targetUseLabel && face.layer !== 'anvandningsomrade') {
+            swapUseBtn.title = `Byter användning på hela ytan ${targetUseLabel}`;
+          }
+          swapUseBtn.addEventListener('click', () => {
+            const picked = useLegendItems.find((i) => i.id === useSel.value);
+            if (!picked) return;
+            controller.applyProvisionToSelectedFace(
+              targetUseFaceId ?? face.id,
+              'anvandningsomrade',
+              buildFeaturePropsFromLegendItem(picked),
+              { combineUse: false, label: legendItemDisplayTitle(picked) },
+            );
+          });
+          useBtnRow.appendChild(swapUseBtn);
+
+          if (hasUseOnSpot) {
+            const combBtn = document.createElement('button');
+            combBtn.type = 'button';
+            combBtn.className = 'pv-btn pv-btn-sm';
+            combBtn.setAttribute('data-testid', 'rita-inspector-combine-use-btn');
+            combBtn.textContent = '+ Kombinera (t.ex. BC)';
+            if (targetUseLabel && face.layer !== 'anvandningsomrade') {
+              combBtn.title = `Kombinerar med hela användningsytan ${targetUseLabel}`;
+            }
+            combBtn.addEventListener('click', () => {
+              const picked = useLegendItems.find((i) => i.id === useSel.value);
+              if (!picked) return;
+              controller.applyProvisionToSelectedFace(
+                targetUseFaceId ?? face.id,
+                'anvandningsomrade',
+                buildFeaturePropsFromLegendItem(picked),
+                { combineUse: true, label: legendItemDisplayTitle(picked) },
+              );
+            });
+            useBtnRow.appendChild(combBtn);
+          }
+
+          quickBox.append(useSel, useBtnRow);
+        }
+
+        if (egLegendItems.length > 0) {
+          if (!egLegendItems.some((i) => i.id === inspectorEgLegendId)) {
+            inspectorEgLegendId = egLegendItems[0].id;
+          }
+          const egSel = document.createElement('select');
+          egSel.className = 'pv-select pv-select-sm';
+          egSel.setAttribute('data-testid', 'rita-inspector-eg-select');
+          for (const item of egLegendItems) {
+            const opt = document.createElement('option');
+            opt.value = item.id;
+            opt.textContent = `${legendItemDisplayTitle(item)} — ${item.formulering}`;
+            if (item.id === inspectorEgLegendId) opt.selected = true;
+            egSel.appendChild(opt);
+          }
+          egSel.addEventListener('change', () => {
+            inspectorEgLegendId = egSel.value;
+          });
+
+          const addEgBtn = document.createElement('button');
+          addEgBtn.type = 'button';
+          addEgBtn.className = 'pv-btn pv-btn-sm';
+          addEgBtn.setAttribute('data-testid', 'rita-inspector-add-egenskap-btn');
+          addEgBtn.textContent = '+ Lägg till egenskap på ytan';
+          addEgBtn.addEventListener('click', () => {
+            const picked = egLegendItems.find((i) => i.id === egSel.value);
+            if (!picked) return;
+            controller.applyProvisionToSelectedFace(
+              face.id,
+              'egenskapsomrade',
+              buildFeaturePropsFromLegendItem(picked),
+              { label: legendItemDisplayTitle(picked) },
+            );
+          });
+
+          quickBox.append(egSel, addEgBtn);
+        }
+
+        card.appendChild(quickBox);
+      }
+
+      container.appendChild(card);
+      return;
+    }
+
+    if (curSelection.kind === 'edge') {
+      const edge = controller.graph.edges.get(curSelection.id);
+      if (!edge) return;
+      const lineProvs = controller.graph.getEdgeLineProvisions(edge.id);
+      if (lineProvs.length === 0 && edgeLegendItems.length === 0) return;
+
+      const card = document.createElement('section');
+      card.className = 'pv-card';
+      card.setAttribute('data-testid', 'rita-selected-provisions-card');
+
+      const title = document.createElement('h3');
+      title.className = 'pv-card-title';
+      title.textContent = 'Bestämmelser på markerad linje';
+      card.appendChild(title);
+
+      if (lineProvs.length > 0) {
+        const listEl = document.createElement('ul');
+        listEl.className = 'pv-stacked-list';
+        listEl.setAttribute('data-testid', 'rita-inspector-provisions-list');
+        lineProvs.forEach((pr, idx) => {
+          const tag =
+            String(pr['beteckning'] ?? '').trim() ||
+            formatSymbolTypLabelSv(String(pr['symbol_typ'] ?? '')) ||
+            'Egenskapslinje';
+          const form = String(pr['formulering'] ?? '').trim();
+          const li = document.createElement('li');
+          li.className = 'pv-stacked-item is-current';
+          const lbl = document.createElement('span');
+          lbl.className = 'pv-stacked-select-btn';
+          lbl.textContent = form && form !== tag ? `${tag} — ${form}` : tag;
+          const rmBtn = document.createElement('button');
+          rmBtn.type = 'button';
+          rmBtn.className = 'pv-btn pv-btn-sm';
+          rmBtn.setAttribute('data-testid', `rita-inspector-rm-edge-prov-${idx}`);
+          rmBtn.textContent = '×';
+          rmBtn.title = `Ta bort ${tag} från linjen`;
+          rmBtn.addEventListener('click', () => {
+            controller.removeEdgeLineProvisionAt(edge.id, idx);
+          });
+          li.append(lbl, rmBtn);
+          listEl.appendChild(li);
+        });
+        card.appendChild(listEl);
+      } else {
+        const emptyHint = document.createElement('p');
+        emptyHint.className = 'pv-muted';
+        emptyHint.textContent = 'Gränslinje utan kopplad linjebestämmelse.';
+        card.appendChild(emptyHint);
+      }
+
+      if (edgeLegendItems.length > 0) {
+        if (!edgeLegendItems.some((i) => i.id === inspectorEdgeLegendId)) {
+          inspectorEdgeLegendId = edgeLegendItems[0].id;
+        }
+        const quickBox = document.createElement('div');
+        quickBox.className = 'pv-form-grid pv-mt-sm';
+        const edgeSel = document.createElement('select');
+        edgeSel.className = 'pv-select pv-select-sm';
+        edgeSel.setAttribute('data-testid', 'rita-inspector-edge-prov-select');
+        for (const item of edgeLegendItems) {
+          const opt = document.createElement('option');
+          opt.value = item.id;
+          opt.textContent = `${legendItemDisplayTitle(item)} — ${item.formulering}`;
+          if (item.id === inspectorEdgeLegendId) opt.selected = true;
+          edgeSel.appendChild(opt);
+        }
+        edgeSel.addEventListener('change', () => {
+          inspectorEdgeLegendId = edgeSel.value;
+        });
+
+        const addLineBtn = document.createElement('button');
+        addLineBtn.type = 'button';
+        addLineBtn.className = 'pv-btn pv-btn-sm';
+        addLineBtn.setAttribute('data-testid', 'rita-inspector-add-edge-prov-btn');
+        addLineBtn.textContent = '+ Lägg till på linje';
+        addLineBtn.addEventListener('click', () => {
+          const picked = edgeLegendItems.find((i) => i.id === edgeSel.value);
+          if (!picked) return;
+          controller.addEdgeLineProvisionFromInspector(
+            edge.id,
+            buildFeaturePropsFromLegendItem(picked),
+            legendItemDisplayTitle(picked),
+          );
+        });
+        quickBox.append(edgeSel, addLineBtn);
+        card.appendChild(quickBox);
+      }
+
+      container.appendChild(card);
+    }
+  };
+
   const syncPanel = (): void => {
+    hideActiveHoverTooltip();
     panelEl.replaceChildren();
 
     const workflowTip = document.createElement('div');
@@ -2997,14 +3399,26 @@ export function renderStep2Rita(
         (rawSel.kind === 'admin' && controller.graph.adminFeatures.has(rawSel.id)),
     );
     const curSelection = rawSelList[rawSelList.length - 1] ?? null;
-    const selStackCount =
-      rawSelList.length > 1
-        ? rawSelList.length
-        : curSelection?.kind === 'face'
-          ? Math.max(1, getOverlappingFacesForFace(controller.graph, curSelection.id).length)
-          : curSelection
-            ? 1
-            : 0;
+    let selStackCount = 0;
+    if (rawSelList.length > 1) {
+      selStackCount = rawSelList.length;
+    } else if (curSelection?.kind === 'face') {
+      const stacked = getOverlappingFacesForFace(controller.graph, curSelection.id);
+      const secExtras = stacked.reduce((acc, sf) => {
+        if (sf.layer !== 'anvandningsomrade') return acc;
+        const ff = controller.graph.faces.get(sf.id);
+        return ff && String(ff.properties['sekundar_anvandning'] ?? '').trim() ? acc + 1 : acc;
+      }, 0);
+      selStackCount = Math.max(1, stacked.length + secExtras);
+    } else if (curSelection?.kind === 'edge') {
+      const edge = controller.graph.edges.get(curSelection.id);
+      selStackCount =
+        edge && edge.roles.includes('egenskapslinje')
+          ? Math.max(1, controller.graph.getEdgeLineProvisions(edge.id).length)
+          : 1;
+    } else if (curSelection) {
+      selStackCount = 1;
+    }
     const objTab = document.createElement('button');
     objTab.type = 'button';
     objTab.setAttribute('role', 'tab');
@@ -3587,8 +4001,11 @@ export function renderStep2Rita(
       paletteRoot.appendChild(provCard);
       tabBody.appendChild(paletteRoot);
     } else if (activePanelTab === 'objekt') {
+      renderSelectedObjectInspectorCard(tabBody, curSelection);
+      const provisionMount = document.createElement('div');
+      tabBody.appendChild(provisionMount);
       renderProvisionPanel(
-        tabBody,
+        provisionMount,
         controller,
         localMetadata,
         {
@@ -3735,8 +4152,17 @@ export function renderStep2Rita(
     targetSelect.value = draft.targetFillLayer;
 
     const drafting = draft.draftPoints.length > 0;
+    const hasSubState =
+      drafting ||
+      Boolean(draft.activeLegendMeta) ||
+      draft.m2pState.active ||
+      draft.selectionOffsetActive ||
+      draft.otrackPoints.length > 0 ||
+      draft.filletFirstEdgeId !== null ||
+      draft.chamferFirstEdgeId !== null ||
+      draft.mergeFirstFaceId !== null;
     finishDraftBtn.hidden = !drafting || draft.draftPoints.length < 2;
-    cancelDraftBtn.hidden = !drafting && tool === 'select';
+    cancelDraftBtn.hidden = !hasSubState && tool === 'select';
 
     const stackedUseAtSel =
       tool === 'select' && !drafting
@@ -3800,7 +4226,11 @@ export function renderStep2Rita(
       } else {
         bridgeGapsBtn.hidden = true;
       }
-    } else if (lastMagicFailGaps.length === 0 || tool !== 'magic_fill') {
+    } else if (tool !== 'magic_fill') {
+      lastMagicFailPoint = null;
+      lastMagicFailGaps = [];
+      bridgeGapsBtn.hidden = true;
+    } else if (lastMagicFailGaps.length === 0) {
       bridgeGapsBtn.hidden = true;
     }
 
@@ -3833,7 +4263,7 @@ export function renderStep2Rita(
       } else if (tool === 'select' && selectedItems.length > 1) {
         statusTextEl.textContent = `Markerat: ${selSummary.text || `${selSummary.count} st`} — tryck Backspace/Delete eller klicka Ta bort`;
         statusTextEl.className = 'pv-status-info';
-      } else if (tool === 'select' && activePanelTab === 'teckenforklaring' && sel?.kind === 'face') {
+      } else if (tool === 'select' && sel?.kind === 'face') {
         const stack = getOverlappingFacesForFace(controller.graph, sel.id);
         if (stack.length > 0) {
           const ordered = [...stack].sort((a, b) => {
@@ -3844,15 +4274,34 @@ export function renderStep2Rita(
             const lb = b.beteckning || formatSymbolTypLabelSv(b.symbolTyp) || '';
             return la.localeCompare(lb, 'sv');
           });
-          const labels = ordered.map(
-            (s) =>
+          const labels: string[] = [];
+          for (const s of ordered) {
+            if (s.layer === 'anvandningsomrade') {
+              const ff = controller.graph.faces.get(s.id);
+              const prim = ff ? String(ff.properties['primar_beteckning'] ?? '').trim() : '';
+              const sec = ff ? String(ff.properties['sekundar_anvandning'] ?? '').trim() : '';
+              if (prim && sec) {
+                labels.push(`${prim} + ${sec}`);
+                continue;
+              }
+            }
+            labels.push(
               s.beteckning ||
-              formatSymbolTypLabelSv(s.symbolTyp) ||
-              (s.layer === 'anvandningsomrade' ? 'Användning' : 'Egenskap'),
-          );
+                formatSymbolTypLabelSv(s.symbolTyp) ||
+                (s.layer === 'anvandningsomrade' ? 'Användning' : 'Egenskap'),
+            );
+          }
+          const provCount = ordered.reduce((acc, s) => {
+            if (s.layer !== 'anvandningsomrade') return acc + 1;
+            const ff = controller.graph.faces.get(s.id);
+            return acc + (ff && String(ff.properties['sekundar_anvandning'] ?? '').trim() ? 2 : 1);
+          }, 0);
           const countLbl =
-            stack.length === 1 ? '1 bestämmelse' : `${stack.length} bestämmelser`;
-          statusTextEl.textContent = `Vald plats: ${labels.join(', ')} (${countLbl}) — öppna fliken Objekt för att redigera`;
+            provCount === 1 ? '1 bestämmelse' : `${provCount} bestämmelser`;
+          statusTextEl.textContent =
+            activePanelTab === 'teckenforklaring'
+              ? `Vald plats: ${labels.join(', ')} (${countLbl}) — öppna fliken Objekt för att redigera`
+              : `Vald plats: ${labels.join(', ')} (${countLbl}) — redigera i Objekt`;
           statusTextEl.className = 'pv-status-info';
         } else {
           statusTextEl.textContent = CAD_TOOL_HINTS_SV[tool];
@@ -3977,6 +4426,9 @@ export function renderStep2Rita(
     const metaId = controller.getActiveLegendMeta()?.id ?? null;
     if (controller.getDraftState().tool !== lastRenderedTool) {
       lastRenderedTool = controller.getDraftState().tool;
+      if (lastRenderedTool !== 'illustration_text') {
+        closeInlineTextInput();
+      }
       if (metaId !== activeLegendId) {
         activeLegendId = metaId;
         callbacks.onSelectLegendItem?.(metaId);
@@ -4689,6 +5141,30 @@ export function renderStep2Rita(
   );
 
   const onSpaceDown = (ev: KeyboardEvent): void => {
+    if (ev.key === 'Escape') {
+      hideActiveHoverTooltip();
+      closeOsnapPopover();
+      closeInlineTextInput();
+      if (closeToolWheel) {
+        closeToolWheel();
+        closeToolWheel = null;
+      }
+      if (boxDragState || activeLabelDrag || activeIllTextDrag) {
+        if (activeIllTextDrag) {
+          controller.graph.movePointFeature(
+            activeIllTextDrag.pointId,
+            activeIllTextDrag.origX,
+            activeIllTextDrag.origY,
+          );
+        }
+        boxDragState = null;
+        activeLabelDrag = null;
+        activeIllTextDrag = null;
+        canvas.style.cursor = '';
+        scheduleDraw();
+      }
+      return;
+    }
     if (ev.code === 'Space') {
       const tgt = ev.target as HTMLElement | null;
       if (tgt && tgt.closest('input, textarea, select, [contenteditable="true"]')) return;
@@ -4738,6 +5214,7 @@ export function renderStep2Rita(
 
   return () => {
     destroyed = true;
+    hideActiveHoverTooltip();
     clearOtrackHoverTimer();
     railEl.classList.remove('pv-tool-rail-cad');
     if (rafId !== 0) window.cancelAnimationFrame(rafId);
@@ -4750,7 +5227,11 @@ export function renderStep2Rita(
     if (closeToolWheel) closeToolWheel();
     unsubController();
     controller.setOnProvisionPicked(null);
-    controller.clearHoverPreview();
+    if (controller.getDraftState().activeVertexDrag) {
+      controller.cancel();
+    } else {
+      controller.clearHoverPreview();
+    }
     detachShortcuts();
     window.removeEventListener('pointerdown', onDocPointerDownForOsnap, true);
     window.removeEventListener('keydown', onSpaceDown);

@@ -275,6 +275,35 @@ function pcUnionList(mps: readonly PcMultiPolygon[]): PcMultiPolygon {
   }
 }
 
+function safePcDifference(a: PcMultiPolygon, b: PcMultiPolygon): PcMultiPolygon {
+  if (a.length === 0) return [];
+  if (b.length === 0) return a;
+  try {
+    return polygonClipping.difference(a, b);
+  } catch {
+    return [];
+  }
+}
+
+function safePcIntersection(a: PcMultiPolygon, b: PcMultiPolygon): PcMultiPolygon {
+  if (a.length === 0 || b.length === 0) return [];
+  try {
+    return polygonClipping.intersection(a, b);
+  } catch {
+    return [];
+  }
+}
+
+function safePcUnion(a: PcMultiPolygon, b: PcMultiPolygon): PcMultiPolygon {
+  if (a.length === 0) return b;
+  if (b.length === 0) return a;
+  try {
+    return polygonClipping.union(a, b);
+  } catch {
+    return [...a, ...b];
+  }
+}
+
 function pointInRing(px: number, py: number, ring: readonly PcPair[]): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -860,11 +889,11 @@ export function repairPlanTopology(
     if (mp.length === 0) continue;
 
     // Clip to planomrade
-    const outsidePlan = polygonClipping.difference(mp, planUnion);
+    const outsidePlan = safePcDifference(mp, planUnion);
     if (pcMultiPolygonArea(outsidePlan) > 1e-6) {
       clippedOverlaps += 1;
     }
-    mp = sanitizePcMultiPolygon(polygonClipping.intersection(mp, planUnion));
+    mp = sanitizePcMultiPolygon(safePcIntersection(mp, planUnion));
 
     // Drop slivers < minSliverAreaM2
     const sized: PcMultiPolygon = [];
@@ -887,10 +916,10 @@ export function repairPlanTopology(
     }
     if (blockers.length > 0) {
       const blockerUnion = pcUnionList(blockers);
-      const inter = polygonClipping.intersection(mp, blockerUnion);
+      const inter = safePcIntersection(mp, blockerUnion);
       if (pcMultiPolygonArea(inter) > 1e-6) {
         clippedOverlaps += 1;
-        const diff = sanitizePcMultiPolygon(polygonClipping.difference(mp, blockerUnion));
+        const diff = sanitizePcMultiPolygon(safePcDifference(mp, blockerUnion));
         const keptDiff: PcMultiPolygon = [];
         for (const p of diff) {
           if (pcPolygonArea(p) < minSliverAreaM2) {
@@ -911,7 +940,7 @@ export function repairPlanTopology(
   // 3. Fill gaps inside planomrade
   if (fillSmallGaps && acceptedAnv.length > 0) {
     const anvUnion = pcUnionList(acceptedAnv.map((a) => a.mp));
-    const gaps = polygonClipping.difference(planUnion, anvUnion);
+    const gaps = safePcDifference(planUnion, anvUnion);
     const gapPolys = gaps.filter((p) => pcPolygonArea(p) > 1e-6);
 
     for (const gp of gapPolys) {
@@ -934,7 +963,7 @@ export function repairPlanTopology(
       if (bestIdx >= 0) {
         if (bestDist <= 1e-2) {
           const merged = sanitizePcMultiPolygon(
-            polygonClipping.union(acceptedAnv[bestIdx].mp, [gp]),
+            safePcUnion(acceptedAnv[bestIdx].mp, [gp]),
           );
           acceptedAnv[bestIdx] = {
             ...acceptedAnv[bestIdx],
@@ -976,11 +1005,11 @@ export function repairPlanTopology(
       const mp = sanitizePcMultiPolygon(toPcMultiPolygon(feat.geometry));
       if (mp.length === 0) continue;
 
-      const outside = polygonClipping.difference(mp, planUnion);
+      const outside = safePcDifference(mp, planUnion);
       if (pcMultiPolygonArea(outside) > 1e-6) {
         clippedOverlaps += 1;
       }
-      const inside = sanitizePcMultiPolygon(polygonClipping.intersection(mp, planUnion));
+      const inside = sanitizePcMultiPolygon(safePcIntersection(mp, planUnion));
       const kept: PcMultiPolygon = [];
       for (const p of inside) {
         if (pcPolygonArea(p) < minSliverAreaM2) {
@@ -1028,6 +1057,7 @@ export function repairPlanTopology(
     if (!feat.geometry) continue;
     if (feat.geometry.type === 'Point') {
       const [px, py] = feat.geometry.coordinates;
+      if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
       if (pointInOrOnMultiPolygon(px, py, planUnion, 1e-4)) {
         keptPoints.push({ ...cloneFeature(feat), fid: keptPoints.length + 1 });
       } else {
@@ -1040,17 +1070,24 @@ export function repairPlanTopology(
         });
       }
     } else if (feat.geometry.type === 'MultiPoint') {
-      const pts: Coord2D[] = feat.geometry.coordinates.map((c) => {
-        if (pointInOrOnMultiPolygon(c[0], c[1], planUnion, 1e-4)) return [c[0], c[1]];
-        const near = nearestPointOnMultiPolygonBoundary(c[0], c[1], planUnion);
-        snappedNodes += 1;
-        return [near.x, near.y];
-      });
-      keptPoints.push({
-        ...cloneFeature(feat),
-        fid: keptPoints.length + 1,
-        geometry: { type: 'MultiPoint', coordinates: pts },
-      });
+      const pts: Coord2D[] = [];
+      for (const c of feat.geometry.coordinates) {
+        if (!Number.isFinite(c[0]) || !Number.isFinite(c[1])) continue;
+        if (pointInOrOnMultiPolygon(c[0], c[1], planUnion, 1e-4)) {
+          pts.push([c[0], c[1]]);
+        } else {
+          const near = nearestPointOnMultiPolygonBoundary(c[0], c[1], planUnion);
+          snappedNodes += 1;
+          pts.push([near.x, near.y]);
+        }
+      }
+      if (pts.length > 0) {
+        keptPoints.push({
+          ...cloneFeature(feat),
+          fid: keptPoints.length + 1,
+          geometry: { type: 'MultiPoint', coordinates: pts },
+        });
+      }
     }
   }
   layers.egenskapspunkt = keptPoints;
@@ -1079,9 +1116,9 @@ export function repairPlanTopology(
     } else {
       const mp = sanitizePcMultiPolygon(toPcMultiPolygon(feat.geometry));
       if (mp.length === 0) continue;
-      const outside = polygonClipping.difference(mp, planUnion);
+      const outside = safePcDifference(mp, planUnion);
       if (pcMultiPolygonArea(outside) > 1e-6) clippedOverlaps += 1;
-      const inside = sanitizePcMultiPolygon(polygonClipping.intersection(mp, planUnion));
+      const inside = sanitizePcMultiPolygon(safePcIntersection(mp, planUnion));
       const kept = inside.filter((p) => {
         if (pcPolygonArea(p) < minSliverAreaM2) {
           removedSlivers += 1;
@@ -1104,7 +1141,7 @@ export function repairPlanTopology(
   applySyncedPlanbestammelser(layers, catalog);
 
   const remainingGaps = pcMultiPolygonArea(
-    polygonClipping.difference(
+    safePcDifference(
       planUnion,
       pcUnionList(acceptedAnv.map((a) => a.mp)),
     ),

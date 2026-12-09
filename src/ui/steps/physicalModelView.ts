@@ -94,6 +94,7 @@ export interface PhysicalModelViewContext {
   readonly railEl: HTMLElement;
   readonly panelEl: HTMLElement;
   readonly stageNodesPrefix: readonly HTMLElement[];
+  readonly emptyGuidanceBanner?: HTMLElement | null;
   readonly project: PlanProject;
   readonly metadata: PlanMetadata | null;
   readonly gkItems: readonly GrundkartaLayerRenderItem[];
@@ -1433,6 +1434,16 @@ function mountPhysical3dScene(
         renderer?.domElement.removeEventListener('pointerdown', onDown);
         renderer?.domElement.removeEventListener('pointerup', onUp);
         controls?.dispose();
+        scene.traverse((obj) => {
+          if (obj instanceof Mesh || obj instanceof Line || obj instanceof LineSegments) {
+            obj.geometry.dispose();
+            if (Array.isArray(obj.material)) {
+              for (const m of obj.material) m.dispose();
+            } else {
+              obj.material.dispose();
+            }
+          }
+        });
         renderer?.dispose();
       },
     };
@@ -1588,7 +1599,13 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
   const frameSummaryBadge = document.createElement('span');
   frameSummaryBadge.className = 'pv-sheet-meta';
   frameSummaryBadge.setAttribute('data-testid', 'pm-frame-summary');
-  rightGrp.appendChild(frameSummaryBadge);
+  const toolbarZipBtn = document.createElement('button');
+  toolbarZipBtn.type = 'button';
+  toolbarZipBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
+  toolbarZipBtn.setAttribute('data-testid', 'pm-toolbar-zip-btn');
+  toolbarZipBtn.title = sv.exportZipBtn;
+  toolbarZipBtn.append(makeIcon(Archive), document.createTextNode('Modellpaket (.zip)'));
+  rightGrp.append(frameSummaryBadge, toolbarZipBtn);
   toolbar.append(leftGrp, rightGrp);
 
   const stageBody = document.createElement('div');
@@ -1599,7 +1616,11 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
   attrib.setAttribute('data-testid', 'physical-model-footer-attrib');
   attrib.textContent = sv.footerText;
 
-  card.append(toolbar, stageBody, attrib);
+  if (ctx.emptyGuidanceBanner) {
+    card.append(toolbar, ctx.emptyGuidanceBanner, stageBody, attrib);
+  } else {
+    card.append(toolbar, stageBody, attrib);
+  }
   ctx.stageEl.replaceChildren(...ctx.stageNodesPrefix, card);
 
   const syncSliceSelectOptions = (): void => {
@@ -1919,19 +1940,20 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
     );
 
     const stlModeWrap = document.createElement('label');
-    stlModeWrap.className = 'pv-pm-mini-field';
+    stlModeWrap.className = 'pv-pm-mini-field pv-pm-field-full';
     const stlLbl = document.createElement('span');
     stlLbl.textContent = sv.stlModeLabel;
     const stlSel = document.createElement('select');
     stlSel.className = 'pv-select';
     stlSel.setAttribute('data-testid', 'pm-stl-mode-select');
-    for (const [val, label] of [
-      ['flat_grid', sv.stlModeFlatGrid],
-      ['terrain_coords', sv.stlModeTerrainCoords],
+    for (const [val, label, title] of [
+      ['flat_grid', 'Plattlagt på Z=0 (med bas)', sv.stlModeFlatGrid],
+      ['terrain_coords', sv.stlModeTerrainCoords, sv.stlModeTerrainCoords],
     ] as const) {
       const opt = document.createElement('option');
       opt.value = val;
       opt.textContent = label;
+      opt.title = title;
       opt.selected = cfg.stlLayoutMode === val;
       stlSel.appendChild(opt);
     }
@@ -2146,6 +2168,12 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
         });
         bldgList.appendChild(row);
       }
+      if (data.summaries.length > 60) {
+        const more = document.createElement('p');
+        more.className = 'pv-hint';
+        more.textContent = `Visar de 60 första av ${data.summaries.length} omgivande byggnader.`;
+        bldgList.appendChild(more);
+      }
       secBldg.appendChild(bldgList);
     }
 
@@ -2287,11 +2315,13 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
       testId: string,
       icon: Parameters<typeof createElement>[0],
       action: () => Promise<void>,
+      fullWidth = false,
     ): void => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'pv-btn pv-btn-sm';
+      btn.className = fullWidth ? 'pv-btn pv-btn-sm pv-pm-export-full' : 'pv-btn pv-btn-sm';
       btn.setAttribute('data-testid', testId);
+      btn.title = label;
       btn.append(makeIcon(icon), document.createTextNode(label));
       btn.addEventListener('click', async () => {
         btn.disabled = true;
@@ -2363,12 +2393,18 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
       ctx.onFeedback({ kind: 'ok', message: `Papp & fräs 1:1 PDF exporterad: ${fname}` });
     });
 
-    addExportBtn(sv.exportAssemblyPdfBtn, 'pm-export-assembly-pdf-btn', FileDown, async () => {
-      const bytes = await exportAssemblyKeyPdf(data.buildings, data.frame, cfg, ctx.metadata);
-      const fname = `${ctx.baseName}_monteringskarta.pdf`;
-      await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
-      ctx.onFeedback({ kind: 'ok', message: `Monteringskarta PDF exporterad: ${fname}` });
-    });
+    addExportBtn(
+      sv.exportAssemblyPdfBtn,
+      'pm-export-assembly-pdf-btn',
+      FileDown,
+      async () => {
+        const bytes = await exportAssemblyKeyPdf(data.buildings, data.frame, cfg, ctx.metadata);
+        const fname = `${ctx.baseName}_monteringskarta.pdf`;
+        await saveBinaryFile(bytes, fname, 'PDF-dokument', '.pdf');
+        ctx.onFeedback({ kind: 'ok', message: `Monteringskarta PDF exporterad: ${fname}` });
+      },
+      true,
+    );
 
     secExport.appendChild(exportGrid);
 
@@ -2410,8 +2446,14 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
     }
   });
 
+  toolbarZipBtn.addEventListener('click', () => {
+    const panelZipBtn = ctx.panelEl.querySelector<HTMLButtonElement>('[data-testid="pm-export-zip-btn"]');
+    panelZipBtn?.click();
+  });
+
   renderRightPanel();
   ctx.bindCardClearance(card, () => {
+    if (disposed) return;
     if (subView === '3d') scene3dCtl?.resize();
     else if (subView === 'slices' && slicesCanvasEl) {
       drawSlicesCanvas(slicesCanvasEl, data, selectedSliceLevel, cfg);
@@ -2447,6 +2489,9 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
         scene3dCtl.dispose();
         scene3dCtl = null;
       }
+      slicesCanvasEl = null;
+      pavingCanvasEl = null;
+      dimsReadoutEl = null;
     },
   };
 }

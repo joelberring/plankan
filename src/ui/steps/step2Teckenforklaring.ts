@@ -97,7 +97,10 @@ export interface Step2TeckenforklaringState {
 export interface Step2TeckenforklaringCallbacks {
   readonly onAddLegendItem: (item: PlanLegendItem) => void;
   readonly onUpdateLegendItem?: (id: string, updated: PlanLegendItem) => void;
-  readonly onRemoveLegendItem: (id: string) => void;
+  readonly onRemoveLegendItem: (
+    id: string,
+    opts?: { readonly removeDrawnReferences?: boolean },
+  ) => void;
   readonly onAddStarterLegend: () => void;
   readonly onExtraLayerTogglesChanged?: (next: ExtraLayerToggles) => void;
   readonly onGoToRita: () => void;
@@ -262,6 +265,7 @@ export function renderStep2Teckenforklaring(
   let filterKind: CatalogFilterKind = uiState.filterKind;
   let searchQuery = uiState.searchQuery;
   let expandedEntryCode: string | null = null;
+  let confirmingRemoveId: string | null = null;
   const openGroups = uiState.openGroups;
   let extraToggles: ExtraLayerToggles = state.extraLayerToggles
     ? { ...state.extraLayerToggles }
@@ -304,7 +308,7 @@ export function renderStep2Teckenforklaring(
   searchInput.type = 'text';
   searchInput.className = 'pv-input';
   searchInput.value = searchQuery;
-  searchInput.placeholder = 'Sök i alla 671 aktiva bestämmelser (t.ex. bostäder, nockhöjd, prick)…';
+  searchInput.placeholder = `Sök i alla ${allEntries.length} aktiva bestämmelser (t.ex. bostäder, nockhöjd, prick)…`;
   searchInput.setAttribute('data-testid', 'legend-catalog-search');
   searchWrap.appendChild(searchInput);
 
@@ -687,7 +691,7 @@ export function renderStep2Teckenforklaring(
 
           const addBtn = document.createElement('button');
           addBtn.type = 'button';
-          addBtn.className = alreadyAdded ? 'pv-btn pv-btn-sm' : 'pv-btn pv-btn-sm';
+          addBtn.className = alreadyAdded ? 'pv-btn pv-btn-sm is-added' : 'pv-btn pv-btn-sm';
           addBtn.setAttribute('data-testid', `legend-add-${entry.bestammelsekod}`);
           addBtn.append(
             makeIcon(Plus, 13),
@@ -800,6 +804,19 @@ export function renderStep2Teckenforklaring(
       grid.appendChild(idxField);
     }
 
+    const betField = document.createElement('div');
+    betField.className = 'pv-field';
+    const betLbl = document.createElement('label');
+    betLbl.textContent = 'Beteckning';
+    const betInp = document.createElement('input');
+    betInp.type = 'text';
+    betInp.className = 'pv-input';
+    betInp.setAttribute('data-testid', 'legend-edit-beteckning');
+    betInp.value = item.beteckning;
+    betInp.placeholder = item.targetLayer === 'anvandningsomrade' ? 't.ex. B' : 'Valfri beteckning (t.ex. h₁)';
+    betField.append(betLbl, betInp);
+    grid.appendChild(betField);
+
     const formField = document.createElement('div');
     formField.className = 'pv-field pv-legend-edit-form-field';
     const formLbl = document.createElement('label');
@@ -824,6 +841,8 @@ export function renderStep2Teckenforklaring(
     }
 
     let formuleringTouched = false;
+    let paramsTouched = false;
+    let beteckningTouched = false;
     const readParamsMap = (): Record<string, string | number | null> => {
       const out: Record<string, string | number | null> = {};
       for (const sp of specs) {
@@ -841,12 +860,15 @@ export function renderStep2Teckenforklaring(
 
     const syncLivePreview = (syncFormuleringFromTemplate = false): void => {
       const idx = readIdxValue();
-      let betText = item.beteckning;
+      let betText = beteckningTouched ? betInp.value.trim() : item.beteckning;
       let resolvedForm = formInp.value.trim() || item.formulering;
       if (entry) {
         try {
           const resolved = catalog.resolveProvision(entry.uuid, readParamsMap(), idx);
-          betText = resolved.beteckning;
+          if (!beteckningTouched) {
+            betText = resolved.beteckning;
+            betInp.value = resolved.beteckning;
+          }
           if (syncFormuleringFromTemplate && !formuleringTouched) {
             formInp.value = resolved.formulering;
             resolvedForm = resolved.formulering;
@@ -854,8 +876,9 @@ export function renderStep2Teckenforklaring(
         } catch {
           // Keep current form text
         }
-      } else if (idx !== null) {
+      } else if (idx !== null && !beteckningTouched) {
         betText = `${basePrefix}${idx}`;
+        betInp.value = betText;
       }
       previewBox.textContent = betText ? `${betText}: ${resolvedForm}` : resolvedForm;
     };
@@ -865,7 +888,30 @@ export function renderStep2Teckenforklaring(
     errBox.hidden = true;
 
     const saveEdit = (): void => {
-      const params: Record<string, string | number | null> = {};
+      const nextFormulering = formInp.value.trim();
+      if (!nextFormulering) {
+        errBox.hidden = false;
+        errBox.textContent = 'Formulering kan inte vara tom.';
+        return;
+      }
+
+      if (hasSub && idxInp) {
+        const rawIdx = idxInp.value.trim();
+        if (rawIdx !== '' && (!Number.isFinite(Number(rawIdx)) || Math.trunc(Number(rawIdx)) < 1)) {
+          errBox.hidden = false;
+          errBox.textContent = 'Index måste vara ett heltal minst 1.';
+          return;
+        }
+      }
+
+      const nextBeteckning = betInp.value.trim();
+      if (item.targetLayer === 'anvandningsomrade' && !nextBeteckning) {
+        errBox.hidden = false;
+        errBox.textContent = 'Beteckning kan inte vara tom för en användningsbestämmelse.';
+        return;
+      }
+
+      let params: Record<string, string | number | null> = {};
       for (const sp of specs) {
         const val = paramInputs.get(sp.raw)?.value.trim() ?? '';
         if (!val) {
@@ -890,20 +936,23 @@ export function renderStep2Teckenforklaring(
         params[sp.raw] = val;
       }
 
-      const nextFormulering = formInp.value.trim();
-      if (!nextFormulering) {
-        errBox.hidden = false;
-        errBox.textContent = 'Formulering kan inte vara tom.';
-        return;
+      if (formuleringTouched && !paramsTouched && entry && specs.length > 0) {
+        const fromText = extractInitialParamsFromFormulering(entry, nextFormulering, catalog);
+        if (Object.keys(fromText).length === specs.length) {
+          params = { ...params, ...fromText };
+        }
       }
 
       errBox.hidden = true;
-      const updated = updateLegendItemFromEdit(item, catalog, {
+      const updatedRaw = updateLegendItemFromEdit(item, catalog, {
         params,
         subscriptIndex: readIdxValue(),
         formuleringOverride: nextFormulering,
         sekundarGrans: sekundarCb ? sekundarCb.checked : item.sekundarGrans,
       });
+      const updated: PlanLegendItem = beteckningTouched
+        ? { ...updatedRaw, beteckning: nextBeteckning }
+        : updatedRaw;
       uiState.editingItemId = null;
       callbacks.onUpdateLegendItem?.(item.id, updated);
     };
@@ -926,13 +975,21 @@ export function renderStep2Teckenforklaring(
     };
 
     for (const inp of paramInputs.values()) {
-      inp.addEventListener('input', () => syncLivePreview(true));
+      inp.addEventListener('input', () => {
+        paramsTouched = true;
+        syncLivePreview(true);
+      });
       attachEditKeys(inp);
     }
     if (idxInp) {
       idxInp.addEventListener('input', () => syncLivePreview(true));
       attachEditKeys(idxInp);
     }
+    betInp.addEventListener('input', () => {
+      beteckningTouched = true;
+      syncLivePreview(false);
+    });
+    attachEditKeys(betInp);
     formInp.addEventListener('input', () => {
       formuleringTouched = true;
       syncLivePreview(false);
@@ -1184,6 +1241,7 @@ export function renderStep2Teckenforklaring(
         textCol.append(titleLine, subLine);
         editBtn.append(swatch, textCol);
         editBtn.addEventListener('click', () => {
+          confirmingRemoveId = null;
           uiState.editingItemId = isEditing ? null : item.id;
           renderPreviewPanel();
         });
@@ -1192,12 +1250,25 @@ export function renderStep2Teckenforklaring(
         rmBtn.type = 'button';
         rmBtn.className = 'pv-btn pv-btn-sm pv-legend-remove-btn';
         rmBtn.setAttribute('data-testid', `legend-remove-${item.id}`);
-        setElementTooltip(rmBtn, { title: 'Ta bort från teckenförklaringen', side: 'left' });
+        setElementTooltip(rmBtn, {
+          title:
+            !item.isPlanWide && usedCount > 0
+              ? `Ta bort (${usedCount} ritade objekt använder denna bestämmelse)`
+              : 'Ta bort från teckenförklaringen',
+          side: 'left',
+        });
         rmBtn.setAttribute('aria-label', `Ta bort ${item.beteckning || item.formulering}`);
         rmBtn.appendChild(makeIcon(X, 13));
         rmBtn.addEventListener('click', () => {
+          if (!item.isPlanWide && usedCount > 0) {
+            uiState.editingItemId = null;
+            confirmingRemoveId = confirmingRemoveId === item.id ? null : item.id;
+            renderPreviewPanel();
+            return;
+          }
           if (uiState.editingItemId === item.id) uiState.editingItemId = null;
-          callbacks.onRemoveLegendItem(item.id);
+          confirmingRemoveId = null;
+          callbacks.onRemoveLegendItem(item.id, { removeDrawnReferences: item.isPlanWide });
         });
 
         row.append(editBtn, rmBtn);
@@ -1205,6 +1276,44 @@ export function renderStep2Teckenforklaring(
 
         if (isEditing) {
           renderEditForm(card, item, usedCount);
+        }
+
+        if (confirmingRemoveId === item.id && !item.isPlanWide && usedCount > 0) {
+          const confirmBox = document.createElement('div');
+          confirmBox.className = 'pv-legend-edit-form';
+          confirmBox.setAttribute('data-testid', 'legend-remove-confirm');
+
+          const warn = document.createElement('div');
+          warn.className = 'pv-banner pv-banner-err';
+          warn.setAttribute('role', 'alert');
+          warn.textContent = `Denna bestämmelse används på ${usedCount} ritade objekt på kartan. Om du tar bort den rensas bestämmelsen från dessa objekt så inga föräldralösa beteckningar blir kvar.`;
+
+          const btnRow = document.createElement('div');
+          btnRow.className = 'pv-btn-row';
+
+          const confirmBtn = document.createElement('button');
+          confirmBtn.type = 'button';
+          confirmBtn.className = 'pv-btn pv-btn-danger pv-btn-sm';
+          confirmBtn.setAttribute('data-testid', 'legend-remove-confirm-btn');
+          confirmBtn.textContent = `Ta bort & rensa (${usedCount} objekt)`;
+          confirmBtn.addEventListener('click', () => {
+            confirmingRemoveId = null;
+            callbacks.onRemoveLegendItem(item.id, { removeDrawnReferences: true });
+          });
+
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'pv-btn pv-btn-sm';
+          cancelBtn.setAttribute('data-testid', 'legend-remove-cancel-btn');
+          cancelBtn.textContent = 'Avbryt';
+          cancelBtn.addEventListener('click', () => {
+            confirmingRemoveId = null;
+            renderPreviewPanel();
+          });
+
+          btnRow.append(confirmBtn, cancelBtn);
+          confirmBox.append(warn, btnRow);
+          card.appendChild(confirmBox);
         }
 
         sec.appendChild(card);

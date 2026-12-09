@@ -30,6 +30,7 @@ import {
   DEFAULT_EXISTING_BUILDING_HEIGHT_M,
   DEFAULT_STUDIO_STYLE_ID,
   defaultStudioCaptionTitle,
+  deleteSelectionWithCleanup,
   exportDetaljplanNgpV4,
   extractPlanMetadata,
   formatera,
@@ -40,16 +41,22 @@ import {
   PlanarGraph,
   SOL_DATE_PRESETS,
   SOL_DEFAULT_HOURS,
+  transformCoord,
   type EngineFeature,
+  type EngineGeometry,
   type FeatureProperties,
+  type GraphSelectionTarget,
   type IllustrationStudioDocument,
+  type MultiPolygon2D,
   type PageFormat,
   type PageOrientation,
   type PhysicalModelConfig,
   type PlanLayersMap,
   type PlanMetadata,
   type PlanTemplateId,
+  type Polygon2D,
   type PropertyScalar,
+  type Ring2D,
   type SectionLineDef,
   type SheetDisplayOptions,
   type SheetLayoutConfig,
@@ -260,6 +267,7 @@ export interface AppState {
   focusedIssue: ValidationIssue | null;
   savedAt: string | null;
   isOmModalOpen: boolean;
+  isPlanMetaModalOpen: boolean;
   kommunDialog: { readonly mode: 'new' | 'complete'; readonly templateId?: PlanTemplateId } | null;
   isHelpModalOpen: boolean;
   isPanelCollapsed: boolean;
@@ -430,6 +438,7 @@ export class PlanverktygetApp {
   private savedEl: HTMLElement | null = null;
   private autosavePopoverEl: HTMLElement | null = null;
   private autosaveBtnEl: HTMLButtonElement | null = null;
+  private brandProjectEl: HTMLElement | null = null;
   private autosaveFileHandle: FileSaveHandle | null = null;
   private pendingAutoFitGrundkarta = false;
   private draftSaveTimer: number | null = null;
@@ -488,6 +497,7 @@ export class PlanverktygetApp {
       focusedIssue: null,
       savedAt: null,
       isOmModalOpen: false,
+      isPlanMetaModalOpen: false,
       kommunDialog: null,
       isHelpModalOpen: false,
       isPanelCollapsed: false,
@@ -521,9 +531,15 @@ export class PlanverktygetApp {
           if (this.autosavePopoverEl) this.autosavePopoverEl.hidden = true;
           this.autosaveBtnEl?.setAttribute('aria-expanded', 'false');
         }
-        if (this.state.isHelpModalOpen || this.state.isOmModalOpen || this.taraModal === 'intro') {
+        if (
+          this.state.isHelpModalOpen ||
+          this.state.isOmModalOpen ||
+          this.state.isPlanMetaModalOpen ||
+          this.taraModal === 'intro'
+        ) {
           this.state.isHelpModalOpen = false;
           this.state.isOmModalOpen = false;
+          this.state.isPlanMetaModalOpen = false;
           if (this.taraModal === 'intro') {
             this.taraModal = null;
           }
@@ -767,7 +783,11 @@ export class PlanverktygetApp {
 
   private async discardPendingDraft(): Promise<void> {
     this.state.pendingDraft = null;
-    await clearPlanDraft();
+    try {
+      await clearPlanDraft();
+    } catch {
+      // Ignorera lagringsfel i begränsade webbläsarlägen
+    }
     this.render();
   }
 
@@ -952,10 +972,17 @@ export class PlanverktygetApp {
     return (listIllustrationStyles() as readonly string[]).includes(sid) ? sid : 'arkitekt';
   }
 
+  private ensureHookSynced(): void {
+    if (this.state.activeStep === 3 && (this.state.planDoc !== null || this.hasControllerContent())) {
+      this.syncControllerToPlanDoc();
+    }
+  }
+
   private renderIllustrationPngForHook(
     styleId?: string,
     opts?: ExportPdfHookOptions,
   ): string {
+    this.ensureHookSynced();
     const cfg = this.resolveHookSheetConfig(opts);
     const { project } = buildPlanProjectForSheet(this.state.planDoc);
     const gkItems = buildGrundkartaItemsForSheet(
@@ -982,6 +1009,7 @@ export class PlanverktygetApp {
     styleId?: string,
     opts?: ExportPdfHookOptions,
   ): Promise<Uint8Array> {
+    this.ensureHookSynced();
     const cfg = this.resolveHookSheetConfig(opts);
     const { project } = buildPlanProjectForSheet(this.state.planDoc);
     const gkItems = buildGrundkartaItemsForSheet(
@@ -1007,6 +1035,7 @@ export class PlanverktygetApp {
     styleId?: string,
     opts?: VolumeSnapshotOptions,
   ): VolumeSnapshotResult {
+    this.ensureHookSynced();
     const { project } = buildPlanProjectForSheet(this.state.planDoc);
     const gkItems = buildGrundkartaItemsForSheet(
       this.state.grundkartaDoc,
@@ -1027,6 +1056,7 @@ export class PlanverktygetApp {
     styleId?: string,
     opts?: ExportPdfHookOptions,
   ): Promise<Uint8Array> {
+    this.ensureHookSynced();
     const cfg = this.resolveHookSheetConfig({
       pageFormat: opts?.pageFormat ?? 'A3',
       orientation: opts?.orientation ?? 'landscape',
@@ -1046,6 +1076,7 @@ export class PlanverktygetApp {
   }
 
   private buildVolumeObjMtlForHook(styleId?: string): ObjMtlResult {
+    this.ensureHookSynced();
     const { project } = buildPlanProjectForSheet(this.state.planDoc);
     const feats =
       project.layers.byggratt_3d.length > 0
@@ -1060,6 +1091,7 @@ export class PlanverktygetApp {
   private async exportSheetPdfForHook(
     opts?: ExportPdfHookOptions,
   ): Promise<Uint8Array> {
+    this.ensureHookSynced();
     const cfg: SheetLayoutConfig = {
       ...this.state.sheetConfig,
       pageFormat: opts?.pageFormat ?? this.state.sheetConfig.pageFormat,
@@ -1107,6 +1139,7 @@ export class PlanverktygetApp {
   }
 
   private exportNgpV4ForHook(): string {
+    this.ensureHookSynced();
     const { project, metadata } = buildPlanProjectForSheet(this.state.planDoc);
     const ngp = exportDetaljplanNgpV4(project.layers, metadata, {
       sourceCrs: project.crs,
@@ -1115,6 +1148,7 @@ export class PlanverktygetApp {
   }
 
   private async exportDeliveryZipForHook(): Promise<Uint8Array> {
+    this.ensureHookSynced();
     const res = await buildDeliveryZipBytes({
       planDoc: this.state.planDoc,
       planFileName: this.state.planFileName,
@@ -1141,6 +1175,7 @@ export class PlanverktygetApp {
   private async exportSolstudiePdfForHook(
     opts?: ExportSolstudiePdfHookOptions,
   ): Promise<Uint8Array> {
+    this.ensureHookSynced();
     const cfg = this.resolveHookSheetConfig({
       pageFormat: opts?.pageFormat ?? 'A3',
       orientation: opts?.orientation ?? 'landscape',
@@ -1465,6 +1500,152 @@ export class PlanverktygetApp {
     this.cadController = new DrawController(graph, gkFeatures);
   }
 
+  private hasControllerContent(): boolean {
+    const g = this.cadController.graph;
+    return (
+      g.faces.size > 0 ||
+      g.edges.size > 0 ||
+      g.points.size > 0 ||
+      g.adminFeatures.size > 0 ||
+      g.extraLayers.illustration_linje.length > 0 ||
+      g.extraLayers.illustration_punkt.length > 0
+    );
+  }
+
+  private mergeDerivedLegendItems(layers: PlanLayersMap): void {
+    const derived = derivePlanLegendFromLayers(layers, BoverketCatalog.load());
+    const existingSigs = new Set(this.state.planLegend.map((i) => legendSignature(i)));
+    const newlyAdded = derived.filter((item) => !existingSigs.has(legendSignature(item)));
+    if (newlyAdded.length > 0) {
+      this.state.planLegend = [...this.state.planLegend, ...newlyAdded];
+    }
+  }
+
+  private navigateToStep(targetStep: StepId): void {
+    const prevStep = this.state.activeStep;
+    if (this.cleanupActiveStep) {
+      this.cleanupActiveStep();
+      this.cleanupActiveStep = null;
+    }
+    if (prevStep === 3 && (this.state.planDoc !== null || this.hasControllerContent())) {
+      const layers = this.syncControllerToPlanDoc();
+      this.mergeDerivedLegendItems(layers);
+      this.scheduleDraftSave();
+    }
+    this.state.activeStep = targetStep;
+    this.render();
+  }
+
+  private reprojectGraphAndView(fromCrs: string, toCrs: string): void {
+    if (fromCrs.toUpperCase() === toCrs.toUpperCase()) return;
+    const mapPt = (x: number, y: number): [number, number] => transformCoord(x, y, fromCrs, toCrs);
+    const reprojectGeom = (geom: EngineGeometry | null): EngineGeometry | null => {
+      if (!geom) return null;
+      if (geom.type === 'Point') {
+        return { type: 'Point', coordinates: mapPt(geom.coordinates[0], geom.coordinates[1]) };
+      }
+      if (geom.type === 'MultiPoint') {
+        return { type: 'MultiPoint', coordinates: geom.coordinates.map((c) => mapPt(c[0], c[1])) };
+      }
+      if (geom.type === 'LineString') {
+        return { type: 'LineString', coordinates: geom.coordinates.map((c) => mapPt(c[0], c[1])) };
+      }
+      if (geom.type === 'MultiLineString') {
+        return {
+          type: 'MultiLineString',
+          coordinates: geom.coordinates.map((line) => line.map((c) => mapPt(c[0], c[1]))),
+        };
+      }
+      if (geom.type === 'Polygon') {
+        return {
+          type: 'Polygon',
+          coordinates: geom.coordinates.map((ring) => ring.map((c) => mapPt(c[0], c[1])) as Ring2D) as Polygon2D,
+        };
+      }
+      if (geom.type === 'MultiPolygon') {
+        return {
+          type: 'MultiPolygon',
+          coordinates: geom.coordinates.map((poly) =>
+            poly.map((ring) => ring.map((c) => mapPt(c[0], c[1])) as Ring2D) as Polygon2D,
+          ) as MultiPolygon2D,
+        };
+      }
+      return geom;
+    };
+
+    const g = this.cadController.graph;
+    for (const node of g.nodes.values()) {
+      const [nx, ny] = mapPt(node.x, node.y);
+      node.x = nx;
+      node.y = ny;
+    }
+    for (const edge of g.edges.values()) {
+      edge.vertices = edge.vertices.map((v) => mapPt(v[0], v[1]));
+    }
+    for (const face of g.faces.values()) {
+      g.syncFaceRingsFromEdges(face);
+    }
+    for (const pt of g.points.values()) {
+      const [nx, ny] = mapPt(pt.x, pt.y);
+      pt.x = nx;
+      pt.y = ny;
+    }
+    for (const af of g.adminFeatures.values()) {
+      if (af.geometry) {
+        af.geometry = reprojectGeom(af.geometry);
+      }
+    }
+    const reprojectLayer = (feats: EngineFeature[]): EngineFeature[] =>
+      feats.map((f) => ({ ...f, geometry: reprojectGeom(f.geometry) }));
+    const snap = g.snapshot();
+    g.restoreSnapshot({
+      ...snap,
+      extraLayers: {
+        illustration_linje: reprojectLayer(snap.extraLayers.illustration_linje),
+        illustration_punkt: reprojectLayer(snap.extraLayers.illustration_punkt),
+        byggratt_3d: reprojectLayer(snap.extraLayers.byggratt_3d),
+      },
+    });
+
+    const [vcE, vcN] = mapPt(this.state.viewCenter.e, this.state.viewCenter.n);
+    this.state.viewCenter = { e: vcE, n: vcN };
+    const [voE, voN] = mapPt(this.state.viewOrigin.e, this.state.viewOrigin.n);
+    this.state.viewOrigin = { e: voE, n: voN };
+    if (this.state.cursorCoord) {
+      const [ce, cn] = mapPt(this.state.cursorCoord.e, this.state.cursorCoord.n);
+      this.state.cursorCoord = { n: cn, e: ce };
+    }
+    const nextLabels: LabelPositionOverrides = {};
+    for (const [k, pos] of Object.entries(this.state.labelPositions)) {
+      nextLabels[k] = mapPt(pos[0], pos[1]);
+    }
+    this.state.labelPositions = nextLabels;
+    this.state.sectionLines = this.state.sectionLines.map((sl) => ({
+      ...sl,
+      a: mapPt(sl.a[0], sl.a[1]),
+      b: mapPt(sl.b[0], sl.b[1]),
+    }));
+  }
+
+  private applyCrsChange(
+    nextCrs: string,
+    opts?: { readonly reprojectCoordinates?: boolean },
+  ): void {
+    const prevCrs = this.state.crs;
+    if (opts?.reprojectCoordinates && prevCrs.toUpperCase() !== nextCrs.toUpperCase() && this.hasControllerContent()) {
+      this.cadController.recordMutation(`Koordinatbyte ${prevCrs} -> ${nextCrs}`, () => {
+        this.reprojectGraphAndView(prevCrs, nextCrs);
+        return true;
+      });
+    }
+    this.state.crs = nextCrs;
+    this.applyMetadataPatch({ crs_plan: nextCrs });
+    if (this.state.planDoc) {
+      this.syncControllerToPlanDoc();
+    }
+    this.scheduleDraftSave();
+  }
+
   private syncControllerToPlanDoc(): PlanLayersMap {
     const proj = this.cadController.graph.exportToPlanProject(
       this.state.planMetadata,
@@ -1496,6 +1677,8 @@ export class PlanverktygetApp {
     this.state.planDoc = createEmptyPlanGpkg(choice.crs);
     this.state.planFileName = 'ny_detaljplan.gpkg';
     this.state.focusedIssue = null;
+    this.state.isPlanMetaModalOpen = false;
+    this.state.sheetDisplayOptions = {};
     this.state.planLegend = [];
     this.state.extraLayerToggles = createDefaultExtraLayerToggles();
     this.state.legendBrowserUi = createDefaultLegendBrowserUiState();
@@ -1558,6 +1741,8 @@ export class PlanverktygetApp {
     this.state.planDoc = syncEngineLayersToGpkgDoc(emptyDoc, project.layers, project.crs);
     this.state.planFileName = `${choice.templateId}.gpkg`;
     this.state.focusedIssue = null;
+    this.state.isPlanMetaModalOpen = false;
+    this.state.sheetDisplayOptions = {};
     this.state.planLegend = derivePlanLegendFromLayers(project.layers, catalog);
     this.state.extraLayerToggles = createDefaultExtraLayerToggles();
     this.state.legendBrowserUi = createDefaultLegendBrowserUiState();
@@ -1658,6 +1843,34 @@ export class PlanverktygetApp {
     }
   }
 
+  private matchesLegendPrimaryProps(item: PlanLegendItem, props: FeatureProperties): boolean {
+    const kat = String(props['katalog_uuid'] ?? '');
+    const kod = String(props['bestammelsekod'] ?? '');
+    const katMatch = item.katalogUuid
+      ? kat === item.katalogUuid || (!kat && kod === item.bestammelsekod)
+      : kod === item.bestammelsekod;
+    if (!katMatch) return false;
+
+    const bet =
+      item.targetLayer === 'anvandningsomrade'
+        ? String(props['primar_beteckning'] ?? props['kombinerad_beteckning'] ?? '')
+        : String(props['beteckning'] ?? '');
+    const form = String(props['formulering'] ?? '');
+    if (bet !== item.beteckning) return false;
+    if (item.targetLayer === 'anvandningsomrade') {
+      return !form || !item.formulering || form === item.formulering;
+    }
+    return form === item.formulering;
+  }
+
+  private matchesLegendSecondaryUse(item: PlanLegendItem, props: FeatureProperties): boolean {
+    if (item.targetLayer !== 'anvandningsomrade') return false;
+    const secBet = String(props['sekundar_anvandning'] ?? '');
+    if (!secBet || secBet !== item.beteckning) return false;
+    const secKat = String(props['sekundar_katalog_uuid'] ?? '');
+    return !secKat || !item.katalogUuid || secKat === item.katalogUuid;
+  }
+
   private updateLegendItemAndPropagate(id: string, updated: PlanLegendItem): void {
     const oldItem = this.state.planLegend.find((item) => item.id === id);
     if (!oldItem) return;
@@ -1676,18 +1889,46 @@ export class PlanverktygetApp {
       patch['sekundar_grans'] = updated.sekundarGrans ? 1 : 0;
     }
 
-    const matchesOldItem = (props: FeatureProperties): boolean =>
-      String(props['katalog_uuid'] ?? '') === oldItem.katalogUuid &&
-      String(props['beteckning'] ?? '') === oldItem.beteckning &&
-      String(props['formulering'] ?? '') === oldItem.formulering;
-
     let updatedCount = 0;
     this.cadController.recordMutation(
       `Uppdatera bestämmelse ${updated.beteckning || updated.formulering.slice(0, 24)}`,
       () => {
-        if (updated.targetLayer === 'anvandningsomrade' || updated.targetLayer === 'egenskapsomrade') {
+        if (updated.targetLayer === 'anvandningsomrade') {
           for (const face of this.cadController.graph.faces.values()) {
-            if (face.layer === updated.targetLayer && matchesOldItem(face.properties)) {
+            if (face.layer !== 'anvandningsomrade') continue;
+            if (this.matchesLegendPrimaryProps(oldItem, face.properties)) {
+              const secBet = String(face.properties['sekundar_anvandning'] ?? '').trim();
+              const komb = secBet ? `${updated.beteckning}${secBet}` : updated.beteckning;
+              if (
+                this.cadController.graph.updateFaceProperties(face.id, {
+                  anvandningsform: updated.anvandningsform,
+                  primar_beteckning: updated.beteckning,
+                  kombinerad_beteckning: komb,
+                  katalog_uuid: updated.katalogUuid,
+                  bestammelsekod: updated.bestammelsekod,
+                  formulering: updated.formulering,
+                  farg_namn: updated.fargNamn,
+                })
+              ) {
+                updatedCount += 1;
+              }
+            } else if (this.matchesLegendSecondaryUse(oldItem, face.properties)) {
+              const primBet = String(face.properties['primar_beteckning'] ?? '').trim();
+              const komb = primBet ? `${primBet}${updated.beteckning}` : updated.beteckning;
+              if (
+                this.cadController.graph.updateFaceProperties(face.id, {
+                  sekundar_anvandning: updated.beteckning,
+                  sekundar_katalog_uuid: updated.katalogUuid,
+                  kombinerad_beteckning: komb,
+                })
+              ) {
+                updatedCount += 1;
+              }
+            }
+          }
+        } else if (updated.targetLayer === 'egenskapsomrade') {
+          for (const face of this.cadController.graph.faces.values()) {
+            if (face.layer === 'egenskapsomrade' && this.matchesLegendPrimaryProps(oldItem, face.properties)) {
               if (this.cadController.graph.updateFaceProperties(face.id, patch)) {
                 updatedCount += 1;
               }
@@ -1695,7 +1936,19 @@ export class PlanverktygetApp {
           }
         } else if (updated.targetLayer === 'egenskapslinje') {
           for (const edge of this.cadController.graph.edges.values()) {
-            if (edge.roles.includes('egenskapslinje') && matchesOldItem(edge.properties)) {
+            if (!edge.roles.includes('egenskapslinje')) continue;
+            if (edge.lineProvisions && edge.lineProvisions.length > 0) {
+              let edgeMatched = false;
+              edge.lineProvisions = edge.lineProvisions.map((lp) => {
+                if (!this.matchesLegendPrimaryProps(oldItem, lp)) return lp;
+                edgeMatched = true;
+                updatedCount += 1;
+                return { ...lp, ...patch };
+              });
+              if (edgeMatched) {
+                edge.properties = { ...edge.lineProvisions[0] };
+              }
+            } else if (this.matchesLegendPrimaryProps(oldItem, edge.properties)) {
               for (const [k, v] of Object.entries(patch)) {
                 edge.properties[k] = v;
               }
@@ -1704,7 +1957,7 @@ export class PlanverktygetApp {
           }
         } else if (updated.targetLayer === 'egenskapspunkt') {
           for (const pt of this.cadController.graph.points.values()) {
-            if (pt.layer === 'egenskapspunkt' && matchesOldItem(pt.properties)) {
+            if (pt.layer === 'egenskapspunkt' && this.matchesLegendPrimaryProps(oldItem, pt.properties)) {
               for (const [k, v] of Object.entries(patch)) {
                 pt.properties[k] = v;
               }
@@ -1713,10 +1966,21 @@ export class PlanverktygetApp {
           }
         } else if (updated.targetLayer === 'administrativ_bestammelse') {
           for (const af of this.cadController.graph.adminFeatures.values()) {
-            if (matchesOldItem(af.properties)) {
+            if (this.matchesLegendPrimaryProps(oldItem, af.properties)) {
               if (this.cadController.graph.updateAdminFeature(af.id, patch)) {
                 updatedCount += 1;
               }
+            }
+          }
+          for (const edge of this.cadController.graph.edges.values()) {
+            if (
+              edge.roles.includes('administrativ_grans') &&
+              this.matchesLegendPrimaryProps(oldItem, edge.properties)
+            ) {
+              for (const [k, v] of Object.entries(patch)) {
+                edge.properties[k] = v;
+              }
+              updatedCount += 1;
             }
           }
         }
@@ -1745,7 +2009,12 @@ export class PlanverktygetApp {
       );
     }
 
-    this.syncControllerToPlanDoc();
+    if (updatedCount > 0) {
+      this.state.focusedIssue = null;
+    }
+    if (this.state.planDoc) {
+      this.syncControllerToPlanDoc();
+    }
     this.scheduleDraftSave();
     const label = updated.beteckning || legendItemDisplayTitle(updated);
     this.state.feedback = {
@@ -1754,6 +2023,155 @@ export class PlanverktygetApp {
         updatedCount > 0
           ? `Bestämmelse «${label}» uppdaterad (${updatedCount} ritade objekt i kartan synkades).`
           : `Bestämmelse «${label}» uppdaterad i teckenförklaringen.`,
+      step: 2,
+    };
+    this.render();
+  }
+
+  private removeLegendItemAndCleanup(
+    id: string,
+    opts?: { readonly removeDrawnReferences?: boolean },
+  ): void {
+    const removed = this.state.planLegend.find((i) => i.id === id);
+    if (!removed) return;
+
+    this.state.planLegend = this.state.planLegend.filter((i) => i.id !== id);
+    if (this.state.activeLegendItemId === id) {
+      this.state.activeLegendItemId = null;
+    }
+    if (this.cadController.getActiveLegendMeta()?.id === id) {
+      this.cadController.clearActiveLegend();
+    }
+
+    let clearedCount = 0;
+    const shouldClearRefs = Boolean(opts?.removeDrawnReferences || removed.isPlanWide);
+    if (shouldClearRefs) {
+      const label = removed.beteckning || legendItemDisplayTitle(removed);
+      this.cadController.recordMutation(`Ta bort ${label} från teckenförklaring`, () => {
+        const targets: GraphSelectionTarget[] = [];
+        const g = this.cadController.graph;
+
+        if (removed.targetLayer === 'anvandningsomrade') {
+          for (const face of g.faces.values()) {
+            if (face.layer !== 'anvandningsomrade') continue;
+            if (this.matchesLegendPrimaryProps(removed, face.properties)) {
+              targets.push({ kind: 'face', id: face.id });
+            } else if (this.matchesLegendSecondaryUse(removed, face.properties)) {
+              const prim = String(face.properties['primar_beteckning'] ?? '').trim();
+              if (
+                g.updateFaceProperties(face.id, {
+                  sekundar_anvandning: null,
+                  sekundar_katalog_uuid: null,
+                  kombinerad_beteckning: prim || null,
+                })
+              ) {
+                clearedCount += 1;
+              }
+            }
+          }
+        } else if (removed.targetLayer === 'egenskapsomrade') {
+          for (const face of g.faces.values()) {
+            if (face.layer === 'egenskapsomrade' && this.matchesLegendPrimaryProps(removed, face.properties)) {
+              targets.push({ kind: 'face', id: face.id });
+            }
+          }
+        } else if (removed.targetLayer === 'egenskapslinje') {
+          for (const edge of Array.from(g.edges.values())) {
+            if (!edge.roles.includes('egenskapslinje')) continue;
+            if (edge.lineProvisions && edge.lineProvisions.length > 0) {
+              const remaining = edge.lineProvisions.filter(
+                (lp) => !this.matchesLegendPrimaryProps(removed, lp),
+              );
+              const diff = edge.lineProvisions.length - remaining.length;
+              if (diff > 0) {
+                clearedCount += diff;
+                if (remaining.length > 0) {
+                  edge.lineProvisions = remaining;
+                  edge.properties = { ...remaining[0] };
+                } else {
+                  edge.roles = edge.roles.filter((r) => r !== 'egenskapslinje');
+                  edge.lineProvisions = undefined;
+                  edge.properties = {};
+                  if (edge.roles.length === 0 && !g.isEdgeUsedByAnyFace(edge.id)) {
+                    targets.push({ kind: 'edge', id: edge.id });
+                  }
+                }
+              }
+            } else if (this.matchesLegendPrimaryProps(removed, edge.properties)) {
+              clearedCount += 1;
+              edge.roles = edge.roles.filter((r) => r !== 'egenskapslinje');
+              edge.lineProvisions = undefined;
+              edge.properties = {};
+              if (edge.roles.length === 0 && !g.isEdgeUsedByAnyFace(edge.id)) {
+                targets.push({ kind: 'edge', id: edge.id });
+              }
+            }
+          }
+        } else if (removed.targetLayer === 'egenskapspunkt') {
+          for (const pt of g.points.values()) {
+            if (pt.layer === 'egenskapspunkt' && this.matchesLegendPrimaryProps(removed, pt.properties)) {
+              targets.push({ kind: 'point', id: pt.id });
+            }
+          }
+        } else if (removed.targetLayer === 'administrativ_bestammelse') {
+          for (const af of Array.from(g.adminFeatures.values())) {
+            const matchesAdmin =
+              this.matchesLegendPrimaryProps(removed, af.properties) ||
+              (removed.isPlanWide &&
+                af.geometry === null &&
+                String(af.properties['katalog_uuid'] ?? '') === removed.katalogUuid &&
+                String(af.properties['formulering'] ?? '') === removed.formulering);
+            if (matchesAdmin) {
+              targets.push({ kind: 'admin', id: af.id });
+            }
+          }
+          if (opts?.removeDrawnReferences) {
+            for (const edge of Array.from(g.edges.values())) {
+              if (
+                edge.roles.includes('administrativ_grans') &&
+                this.matchesLegendPrimaryProps(removed, edge.properties)
+              ) {
+                clearedCount += 1;
+                edge.properties = {};
+              }
+            }
+          }
+        }
+
+        if (targets.length > 0) {
+          const res = deleteSelectionWithCleanup(g, targets);
+          clearedCount += res.deletedCount;
+        }
+
+        const sel = this.cadController.getSelection();
+        if (sel) {
+          const stillExists =
+            (sel.kind === 'face' && g.faces.has(sel.id)) ||
+            (sel.kind === 'edge' && g.edges.has(sel.id)) ||
+            (sel.kind === 'point' && g.points.has(sel.id)) ||
+            (sel.kind === 'admin' && g.adminFeatures.has(sel.id));
+          if (!stillExists) {
+            this.cadController.setSelection(null);
+          }
+        }
+        return clearedCount > 0;
+      });
+    }
+
+    if (clearedCount > 0) {
+      this.state.focusedIssue = null;
+    }
+    if (this.state.planDoc) {
+      this.syncControllerToPlanDoc();
+    }
+    this.scheduleDraftSave();
+    const label = removed.beteckning || legendItemDisplayTitle(removed);
+    this.state.feedback = {
+      kind: 'ok',
+      message:
+        clearedCount > 0
+          ? `Bestämmelse «${label}» togs bort från teckenförklaringen (${clearedCount} ritade objekt rensades).`
+          : `Bestämmelse «${label}» togs bort från teckenförklaringen.`,
       step: 2,
     };
     this.render();
@@ -1802,6 +2220,15 @@ export class PlanverktygetApp {
       ...patch,
     };
     if (patch.plannamn !== undefined) {
+      if (this.brandProjectEl) {
+        const display = this.state.planDoc
+          ? this.state.planMetadata.plannamn?.trim() || 'Ny detaljplan'
+          : 'Nytt projekt';
+        this.brandProjectEl.textContent = display;
+        this.brandProjectEl.title = this.state.planDoc
+          ? `${display} — ${I18N_SV.step1.editMetadataTooltip}`
+          : display;
+      }
       const prevDefaultTitle = defaultStudioCaptionTitle(prevPlanName);
       const bareDefaultTitle = defaultStudioCaptionTitle(null);
       if (
@@ -2233,6 +2660,326 @@ export class PlanverktygetApp {
     return backdrop;
   }
 
+  private renderPlanMetadataModal(): HTMLElement {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'pv-modal-backdrop';
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    backdrop.setAttribute('aria-labelledby', 'pv-plan-meta-title');
+    backdrop.setAttribute('data-testid', 'plan-meta-modal');
+
+    backdrop.addEventListener('click', (ev) => {
+      if (ev.target === backdrop) {
+        this.state.isPlanMetaModalOpen = false;
+        this.render();
+      }
+    });
+
+    const modal = document.createElement('div');
+    modal.className = 'pv-modal';
+
+    const header = document.createElement('div');
+    header.className = 'pv-modal-header';
+    const title = document.createElement('h2');
+    title.id = 'pv-plan-meta-title';
+    title.className = 'pv-modal-title';
+    title.textContent = I18N_SV.step1.metadataModalTitle;
+    const closeIconBtn = document.createElement('button');
+    closeIconBtn.type = 'button';
+    closeIconBtn.className = 'pv-btn pv-btn-sm';
+    closeIconBtn.setAttribute('aria-label', I18N_SV.aboutModal.close);
+    closeIconBtn.appendChild(makeIcon(X));
+    closeIconBtn.addEventListener('click', () => {
+      this.state.isPlanMetaModalOpen = false;
+      this.render();
+    });
+    header.append(title, closeIconBtn);
+
+    const body = document.createElement('div');
+    body.className = 'pv-modal-body';
+    const intro = document.createElement('p');
+    intro.className = 'pv-muted pv-modal-intro';
+    intro.textContent =
+      'Ändra plannamn, diarienummer, kommun och koordinatsystem utan att börja om. Ritad geometri och teckenförklaring bevaras.';
+    body.appendChild(intro);
+
+    const field = (labelText: string, control: HTMLElement, id: string): HTMLElement => {
+      const wrap = document.createElement('div');
+      wrap.className = 'pv-field';
+      const lbl = document.createElement('label');
+      lbl.htmlFor = id;
+      lbl.textContent = labelText;
+      control.id = id;
+      wrap.append(lbl, control);
+      return wrap;
+    };
+
+    const meta = this.state.planMetadata;
+
+    const nameInp = document.createElement('input');
+    nameInp.type = 'text';
+    nameInp.className = 'pv-input';
+    nameInp.value = meta.plannamn ?? '';
+    nameInp.placeholder = 'T.ex. Kvarteret Solen';
+    nameInp.setAttribute('data-testid', 'plan-meta-modal-plannamn');
+
+    const dnrInp = document.createElement('input');
+    dnrInp.type = 'text';
+    dnrInp.className = 'pv-input';
+    dnrInp.value = meta.diarienummer ?? '';
+    dnrInp.placeholder = 'T.ex. Dnr 2026-001';
+    dnrInp.setAttribute('data-testid', 'plan-meta-modal-diarienummer');
+
+    const aktInp = document.createElement('input');
+    aktInp.type = 'text';
+    aktInp.className = 'pv-input';
+    aktInp.value = meta.aktbeteckning ?? '';
+    aktInp.placeholder = 'Valfri aktbeteckning';
+    aktInp.setAttribute('data-testid', 'plan-meta-modal-aktbeteckning');
+
+    const kommunSel = document.createElement('select');
+    kommunSel.className = 'pv-select';
+    kommunSel.setAttribute('data-testid', 'plan-meta-modal-kommun');
+    const emptyOpt = document.createElement('option');
+    emptyOpt.value = '';
+    emptyOpt.textContent = 'Välj kommun …';
+    kommunSel.appendChild(emptyOpt);
+    const byLan = new Map<string, Kommun[]>();
+    for (const k of KOMMUNER) {
+      const list = byLan.get(k.lan) ?? [];
+      list.push(k);
+      byLan.set(k.lan, list);
+    }
+    for (const [lan, list] of byLan) {
+      const group = document.createElement('optgroup');
+      group.label = lan;
+      for (const k of [...list].sort((a, b) => a.namn.localeCompare(b.namn, 'sv'))) {
+        const opt = document.createElement('option');
+        opt.value = k.kod;
+        opt.textContent = `${k.namn} (${k.kod})`;
+        group.appendChild(opt);
+      }
+      kommunSel.appendChild(group);
+    }
+    const existingKommun = findKommun(meta.kommunkod);
+    if (existingKommun) {
+      kommunSel.value = existingKommun.kod;
+    }
+
+    const crsSel = document.createElement('select');
+    crsSel.className = 'pv-select';
+    crsSel.setAttribute('data-testid', 'plan-meta-modal-crs');
+    for (const [code, name] of Object.entries(CRS_FRIENDLY_NAMES)) {
+      const opt = document.createElement('option');
+      opt.value = code;
+      opt.textContent = `${name} (${code})`;
+      if (code === this.state.crs.toUpperCase()) opt.selected = true;
+      crsSel.appendChild(opt);
+    }
+
+    const profileSel = document.createElement('select');
+    profileSel.className = 'pv-select';
+    profileSel.setAttribute('data-testid', 'plan-meta-modal-profile');
+    for (const id of listProfiles()) {
+      const opt = document.createElement('option');
+      opt.value = id;
+      opt.textContent = getProfile(id).displayName;
+      if (id === this.state.sheetConfig.profileId) opt.selected = true;
+      profileSel.appendChild(opt);
+    }
+
+    const kommunSuggestionWrap = document.createElement('div');
+    kommunSuggestionWrap.className = 'pv-mt-sm';
+    kommunSuggestionWrap.setAttribute('data-testid', 'plan-meta-modal-kommun-hint');
+
+    const reprojectRow = document.createElement('label');
+    reprojectRow.className = 'pv-osnap-item';
+    const reprojectCb = document.createElement('input');
+    reprojectCb.type = 'checkbox';
+    reprojectCb.setAttribute('data-testid', 'plan-meta-modal-reproject');
+    const reprojectText = document.createElement('span');
+    reprojectRow.append(reprojectCb, reprojectText);
+
+    const hasGeom = this.hasControllerContent();
+    const refreshModalHints = (): void => {
+      kommunSuggestionWrap.replaceChildren();
+      const k = findKommun(kommunSel.value);
+      if (k) {
+        const sugCrs = defaultCrsForKommun(k.kod);
+        const sugProfile = defaultProfileForKommun(k.kod);
+        const needCrs = sugCrs.toUpperCase() !== crsSel.value.toUpperCase();
+        const needProf = sugProfile !== profileSel.value;
+        if (needCrs || needProf) {
+          kommunSuggestionWrap.hidden = false;
+          const p = document.createElement('p');
+          p.className = 'pv-muted';
+          p.textContent = `Förvalt för ${k.namn}: ${CRS_FRIENDLY_NAMES[sugCrs] ?? sugCrs} (${sugCrs}) · ${getProfile(sugProfile).displayName}.`;
+          const btnRow = document.createElement('div');
+          btnRow.className = 'pv-btn-row pv-mt-sm';
+          if (needCrs) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'pv-btn pv-btn-sm';
+            b.setAttribute('data-testid', 'plan-meta-modal-apply-kommun-crs');
+            b.textContent = `Byt CRS till ${sugCrs}`;
+            b.addEventListener('click', () => {
+              crsSel.value = sugCrs;
+              refreshModalHints();
+            });
+            btnRow.appendChild(b);
+          }
+          if (needProf) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'pv-btn pv-btn-sm';
+            b.setAttribute('data-testid', 'plan-meta-modal-apply-kommun-profile');
+            b.textContent = `Byt kartstil (${getProfile(sugProfile).displayName})`;
+            b.addEventListener('click', () => {
+              profileSel.value = sugProfile;
+              refreshModalHints();
+            });
+            btnRow.appendChild(b);
+          }
+          kommunSuggestionWrap.append(p, btnRow);
+        } else {
+          kommunSuggestionWrap.hidden = true;
+        }
+      } else {
+        kommunSuggestionWrap.hidden = true;
+      }
+
+      const crsChanged = crsSel.value.toUpperCase() !== this.state.crs.toUpperCase();
+      reprojectRow.hidden = !(hasGeom && crsChanged);
+      if (!reprojectRow.hidden) {
+        reprojectText.textContent = `Transformera ritade plankoordinater (${this.state.crs} → ${crsSel.value})`;
+      } else {
+        reprojectCb.checked = false;
+      }
+    };
+
+    kommunSel.addEventListener('change', refreshModalHints);
+    crsSel.addEventListener('change', refreshModalHints);
+    profileSel.addEventListener('change', refreshModalHints);
+    refreshModalHints();
+
+    const skedeSel = document.createElement('select');
+    skedeSel.className = 'pv-select';
+    skedeSel.setAttribute('data-testid', 'plan-meta-modal-skede');
+    const currentSkede = meta.skede || 'Samråd';
+    const skedeChoices = ['Samråd', 'Granskning', 'Antagande', 'Laga kraft'];
+    for (const s of skedeChoices.includes(currentSkede) ? skedeChoices : [currentSkede, ...skedeChoices]) {
+      const opt = document.createElement('option');
+      opt.value = s;
+      opt.textContent = s;
+      if (s === currentSkede) opt.selected = true;
+      skedeSel.appendChild(opt);
+    }
+
+    const statusSel = document.createElement('select');
+    statusSel.className = 'pv-select';
+    statusSel.setAttribute('data-testid', 'plan-meta-modal-status');
+    const currentStatus = meta.status || 'Påbörjad';
+    const statusChoices = ['Påbörjad', 'Samråd', 'Granskning', 'Antagen', 'Laga kraft'];
+    for (const s of statusChoices.includes(currentStatus) ? statusChoices : [currentStatus, ...statusChoices]) {
+      const opt = document.createElement('option');
+      opt.value = s;
+      opt.textContent = s;
+      if (s === currentStatus) opt.selected = true;
+      statusSel.appendChild(opt);
+    }
+
+    const genInp = document.createElement('input');
+    genInp.type = 'number';
+    genInp.min = '5';
+    genInp.max = '15';
+    genInp.className = 'pv-input';
+    genInp.value = String(meta.genomforandetid_ar ?? 10);
+    genInp.setAttribute('data-testid', 'plan-meta-modal-genomforandetid');
+
+    const huvSel = document.createElement('select');
+    huvSel.className = 'pv-select';
+    huvSel.setAttribute('data-testid', 'plan-meta-modal-huvudmannaskap');
+    for (const val of ['Kommunalt', 'Enskilt'] as const) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = val;
+      if ((meta.huvudmannaskap ?? 'Kommunalt').toLowerCase() === val.toLowerCase()) {
+        opt.selected = true;
+      }
+      huvSel.appendChild(opt);
+    }
+
+    const kommunWrap = field('Kommun', kommunSel, 'pv-plan-meta-kommun');
+    kommunWrap.appendChild(kommunSuggestionWrap);
+
+    const crsWrap = field('Koordinatsystem', crsSel, 'pv-plan-meta-crs');
+    crsWrap.appendChild(reprojectRow);
+
+    body.append(
+      field('Plannamn', nameInp, 'pv-plan-meta-name'),
+      field('Diarienummer', dnrInp, 'pv-plan-meta-dnr'),
+      field('Aktbeteckning', aktInp, 'pv-plan-meta-akt'),
+      kommunWrap,
+      crsWrap,
+      field('Kartstil', profileSel, 'pv-plan-meta-profile'),
+      field('Skede', skedeSel, 'pv-plan-meta-skede'),
+      field('Status', statusSel, 'pv-plan-meta-status'),
+      field('Genomförandetid (5–15 år)', genInp, 'pv-plan-meta-genomforandetid'),
+      field('Huvudmannaskap', huvSel, 'pv-plan-meta-huvudmannaskap'),
+    );
+
+    const footer = document.createElement('div');
+    footer.className = 'pv-modal-footer';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'pv-btn';
+    cancelBtn.setAttribute('data-testid', 'plan-meta-modal-cancel');
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => {
+      this.state.isPlanMetaModalOpen = false;
+      this.render();
+    });
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'pv-btn pv-btn-primary';
+    saveBtn.setAttribute('data-testid', 'plan-meta-modal-save');
+    saveBtn.textContent = 'Spara ändringar';
+    saveBtn.addEventListener('click', () => {
+      const kommun = findKommun(kommunSel.value);
+      const genParsed = Math.trunc(Number(genInp.value));
+      const genAr = Number.isFinite(genParsed) && genParsed >= 1 ? genParsed : meta.genomforandetid_ar;
+      this.applyMetadataPatch({
+        plannamn: nameInp.value.trim() || 'Ny detaljplan',
+        diarienummer: dnrInp.value.trim() || null,
+        aktbeteckning: aktInp.value.trim() || null,
+        kommunkod: kommun ? kommun.kod : null,
+        kommunnamn: kommun ? kommun.namn : null,
+        skede: skedeSel.value,
+        status: statusSel.value,
+        genomforandetid_ar: genAr,
+        huvudmannaskap: huvSel.value,
+      });
+      this.state.sheetConfig = { ...this.state.sheetConfig, profileId: profileSel.value };
+      const nextCrs = crsSel.value || this.state.crs;
+      this.applyCrsChange(nextCrs, { reprojectCoordinates: reprojectCb.checked });
+      this.state.isPlanMetaModalOpen = false;
+      this.state.feedback = {
+        kind: 'ok',
+        message: `Planuppgifter uppdaterade (${this.state.planMetadata.plannamn}, ${this.state.crs}).`,
+        step: this.state.activeStep,
+      };
+      this.render();
+    });
+
+    footer.append(cancelBtn, saveBtn);
+    modal.append(header, body, footer);
+    backdrop.appendChild(modal);
+    queueMicrotask(() => nameInp.focus());
+    return backdrop;
+  }
+
   private renderAboutModal(): HTMLElement {
     const backdrop = document.createElement('div');
     backdrop.className = 'pv-modal-backdrop';
@@ -2638,13 +3385,47 @@ export class PlanverktygetApp {
     brandSep.setAttribute('aria-hidden', 'true');
     brandSep.textContent = '·';
 
-    const brandProject = document.createElement('span');
-    brandProject.className = 'pv-brand-project';
     const activeProjectName = this.state.planDoc
       ? (this.state.planMetadata.plannamn?.trim() || 'Ny detaljplan')
       : 'Nytt projekt';
-    brandProject.textContent = activeProjectName;
-    brandProject.title = activeProjectName;
+    let brandProject: HTMLElement;
+    if (this.state.planDoc) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pv-brand-project';
+      btn.setAttribute('data-testid', 'header-plan-meta-btn');
+      btn.textContent = activeProjectName;
+      btn.title = `${activeProjectName} — ${I18N_SV.step1.editMetadataTooltip}`;
+      btn.style.border = '0';
+      btn.style.background = 'transparent';
+      btn.style.padding = '0 2px';
+      btn.style.margin = '0';
+      btn.style.cursor = 'pointer';
+      btn.style.font = 'inherit';
+      btn.style.textAlign = 'left';
+      btn.style.textDecoration = 'underline';
+      btn.style.textDecorationColor = 'rgba(31, 41, 51, 0.25)';
+      btn.style.textUnderlineOffset = '3px';
+      setElementTooltip(btn, {
+        title: activeProjectName,
+        desc: I18N_SV.step1.editMetadataTooltip,
+        side: 'bottom',
+      });
+      btn.addEventListener('click', () => {
+        this.state.isPlanMetaModalOpen = true;
+        this.state.isHelpModalOpen = false;
+        this.state.isOmModalOpen = false;
+        this.render();
+      });
+      brandProject = btn;
+    } else {
+      const span = document.createElement('span');
+      span.className = 'pv-brand-project';
+      span.textContent = activeProjectName;
+      span.title = activeProjectName;
+      brandProject = span;
+    }
+    this.brandProjectEl = brandProject;
 
     brandCapsule.append(brandSvg, brandTitle, brandSep, brandProject);
 
@@ -2682,8 +3463,7 @@ export class PlanverktygetApp {
 
       btn.append(numSpan, labelSpan);
       btn.addEventListener('click', () => {
-        this.state.activeStep = step.id;
-        this.render();
+        this.navigateToStep(step.id);
       });
       nav.appendChild(btn);
     });
@@ -2774,21 +3554,45 @@ export class PlanverktygetApp {
           this.state.planDoc = doc;
           this.state.planFileName = fileName;
           this.state.focusedIssue = null;
+          this.state.isPlanMetaModalOpen = false;
           this.state.pendingDraft = null;
           const crs = getDocumentCrsString(doc);
           if (crs) this.state.crs = crs;
 
-          const bounds = computePlanBounds(gpkgLayersToEngineLayers(doc.layers));
+          const loadedLayers = gpkgLayersToEngineLayers(doc.layers);
+          const bounds = computePlanBounds(loadedLayers);
           if (bounds) {
             const cx = 0.5 * (bounds[0] + bounds[2]);
             const cy = 0.5 * (bounds[1] + bounds[3]);
             this.state.viewCenter = { e: cx, n: cy };
             this.state.viewOrigin = { e: cx, n: cy };
             this.state.cursorCoord = { n: cy, e: cx };
+            this.state.scaleDenominator = chooseMapFitScale(
+              Math.max(40, bounds[2] - bounds[0]),
+              Math.max(40, bounds[3] - bounds[1]),
+              220,
+              150,
+            );
+          } else if (this.state.grundkartaDoc) {
+            const gkItems = buildGrundkartaItemsForSheet(
+              this.state.grundkartaDoc,
+              this.state.grundkartaLayers,
+            );
+            const robust = computeRobustGrundkartaBounds(gkItems);
+            if (robust) {
+              const [minX, minY, maxX, maxY] = robust.bounds;
+              const cx = 0.5 * (minX + maxX);
+              const cy = 0.5 * (minY + maxY);
+              this.state.viewCenter = { e: cx, n: cy };
+              this.state.viewOrigin = { e: cx, n: cy };
+              this.state.cursorCoord = { n: cy, e: cx };
+              this.state.scaleDenominator = chooseMapFitScale(maxX - minX, maxY - minY, 230, 140);
+              this.pendingAutoFitGrundkarta = true;
+            }
           }
           this.rebuildControllerFromPlanDoc(doc);
           this.state.planLegend = derivePlanLegendFromLayers(
-            gpkgLayersToEngineLayers(doc.layers),
+            loadedLayers,
             BoverketCatalog.load(),
           );
           this.state.extraLayerToggles = createDefaultExtraLayerToggles();
@@ -2800,6 +3604,8 @@ export class PlanverktygetApp {
           this.state.planbeskrivningState = null;
           this.state.solstudieMode = 'matrix';
           this.state.solstudieSunHoursDate = '2027-06-21';
+          this.state.physicalModelConfig = createDefaultPhysicalModelConfig();
+          this.state.sheetDisplayOptions = {};
           this.state.illustrationStudio = createDefaultStudioDocument(
             this.state.planMetadata.plannamn,
           );
@@ -2839,6 +3645,23 @@ export class PlanverktygetApp {
           this.gkSnapDirty = true;
           this.cadController.setGrundkartaFeatures(this.collectGrundkartaFeatures());
 
+          this.state.solstudieOverrides = {
+            defaultExistingHeightM: this.state.solstudieOverrides.defaultExistingHeightM,
+            buildingHeightById: {},
+            demolishedBuildingIds: [],
+          };
+          void saveSolstudieOverrides(this.state.solstudieOverrides).catch(() => {});
+          this.state.physicalModelConfig = {
+            ...this.state.physicalModelConfig,
+            buildingOverrides: {},
+            engraveLayers: {},
+          };
+          for (const key of Array.from(this.state.collapsedGkGroups)) {
+            if (!key.startsWith('underlay:')) {
+              this.state.collapsedGkGroups.delete(key);
+            }
+          }
+
           if (
             this.state.grundkartaLayers.filter((l) => !l.isCadUnderlay && l.tableName === 'gk_ovrigt')
               .length > 8
@@ -2851,6 +3674,7 @@ export class PlanverktygetApp {
             computePlanBounds(gpkgLayersToEngineLayers(this.state.planDoc.layers)) !== null;
 
           if (!hasPlanGeometry) {
+            this.state.focusedIssue = null;
             const gkItems = buildGrundkartaItemsForSheet(doc, this.state.grundkartaLayers);
             const robust = computeRobustGrundkartaBounds(gkItems);
             if (robust) {
@@ -2903,9 +3727,22 @@ export class PlanverktygetApp {
           this.updateStatusScale(scaleDenominator);
         },
         onCrsChanged: (crs) => {
-          this.state.crs = crs;
-          this.applyMetadataPatch({ crs_plan: crs });
+          this.applyCrsChange(crs);
+          this.render();
+        },
+        onMetadataChanged: (patch) => {
+          this.applyMetadataPatch(patch);
           this.scheduleDraftSave();
+        },
+        onProfileChanged: (profileId) => {
+          this.state.sheetConfig = { ...this.state.sheetConfig, profileId };
+          this.scheduleDraftSave();
+          this.render();
+        },
+        onOpenPlanMetadataModal: () => {
+          this.state.isPlanMetaModalOpen = true;
+          this.state.isHelpModalOpen = false;
+          this.state.isOmModalOpen = false;
           this.render();
         },
         onCursorMoved: (n, e) => {
@@ -2948,6 +3785,7 @@ export class PlanverktygetApp {
           autoFitGrundkarta: this.pendingAutoFitGrundkarta,
           isDetailCollapsed: this.state.isUnderlagDetailCollapsed,
           collapsedPanelSections: this.state.collapsedPanelSections,
+          planMetadata: this.state.planMetadata,
           feedback: this.feedbackForStep(1),
         },
         step1Callbacks,
@@ -2982,7 +3820,9 @@ export class PlanverktygetApp {
                 this.cadController.graph.addAdminFeature(props, null);
                 return true;
               });
-              this.syncControllerToPlanDoc();
+              if (this.state.planDoc) {
+                this.syncControllerToPlanDoc();
+              }
             }
             this.scheduleDraftSave();
             this.render();
@@ -2990,26 +3830,8 @@ export class PlanverktygetApp {
           onUpdateLegendItem: (id, updated) => {
             this.updateLegendItemAndPropagate(id, updated);
           },
-          onRemoveLegendItem: (id) => {
-            const removed = this.state.planLegend.find((i) => i.id === id);
-            this.state.planLegend = this.state.planLegend.filter((i) => i.id !== id);
-            if (this.state.activeLegendItemId === id) {
-              this.state.activeLegendItemId = null;
-            }
-            if (removed?.isPlanWide) {
-              for (const af of Array.from(this.cadController.graph.adminFeatures.values())) {
-                if (
-                  af.geometry === null &&
-                  String(af.properties['katalog_uuid'] ?? '') === removed.katalogUuid &&
-                  String(af.properties['formulering'] ?? '') === removed.formulering
-                ) {
-                  this.cadController.graph.deleteAdminFeature(af.id);
-                }
-              }
-              this.syncControllerToPlanDoc();
-            }
-            this.scheduleDraftSave();
-            this.render();
+          onRemoveLegendItem: (id, opts) => {
+            this.removeLegendItemAndCleanup(id, opts);
           },
           onAddStarterLegend: () => {
             const starters = createDefaultStarterLegend(BoverketCatalog.load());
@@ -3022,8 +3844,7 @@ export class PlanverktygetApp {
             this.render();
           },
           onGoToRita: () => {
-            this.state.activeStep = 3;
-            this.render();
+            this.navigateToStep(3);
           },
           onCreateNewPlan: (templateId?: PlanTemplateId) => {
             this.state.kommunDialog = { mode: 'new', templateId };
@@ -3084,12 +3905,7 @@ export class PlanverktygetApp {
           onGraphMutated: () => {
             this.state.focusedIssue = null;
             const layers = this.syncControllerToPlanDoc();
-            const derived = derivePlanLegendFromLayers(layers, BoverketCatalog.load());
-            const existingSigs = new Set(this.state.planLegend.map((i) => legendSignature(i)));
-            const newlyDrawn = derived.filter((d) => !existingSigs.has(legendSignature(d)));
-            if (newlyDrawn.length > 0) {
-              this.state.planLegend = [...this.state.planLegend, ...newlyDrawn];
-            }
+            this.mergeDerivedLegendItems(layers);
             this.scheduleDraftSave();
             this.evaluateTaraChallengeProgress();
             return layers;
@@ -3105,10 +3921,7 @@ export class PlanverktygetApp {
           },
           onSavePlan: () => this.saveCurrentPlan(),
           onCrsChanged: (crs) => {
-            this.state.crs = crs;
-            this.applyMetadataPatch({ crs_plan: crs });
-            this.syncControllerToPlanDoc();
-            this.scheduleDraftSave();
+            this.applyCrsChange(crs);
             this.render();
           },
           onViewChanged: (centerE, centerN, scaleDenominator) => {
@@ -3148,8 +3961,7 @@ export class PlanverktygetApp {
             this.render();
           },
           onOpenTeckenforklaring: () => {
-            this.state.activeStep = 2;
-            this.render();
+            this.navigateToStep(2);
           },
           onLabelPositionsChanged: (next) => {
             this.state.labelPositions = { ...next };
@@ -3208,18 +4020,15 @@ export class PlanverktygetApp {
             this.render();
           },
           onGoToTeckenforklaring: () => {
-            this.state.activeStep = 2;
-            this.render();
+            this.navigateToStep(2);
           },
           onOpenInEditor: (issue) => {
             this.state.focusedIssue = issue;
             this.selectIssueObjectInController(issue);
-            this.state.activeStep = 3;
-            this.render();
+            this.navigateToStep(3);
           },
           onGoToBlad: () => {
-            this.state.activeStep = 5;
-            this.render();
+            this.navigateToStep(5);
           },
           onRevalidate: () => {
             this.render();
@@ -3240,12 +4049,7 @@ export class PlanverktygetApp {
               project.layers,
               this.state.crs,
             );
-            const derived = derivePlanLegendFromLayers(project.layers, BoverketCatalog.load());
-            const existingSigs = new Set(this.state.planLegend.map((i) => legendSignature(i)));
-            const newlyAdded = derived.filter((item) => !existingSigs.has(legendSignature(item)));
-            if (newlyAdded.length > 0) {
-              this.state.planLegend = [...this.state.planLegend, ...newlyAdded];
-            }
+            this.mergeDerivedLegendItems(project.layers);
             const totalChanges =
               result.snappedNodes +
               result.clippedOverlaps +
@@ -3394,8 +4198,7 @@ export class PlanverktygetApp {
         },
         {
           onGoToGranska: () => {
-            this.state.activeStep = 4;
-            this.render();
+            this.navigateToStep(4);
           },
           onFeedback: (feedback) => {
             this.state.feedback = feedback ? { ...feedback, step: 6 } : null;
@@ -3461,8 +4264,7 @@ export class PlanverktygetApp {
       goBladBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
       goBladBtn.append(document.createTextNode('Gå till Blad'), makeIcon(ArrowRight));
       goBladBtn.addEventListener('click', () => {
-        this.state.activeStep = 5;
-        this.render();
+        this.navigateToStep(5);
       });
       headerActions.append(recheckBtn, goBladBtn);
     } else if (this.state.activeStep === 5) {
@@ -3689,8 +4491,7 @@ export class PlanverktygetApp {
           }
         },
         onJumpToStep: (targetStep) => {
-          this.state.activeStep = targetStep;
-          this.render();
+          this.navigateToStep(targetStep);
         },
         onRestart: () => {
           this.startTaraChallenge();
@@ -3713,6 +4514,9 @@ export class PlanverktygetApp {
     }
     if (this.state.isOmModalOpen) {
       shell.appendChild(this.renderAboutModal());
+    }
+    if (this.state.isPlanMetaModalOpen) {
+      shell.appendChild(this.renderPlanMetadataModal());
     }
     if (this.state.kommunDialog) {
       shell.appendChild(

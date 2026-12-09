@@ -93,6 +93,8 @@ export const I18N_SV = {
     importNgpUnknownCodesPrefix: 'Okända bestämmelsekoder: ',
     templatesHeading: 'Planmall',
     templateLabel: 'Välj planmall',
+    editMetadataTooltip: 'Ändra plannamn, diarienummer, kommun och koordinatsystem',
+    metadataModalTitle: 'Planuppgifter & kommun',
     templateNames: {
       tom: 'Tom',
       bostadskvarter_gata: 'Bostadskvarter + Gata',

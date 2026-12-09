@@ -125,7 +125,9 @@ function safeJsonEmbed(data: unknown): string {
 }
 
 function r2(n: number): number {
-  return Math.round(n * 100) / 100;
+  if (!Number.isFinite(n)) return 0;
+  const out = Math.round(n * 100) / 100;
+  return Object.is(out, -0) ? 0 : out;
 }
 
 function roundPoly(poly: PcPolygon): number[][][] {
@@ -1725,10 +1727,12 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
         var ls = sp.legalSpans[lsi];
         var x0 = sx(ls.s0), x1 = sx(ls.s1);
         var yBot = sy(ls.baseZ), yTop = sy(ls.topZ);
+        var rectTop = Math.min(yBot, yTop);
+        var rectH = Math.max(2, Math.abs(yBot - yTop));
         if (ls.kind === 'byggratt' || ls.kind === 'korsmark' || ls.kind === 'under_mark') {
           var dash = ls.kind === 'under_mark' ? 'stroke-dasharray="4 3"' : '';
-          out += '<rect x="' + x0 + '" y="' + yTop + '" width="' + Math.max(2, x1 - x0) + '" height="' + Math.max(2, yBot - yTop) + '" fill="' + esc(ls.facadeHex || '#DCE6DF') + '" fill-opacity="0.72" stroke="#181A1C" stroke-width="1.5" ' + dash + '/>';
-          out += '<text x="' + ((x0 + x1) * 0.5) + '" y="' + Math.max(14, yTop - 6) + '" text-anchor="middle" font-size="11" font-weight="700" font-family="IBM Plex Mono, monospace" fill="#181A1C">' + esc(ls.beteckning) + (ls.hText ? ' (' + esc(ls.hText) + ')' : '') + '</text>';
+          out += '<rect x="' + x0 + '" y="' + rectTop + '" width="' + Math.max(2, x1 - x0) + '" height="' + rectH + '" fill="' + esc(ls.facadeHex || '#DCE6DF') + '" fill-opacity="0.72" stroke="#181A1C" stroke-width="1.5" ' + dash + '/>';
+          out += '<text x="' + ((x0 + x1) * 0.5) + '" y="' + Math.max(14, rectTop - 6) + '" text-anchor="middle" font-size="11" font-weight="700" font-family="IBM Plex Mono, monospace" fill="#181A1C">' + esc(ls.beteckning) + (ls.hText ? ' (' + esc(ls.hText) + ')' : '') + '</text>';
         }
       }
       for (var bci = 0; bci < sp.buildingCuts.length; bci++) {
@@ -1736,7 +1740,7 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
         if (!bc.isExisting) continue;
         var bx0 = sx(bc.s0), bx1 = sx(bc.s1);
         var byBot = sy(bc.baseZ), byTop = sy(bc.topZ);
-        out += '<rect x="' + bx0 + '" y="' + byTop + '" width="' + Math.max(2, bx1 - bx0) + '" height="' + Math.max(2, byBot - byTop) + '" fill="#E2E6EA" fill-opacity="0.85" stroke="#525C65" stroke-width="1"/>';
+        out += '<rect x="' + bx0 + '" y="' + Math.min(byBot, byTop) + '" width="' + Math.max(2, bx1 - bx0) + '" height="' + Math.max(2, Math.abs(byBot - byTop)) + '" fill="#E2E6EA" fill-opacity="0.85" stroke="#525C65" stroke-width="1"/>';
       }
       out += '<text x="' + padL + '" y="' + (h - 10) + '" font-size="13" font-weight="700" fill="#181A1C">' + esc(sp.labelA) + '</text>';
       out += '<text x="' + (w - padR) + '" y="' + (h - 10) + '" text-anchor="end" font-size="13" font-weight="700" fill="#181A1C">' + esc(sp.labelB) + ' (' + esc(sp.lengthM) + ' m \u00b7 ' + esc(sp.hojdSystem) + ')</text>';
@@ -1884,6 +1888,8 @@ export function buildSamradsvyHtml(opts: SamradsvyExportOptions): string {
           shReadout.textContent = 'Vald punkt: ' + hrs.replace('.', ',') + ' h direkt solljus (' + (Number(hrs) >= 5 ? 'uppfyller Boverkets \u2265 5 h riktvärde' : 'under 5 h riktvärde') + ').';
         }
       });
+    } else if (shReadout) {
+      shReadout.textContent = 'Ingen friyta inom planområdet att beräkna soltimmeskarta för.';
     }
   })();
   </script>

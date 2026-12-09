@@ -92,9 +92,15 @@ const GREEN_USE_CODES = new Set(['PARK', 'NATUR', 'SKYDD', 'GRÖN']);
 const SWEDISH_PARCEL_LABEL_RE =
   /^[A-ZÅÄÖ][A-ZÅÄÖa-zåäö0-9\s\-]{1,40}\s+\d+(?::\d+)?(?:\s*[A-Za-z])?$/;
 
+function finiteOrZero(val: number): number {
+  return Number.isFinite(val) && val > 0 ? val : 0;
+}
+
 function roundDecimals(val: number, decimals: number): number {
+  if (!Number.isFinite(val)) return 0;
   const factor = Math.pow(10, decimals);
-  return Math.round(val * factor) / factor;
+  const out = Math.round(val * factor) / factor;
+  return Object.is(out, -0) ? 0 : out;
 }
 
 function propStr(props: FeatureProperties, key: string): string {
@@ -446,7 +452,15 @@ function computeAffectedProperties(
           const ay = line[i][1];
           const bx = line[i + 1][0];
           const by = line[i + 1][1];
-          if (Math.hypot(bx - ax, by - ay) <= 1e-6) continue;
+          if (
+            !Number.isFinite(ax) ||
+            !Number.isFinite(ay) ||
+            !Number.isFinite(bx) ||
+            !Number.isFinite(by) ||
+            Math.hypot(bx - ax, by - ay) <= 1e-6
+          ) {
+            continue;
+          }
           lineSegments.push({ ax, ay, bx, by, sources: [0], closure: false });
         }
       }
@@ -537,9 +551,10 @@ function computeAffectedProperties(
     if (!pBbox || !bboxOverlaps(pBbox, planBbox, adjacentBufferM + 0.5)) continue;
 
     const inter = intersectPolygons(parcel.polys, planPolys);
-    const affectedArea = multiPolygonArea2D(inter);
+    const affectedArea = finiteOrZero(multiPolygonArea2D(inter));
     const isInside = affectedArea > 1e-2;
     const minDist = isInside ? 0 : polygonsMinDistance(parcel.polys, planPolys);
+    if (!Number.isFinite(minDist)) continue;
 
     if (!isInside) {
       if (adjacentBufferM <= 0) continue;
@@ -585,7 +600,9 @@ function computeAffectedProperties(
   // Fallback for open line-only fastighetsgranser with unconsumed labelPoints
   for (const lp of labelPoints) {
     if (lp.consumed) continue;
+    if (!Number.isFinite(lp.x) || !Number.isFinite(lp.y)) continue;
     const dist = pointToPolygonsDist(lp.x, lp.y, planPolys);
+    if (!Number.isFinite(dist)) continue;
     const isInside = pointInPolygons(lp.x, lp.y, planPolys);
     if (!isInside && (adjacentBufferM <= 0 || dist > adjacentBufferM + 1e-4)) continue;
 
@@ -661,11 +678,11 @@ export function computePlanKeyFigures(
     layers.planomrade.flatMap((f) => extractPolygons2D(f.geometry)),
   );
   const allAnvPolys = layers.anvandningsomrade.flatMap((f) => extractPolygons2D(f.geometry));
-  const rawPlanAreaM2 = multiPolygonArea2D(planPolys);
+  const rawPlanAreaM2 = finiteOrZero(multiPolygonArea2D(planPolys));
   const effectivePlanPolys = planPolys.length > 0 ? planPolys : unionPolygons(allAnvPolys);
   const planAreaM2 =
-    rawPlanAreaM2 > 0 ? rawPlanAreaM2 : multiPolygonArea2D(effectivePlanPolys);
-  const planAreaHa = planAreaM2 / 10000;
+    rawPlanAreaM2 > 0 ? rawPlanAreaM2 : finiteOrZero(multiPolygonArea2D(effectivePlanPolys));
+  const planAreaHa = planAreaM2 > 0 ? planAreaM2 / 10000 : 0;
 
   let kvartersmarkM2 = 0;
   let allmanPlatsM2 = 0;
@@ -686,7 +703,8 @@ export function computePlanKeyFigures(
   for (const feat of layers.anvandningsomrade) {
     const polys = extractPolygons2D(feat.geometry);
     if (polys.length === 0) continue;
-    const area = multiPolygonArea2D(polys);
+    const area = finiteOrZero(multiPolygonArea2D(polys));
+    if (area <= 0) continue;
     const primar = propStr(feat.properties, 'primar_beteckning') || propStr(feat.properties, 'beteckning');
     const beteckning = propStr(feat.properties, 'kombinerad_beteckning') || primar || '?';
     const form = inferAnvandningsform(feat.properties, primar || beteckning);
@@ -766,14 +784,16 @@ export function computePlanKeyFigures(
   const prickUnion = unionPolygons(prickEntries.flatMap((e) => e.polys));
   const korsUnion = unionPolygons(korsEntries.flatMap((e) => e.polys));
 
-  const prickmarkM2 =
+  const prickmarkM2 = finiteOrZero(
     effectivePlanPolys.length > 0
       ? multiPolygonArea2D(intersectPolygons(prickUnion, effectivePlanPolys))
-      : multiPolygonArea2D(prickUnion);
-  const korsmarkM2 =
+      : multiPolygonArea2D(prickUnion),
+  );
+  const korsmarkM2 = finiteOrZero(
     effectivePlanPolys.length > 0
       ? multiPolygonArea2D(intersectPolygons(korsUnion, effectivePlanPolys))
-      : multiPolygonArea2D(korsUnion);
+      : multiPolygonArea2D(korsUnion),
+  );
 
   // Collect ground height points (same logic as envelope3d.ts) to exclude underground layers
   const groundHeightPts: Array<{ x: number; y: number; z: number }> = [];
@@ -879,7 +899,7 @@ export function computePlanKeyFigures(
     const bZones = differencePolygons(anv.polys, zoneExclusions);
     buildableZonePolys.push(...bZones);
   }
-  const buildableAreaM2 = multiPolygonArea2D(unionPolygons(buildableZonePolys));
+  const buildableAreaM2 = finiteOrZero(multiPolygonArea2D(unionPolygons(buildableZonePolys)));
 
   // Run 3D envelope to obtain BYA, height, and volume
   const envelope = build3dEnvelope(
@@ -914,13 +934,13 @@ export function computePlanKeyFigures(
   for (const feat of envelope.features) {
     if (feat.properties.part_type !== 'facade') continue;
     const fpArea = Number(feat.properties.footprint_area_m2 ?? 0);
-    if (fpArea <= 0) continue;
+    if (!Number.isFinite(fpArea) || fpArea <= 0) continue;
 
     const hBasis = String(feat.properties.height_basis ?? '');
-    const facadeH = Math.max(
-      floorHeightM,
-      Number(feat.properties.top_z_m ?? 0) - Number(feat.properties.base_z_m ?? 0),
-    );
+    const topZ = Number(feat.properties.top_z_m ?? 0);
+    const baseZ = Number(feat.properties.base_z_m ?? 0);
+    const rawH = Number.isFinite(topZ) && Number.isFinite(baseZ) ? topZ - baseZ : 0;
+    const facadeH = Math.max(floorHeightM, rawH);
     const floors =
       hBasis === 'vaningar'
         ? Math.max(1, Math.round(facadeH / floorHeightM))
@@ -933,13 +953,14 @@ export function computePlanKeyFigures(
         if (multiPolygonArea2D(intersectPolygons(srcAnv.polys, cap.polys)) > 1e-2) {
           const capVal =
             cap.kind === 'bta_pct' ? srcAnv.areaM2 * (cap.val / 100.0) : cap.val;
-          if (capVal > 0 && capVal < zoneBta) {
+          if (Number.isFinite(capVal) && capVal > 0 && capVal < zoneBta) {
             zoneBta = capVal;
           }
         }
       }
     }
 
+    if (!Number.isFinite(zoneBta) || zoneBta < 0) continue;
     estimatedBtaM2 += zoneBta;
 
     const bet = String(feat.properties.primar_beteckning ?? '').trim().toUpperCase();
@@ -956,11 +977,13 @@ export function computePlanKeyFigures(
     }
   }
 
-  const allowedByaM2 = roundDecimals(envelope.totalFootprintM2, 1);
-  const roundedBtaM2 = roundDecimals(estimatedBtaM2, 1);
-  const estimatedVolumeM3 = roundDecimals(envelope.totalVolumeM3, 1);
+  const allowedByaM2 = roundDecimals(finiteOrZero(envelope.totalFootprintM2), 1);
+  const roundedBtaM2 = roundDecimals(finiteOrZero(estimatedBtaM2), 1);
+  const estimatedVolumeM3 = roundDecimals(finiteOrZero(envelope.totalVolumeM3), 1);
   const estimatedDwellingCount =
-    residentialBtaM2 > 0 ? Math.max(1, Math.round(residentialBtaM2 / apartmentSizeM2)) : 0;
+    Number.isFinite(residentialBtaM2) && residentialBtaM2 > 0
+      ? Math.max(1, Math.round(residentialBtaM2 / apartmentSizeM2))
+      : 0;
 
   const exploateringstalBta =
     planAreaM2 > 0 && kvartersmarkM2 > 0 ? roundDecimals(roundedBtaM2 / planAreaM2, 3) : null;

@@ -2452,7 +2452,12 @@ export function applyProvisionToCell(
       if (existingFace) {
         const nextProps: FeatureProperties = {
           ...properties,
-          objekt_uuid: propStrClean(existingFace.properties, 'objekt_uuid') || propStrClean(properties, 'objekt_uuid') || createUuid(),
+          sekundar_anvandning: properties['sekundar_anvandning'] ?? null,
+          sekundar_katalog_uuid: properties['sekundar_katalog_uuid'] ?? null,
+          objekt_uuid:
+            propStrClean(existingFace.properties, 'objekt_uuid') ||
+            propStrClean(properties, 'objekt_uuid') ||
+            createUuid(),
         };
         graph.updateFaceProperties(existingFace.id, nextProps);
         return { ok: true, action: 'replace', faceId: existingFace.id, warning: null };

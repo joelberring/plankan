@@ -3,7 +3,12 @@ import {
   NEUTRAL_PROFILE_ID,
   BoverketCatalog,
   CATALOG_ATTRIBUTION,
+  CRS_FRIENDLY_NAMES,
+  KOMMUNER,
+  defaultCrsForKommun,
+  defaultProfileForKommun,
   extractPlanMetadata,
+  findKommun,
   formatProvisions,
   getProfile,
   gpkgLayersToEngineLayers,
@@ -11,7 +16,9 @@ import {
   parseEpsgCode,
   SWEREF99_ZONER,
   validateDetaljplan,
+  type Kommun,
   type PlanLayersMap,
+  type PlanMetadata,
   type PlanTemplateId,
 } from '../../engine';
 import {
@@ -80,6 +87,7 @@ export interface Step1State {
   autoFitGrundkarta?: boolean;
   isDetailCollapsed?: boolean;
   collapsedPanelSections?: Set<string>;
+  planMetadata?: PlanMetadata;
   feedback: { kind: 'ok' | 'err'; message: string } | null;
 }
 
@@ -88,6 +96,9 @@ export interface Step1Callbacks {
   onToggleDetailCollapsed?: (collapsed: boolean) => void;
   onCreateNewPlan: (templateId?: PlanTemplateId) => void;
   onOpenAbout?: () => void;
+  onMetadataChanged?: (patch: Partial<PlanMetadata>) => void;
+  onProfileChanged?: (profileId: string) => void;
+  onOpenPlanMetadataModal?: () => void;
   onPlanLoaded: (doc: GpkgDocument, fileName: string, rawBytes: Uint8Array) => void;
   onPlanSaved: (fileName: string, savedBytes: Uint8Array) => void;
   onGrundkartaLoaded: (doc: GpkgDocument, fileName: string, rawBytes: Uint8Array) => void;
@@ -1450,6 +1461,8 @@ export function renderStep1Underlag(
           kind: 'err',
           message: `${I18N_SV.step1.loadErrorPrefix}${msg}`,
         });
+      } finally {
+        dxfFileInput.value = '';
       }
     })();
   });
@@ -1581,14 +1594,14 @@ export function renderStep1Underlag(
     openPlanStartBtn.className = 'pv-btn';
     openPlanStartBtn.setAttribute('data-testid', 'start-open-gpkg-btn');
     openPlanStartBtn.append(makeIcon(FolderOpen, 15), document.createTextNode('Öppna plan (.gpkg / NGP)'));
-    openPlanStartBtn.addEventListener('click', () => openBtn.click());
+    openPlanStartBtn.addEventListener('click', () => void handleOpenPlan());
 
     const openGkStartBtn = document.createElement('button');
     openGkStartBtn.type = 'button';
     openGkStartBtn.className = 'pv-btn';
     openGkStartBtn.setAttribute('data-testid', 'start-open-grundkarta-btn');
     openGkStartBtn.append(makeIcon(Layers, 15), document.createTextNode('Öppna grundkarta'));
-    openGkStartBtn.addEventListener('click', () => gkBtn.click());
+    openGkStartBtn.addEventListener('click', () => void handleOpenGrundkarta());
 
     secondary.append(openPlanStartBtn, openGkStartBtn);
 
@@ -1688,32 +1701,281 @@ export function renderStep1Underlag(
     );
 
     const planProps = state.planDoc.layers['planomrade']?.features[0]?.properties ?? {};
-    const crs = getDocumentCrsString(state.planDoc);
+    const liveMeta = state.planMetadata;
+    const crs = getDocumentCrsString(state.planDoc) ?? liveMeta?.crs_plan ?? state.crs;
+    const metaVal = (key: keyof PlanMetadata): string => {
+      const fromLive = liveMeta?.[key];
+      if (fromLive !== undefined && fromLive !== null && String(fromLive) !== '') {
+        return String(fromLive);
+      }
+      const fromLayer = planProps[key as string];
+      return fromLayer !== undefined && fromLayer !== null ? String(fromLayer) : '';
+    };
 
-    const kv = document.createElement('div');
-    kv.className = 'pv-kv-grid';
-    const pairs: Array<[string, string]> = [
-      [I18N_SV.metadataLabels.plannamn, formatMetaValue(planProps.plannamn)],
-      [I18N_SV.metadataLabels.aktbeteckning, formatMetaValue(planProps.aktbeteckning)],
-      [I18N_SV.metadataLabels.diarienummer, formatMetaValue(planProps.diarienummer)],
-      [I18N_SV.metadataLabels.kommunnamn, formatMetaValue(planProps.kommunnamn)],
-      [I18N_SV.metadataLabels.skede, formatMetaValue(planProps.skede)],
-      [I18N_SV.metadataLabels.status, formatMetaValue(planProps.status)],
-      [I18N_SV.metadataLabels.crs_plan, formatMetaValue(planProps.crs_plan ?? crs)],
-      [I18N_SV.metadataLabels.crs_hojd, formatMetaValue(planProps.crs_hojd ?? 'RH 2000')],
-    ];
+    if (callbacks.onMetadataChanged) {
+      const formGrid = document.createElement('div');
+      formGrid.className = 'pv-form-grid';
 
-    for (const [k, v] of pairs) {
-      const kEl = document.createElement('div');
-      kEl.className = 'pv-kv-key';
-      kEl.textContent = k;
-      const vEl = document.createElement('div');
-      vEl.className = 'pv-kv-val';
-      vEl.textContent = v;
-      kv.append(kEl, vEl);
+      const makeMetaInput = (
+        labelText: string,
+        testId: string,
+        initialValue: string,
+        placeholder: string,
+        onCommit: (val: string) => void,
+      ): HTMLElement => {
+        const field = document.createElement('div');
+        field.className = 'pv-field';
+        const lbl = document.createElement('label');
+        lbl.textContent = labelText;
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.className = 'pv-input';
+        inp.placeholder = placeholder;
+        inp.setAttribute('data-testid', testId);
+        inp.value = initialValue;
+        inp.addEventListener('input', () => onCommit(inp.value.trim()));
+        inp.addEventListener('change', () => onCommit(inp.value.trim()));
+        field.append(lbl, inp);
+        return field;
+      };
+
+      const makeMetaSelect = (
+        labelText: string,
+        testId: string,
+        currentValue: string,
+        choices: readonly string[],
+        onCommit: (val: string) => void,
+      ): HTMLElement => {
+        const field = document.createElement('div');
+        field.className = 'pv-field';
+        const lbl = document.createElement('label');
+        lbl.textContent = labelText;
+        const sel = document.createElement('select');
+        sel.className = 'pv-select';
+        sel.setAttribute('data-testid', testId);
+        const allChoices =
+          currentValue && !choices.includes(currentValue)
+            ? [currentValue, ...choices]
+            : choices;
+        for (const c of allChoices) {
+          const opt = document.createElement('option');
+          opt.value = c;
+          opt.textContent = c;
+          if (c === currentValue) opt.selected = true;
+          sel.appendChild(opt);
+        }
+        sel.addEventListener('change', () => onCommit(sel.value));
+        field.append(lbl, sel);
+        return field;
+      };
+
+      const kommunField = document.createElement('div');
+      kommunField.className = 'pv-field';
+      const kommunLbl = document.createElement('label');
+      kommunLbl.textContent = I18N_SV.metadataLabels.kommunnamn;
+      const kommunSel = document.createElement('select');
+      kommunSel.className = 'pv-select';
+      kommunSel.setAttribute('data-testid', 'step1-meta-kommun');
+
+      const emptyOpt = document.createElement('option');
+      emptyOpt.value = '';
+      emptyOpt.textContent = 'Välj kommun …';
+      kommunSel.appendChild(emptyOpt);
+
+      const byLan = new Map<string, Kommun[]>();
+      for (const k of KOMMUNER) {
+        const list = byLan.get(k.lan) ?? [];
+        list.push(k);
+        byLan.set(k.lan, list);
+      }
+      for (const [lan, list] of byLan) {
+        const grp = document.createElement('optgroup');
+        grp.label = lan;
+        for (const k of [...list].sort((a, b) => a.namn.localeCompare(b.namn, 'sv'))) {
+          const opt = document.createElement('option');
+          opt.value = k.kod;
+          opt.textContent = `${k.namn} (${k.kod})`;
+          grp.appendChild(opt);
+        }
+        kommunSel.appendChild(grp);
+      }
+      const currentKommunkod = metaVal('kommunkod');
+      const matchedKommun = findKommun(currentKommunkod);
+      if (matchedKommun) {
+        kommunSel.value = matchedKommun.kod;
+      }
+
+      const kommunHintWrap = document.createElement('div');
+      kommunHintWrap.className = 'pv-mt-sm';
+      kommunHintWrap.setAttribute('data-testid', 'step1-kommun-crs-hint');
+
+      const refreshKommunHint = (): void => {
+        kommunHintWrap.replaceChildren();
+        const k = findKommun(kommunSel.value);
+        if (!k) {
+          kommunHintWrap.hidden = true;
+          return;
+        }
+        const suggestedCrs = defaultCrsForKommun(k.kod);
+        const suggestedProfile = defaultProfileForKommun(k.kod);
+        const activeCrsUpper = (metaCrsSel.value || state.crs).toUpperCase();
+        const activeProfile = state.profileId ?? NEUTRAL_PROFILE_ID;
+        const needCrsBtn = suggestedCrs.toUpperCase() !== activeCrsUpper;
+        const needProfileBtn =
+          Boolean(callbacks.onProfileChanged) && suggestedProfile !== activeProfile;
+        if (!needCrsBtn && !needProfileBtn) {
+          kommunHintWrap.hidden = true;
+          return;
+        }
+        kommunHintWrap.hidden = false;
+        const hintP = document.createElement('p');
+        hintP.className = 'pv-muted';
+        const crsFriendly = CRS_FRIENDLY_NAMES[suggestedCrs] ?? suggestedCrs;
+        hintP.textContent = needCrsBtn
+          ? `Förvalt för ${k.namn}: ${crsFriendly} (${suggestedCrs}).`
+          : `Förvald kartstil för ${k.namn}: ${getProfile(suggestedProfile).displayName}.`;
+        kommunHintWrap.appendChild(hintP);
+
+        const hintBtns = document.createElement('div');
+        hintBtns.className = 'pv-btn-row pv-mt-sm';
+        if (needCrsBtn) {
+          const applyCrsBtn = document.createElement('button');
+          applyCrsBtn.type = 'button';
+          applyCrsBtn.className = 'pv-btn pv-btn-sm';
+          applyCrsBtn.setAttribute('data-testid', 'step1-apply-kommun-crs-btn');
+          applyCrsBtn.textContent = `Byt CRS till ${suggestedCrs}`;
+          applyCrsBtn.addEventListener('click', () => {
+            callbacks.onCrsChanged(suggestedCrs);
+          });
+          hintBtns.appendChild(applyCrsBtn);
+        }
+        if (needProfileBtn && callbacks.onProfileChanged) {
+          const applyProfBtn = document.createElement('button');
+          applyProfBtn.type = 'button';
+          applyProfBtn.className = 'pv-btn pv-btn-sm';
+          applyProfBtn.setAttribute('data-testid', 'step1-apply-kommun-profile-btn');
+          applyProfBtn.textContent = `Byt kartstil (${getProfile(suggestedProfile).displayName})`;
+          applyProfBtn.addEventListener('click', () => {
+            callbacks.onProfileChanged?.(suggestedProfile);
+          });
+          hintBtns.appendChild(applyProfBtn);
+        }
+        kommunHintWrap.appendChild(hintBtns);
+      };
+
+      kommunField.append(kommunLbl, kommunSel, kommunHintWrap);
+
+      const metaCrsField = document.createElement('div');
+      metaCrsField.className = 'pv-field';
+      const metaCrsLbl = document.createElement('label');
+      metaCrsLbl.textContent = I18N_SV.metadataLabels.crs_plan;
+      const metaCrsSel = document.createElement('select');
+      metaCrsSel.className = 'pv-select';
+      metaCrsSel.setAttribute('data-testid', 'step1-meta-crs');
+      for (const [epsgStr, zon] of Object.entries(SWEREF99_ZONER)) {
+        const epsg = `EPSG:${epsgStr}`;
+        const opt = document.createElement('option');
+        opt.value = epsg;
+        opt.textContent = `${zon.name} (${epsg})`;
+        if (epsg === state.crs.toUpperCase()) opt.selected = true;
+        metaCrsSel.appendChild(opt);
+      }
+      metaCrsSel.addEventListener('change', () => {
+        crsSelect.value = metaCrsSel.value;
+        callbacks.onCrsChanged(metaCrsSel.value);
+      });
+      metaCrsField.append(metaCrsLbl, metaCrsSel);
+
+      kommunSel.addEventListener('change', () => {
+        const k = findKommun(kommunSel.value);
+        callbacks.onMetadataChanged?.({
+          kommunkod: k ? k.kod : null,
+          kommunnamn: k ? k.namn : null,
+        });
+        refreshKommunHint();
+      });
+      refreshKommunHint();
+
+      formGrid.append(
+        makeMetaInput(
+          I18N_SV.metadataLabels.plannamn,
+          'step1-meta-plannamn',
+          metaVal('plannamn'),
+          'T.ex. Kvarteret Solen',
+          (v) => callbacks.onMetadataChanged?.({ plannamn: v || 'Ny detaljplan' }),
+        ),
+        makeMetaInput(
+          I18N_SV.metadataLabels.diarienummer,
+          'step1-meta-diarienummer',
+          metaVal('diarienummer'),
+          'T.ex. Dnr 2026-001',
+          (v) => callbacks.onMetadataChanged?.({ diarienummer: v || null }),
+        ),
+        makeMetaInput(
+          I18N_SV.metadataLabels.aktbeteckning,
+          'step1-meta-aktbeteckning',
+          metaVal('aktbeteckning'),
+          'Valfri aktbeteckning',
+          (v) => callbacks.onMetadataChanged?.({ aktbeteckning: v || null }),
+        ),
+        kommunField,
+        metaCrsField,
+        makeMetaSelect(
+          I18N_SV.metadataLabels.skede,
+          'step1-meta-skede',
+          metaVal('skede') || 'Samråd',
+          ['Samråd', 'Granskning', 'Antagande', 'Laga kraft'],
+          (v) => callbacks.onMetadataChanged?.({ skede: v }),
+        ),
+        makeMetaSelect(
+          I18N_SV.metadataLabels.status,
+          'step1-meta-status',
+          metaVal('status') || 'Påbörjad',
+          ['Påbörjad', 'Samråd', 'Granskning', 'Antagen', 'Laga kraft'],
+          (v) => callbacks.onMetadataChanged?.({ status: v }),
+        ),
+      );
+
+      metaBody.appendChild(formGrid);
+
+      if (callbacks.onOpenPlanMetadataModal) {
+        const modalBtnRow = document.createElement('div');
+        modalBtnRow.className = 'pv-btn-row pv-mt-sm';
+        const openMetaModalBtn = document.createElement('button');
+        openMetaModalBtn.type = 'button';
+        openMetaModalBtn.className = 'pv-btn pv-btn-sm';
+        openMetaModalBtn.setAttribute('data-testid', 'step1-open-meta-modal-btn');
+        openMetaModalBtn.textContent = 'Avancerade planuppgifter & koordinatbyte…';
+        openMetaModalBtn.addEventListener('click', () => callbacks.onOpenPlanMetadataModal?.());
+        modalBtnRow.appendChild(openMetaModalBtn);
+        metaBody.appendChild(modalBtnRow);
+      }
+    } else {
+      const kv = document.createElement('div');
+      kv.className = 'pv-kv-grid';
+      const pairs: Array<[string, string]> = [
+        [I18N_SV.metadataLabels.plannamn, formatMetaValue(metaVal('plannamn'))],
+        [I18N_SV.metadataLabels.aktbeteckning, formatMetaValue(metaVal('aktbeteckning'))],
+        [I18N_SV.metadataLabels.diarienummer, formatMetaValue(metaVal('diarienummer'))],
+        [I18N_SV.metadataLabels.kommunnamn, formatMetaValue(metaVal('kommunnamn'))],
+        [I18N_SV.metadataLabels.skede, formatMetaValue(metaVal('skede'))],
+        [I18N_SV.metadataLabels.status, formatMetaValue(metaVal('status'))],
+        [I18N_SV.metadataLabels.crs_plan, formatMetaValue(metaVal('crs_plan') || crs)],
+        [I18N_SV.metadataLabels.crs_hojd, formatMetaValue(metaVal('crs_hojd') || 'RH 2000')],
+      ];
+
+      for (const [k, v] of pairs) {
+        const kEl = document.createElement('div');
+        kEl.className = 'pv-kv-key';
+        kEl.textContent = k;
+        const vEl = document.createElement('div');
+        vEl.className = 'pv-kv-val';
+        vEl.textContent = v;
+        kv.append(kEl, vEl);
+      }
+
+      metaBody.appendChild(kv);
     }
-
-    metaBody.appendChild(kv);
     panelEl.appendChild(metaCard);
   }
 

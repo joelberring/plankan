@@ -377,7 +377,10 @@ export function overlayForIssue(
   }
 
   const highlightPoint =
-    issue.x !== null && issue.y !== null
+    issue.x !== null &&
+    issue.y !== null &&
+    Number.isFinite(issue.x) &&
+    Number.isFinite(issue.y)
       ? {
           x: issue.x,
           y: issue.y,
@@ -439,7 +442,17 @@ export function renderStep3Granska(
   );
 
   let activeSeverityFilter: 'ALL' | ValidationSeverity = 'ALL';
-  let localFocused: ValidationIssue | null = state.focusedIssue ?? report.issues[0] ?? null;
+  const focusedStillExists =
+    state.focusedIssue !== null &&
+    report.issues.some(
+      (it) =>
+        it.code === state.focusedIssue!.code &&
+        it.objekt_uuid === state.focusedIssue!.objekt_uuid &&
+        it.message === state.focusedIssue!.message,
+    );
+  let localFocused: ValidationIssue | null = focusedStillExists
+    ? state.focusedIssue
+    : (report.issues[0] ?? null);
 
   // Key figures interactive settings
   let floorHeightM = 3.0;
@@ -614,7 +627,6 @@ export function renderStep3Granska(
   recheckBtn.className = 'pv-btn pv-btn-sm';
   recheckBtn.setAttribute('data-testid', 'granska-revalidate-btn');
   recheckBtn.append(makeIcon(RefreshCw, 14), document.createTextNode('Kör om kontroll'));
-  recheckBtn.addEventListener('click', () => callbacks.onRevalidate());
 
   const toBladBtn = document.createElement('button');
   toBladBtn.type = 'button';
@@ -735,7 +747,9 @@ export function renderStep3Granska(
       localFocused &&
       !isMetadataIssue(localFocused) &&
       localFocused.x !== null &&
-      localFocused.y !== null
+      localFocused.y !== null &&
+      Number.isFinite(localFocused.x) &&
+      Number.isFinite(localFocused.y)
     ) {
       centerE = localFocused.x;
       centerN = localFocused.y;
@@ -931,7 +945,13 @@ export function renderStep3Granska(
 
       top.append(sevBadge, codeEl, layerEl);
 
-      if (!isMeta && issue.x !== null && issue.y !== null) {
+      if (
+        !isMeta &&
+        issue.x !== null &&
+        issue.y !== null &&
+        Number.isFinite(issue.x) &&
+        Number.isFinite(issue.y)
+      ) {
         const coordEl = document.createElement('span');
         coordEl.className = 'pv-mono pv-muted';
         coordEl.textContent = `N ${formatera(issue.y, 1)} / E ${formatera(issue.x, 1)}`;
@@ -971,18 +991,38 @@ export function renderStep3Granska(
       itemActions.className = 'pv-issue-actions';
 
       if (isMeta) {
-        const teckenBtn = document.createElement('button');
-        teckenBtn.type = 'button';
-        teckenBtn.className = 'pv-btn pv-btn-sm';
-        teckenBtn.setAttribute('data-testid', 'granska-meta-teckenforklaring-btn');
-        teckenBtn.title = 'Öppna Teckenförklaring för planmetadata';
-        teckenBtn.textContent = 'Teckenförklaring →';
-        teckenBtn.addEventListener('click', () => {
-          callbacks.onGoToTeckenforklaring?.();
-        });
-        itemActions.appendChild(teckenBtn);
+        const isPlanomradeGeomMissing =
+          issue.code === 'META_MISSING_PLANOMRADE' && !issue.message.includes('plan_uuid');
+        if (isPlanomradeGeomMissing) {
+          const fixPlanBtn = document.createElement('button');
+          fixPlanBtn.type = 'button';
+          fixPlanBtn.className = 'pv-btn pv-btn-sm';
+          fixPlanBtn.setAttribute('data-testid', 'granska-missing-plan-rita-btn');
+          fixPlanBtn.title = 'Rita planområde i Rita plan';
+          fixPlanBtn.append(makeIcon(PenTool, 14), document.createTextNode('Rita plan'));
+          fixPlanBtn.addEventListener('click', () => {
+            callbacks.onOpenInEditor(issue);
+          });
+          itemActions.appendChild(fixPlanBtn);
+        } else {
+          const teckenBtn = document.createElement('button');
+          teckenBtn.type = 'button';
+          teckenBtn.className = 'pv-btn pv-btn-sm';
+          teckenBtn.setAttribute('data-testid', 'granska-meta-teckenforklaring-btn');
+          teckenBtn.title = 'Öppna Teckenförklaring för planmetadata';
+          teckenBtn.textContent = 'Teckenförklaring →';
+          teckenBtn.addEventListener('click', () => {
+            callbacks.onGoToTeckenforklaring?.();
+          });
+          itemActions.appendChild(teckenBtn);
+        }
       } else {
-        if (issue.x !== null && issue.y !== null) {
+        if (
+          issue.x !== null &&
+          issue.y !== null &&
+          Number.isFinite(issue.x) &&
+          Number.isFinite(issue.y)
+        ) {
           const zoomIssueBtn = document.createElement('button');
           zoomIssueBtn.type = 'button';
           zoomIssueBtn.className = 'pv-btn pv-btn-sm';
@@ -1246,7 +1286,11 @@ export function renderStep3Granska(
     if (r.usageBreakdown.length === 0) {
       const emptyUsage = document.createElement('p');
       emptyUsage.className = 'pv-muted';
-      emptyUsage.textContent = 'Inga ritade användningsområden ännu.';
+      emptyUsage.setAttribute('data-testid', 'kf-empty-plan-note');
+      emptyUsage.textContent =
+        r.planAreaM2 <= 0
+          ? 'Planområdet och användningsområden är tomma. Rita planen i Rita plan för att beräkna nyckeltal.'
+          : 'Inga ritade användningsområden ännu.';
       usageWrapEl.appendChild(emptyUsage);
     } else {
       const table = document.createElement('table');
@@ -1464,12 +1508,53 @@ export function renderStep3Granska(
     })();
   });
 
+  recheckBtn.addEventListener('click', () => {
+    report = validateDetaljplan(
+      activeLayers,
+      state.crs,
+      state.planFileName ?? 'detaljplan.gpkg',
+    );
+    const stillExists =
+      localFocused !== null &&
+      report.issues.some(
+        (it) =>
+          it.code === localFocused!.code &&
+          it.objekt_uuid === localFocused!.objekt_uuid &&
+          it.message === localFocused!.message,
+      );
+    if (!stillExists) {
+      localFocused = report.issues[0] ?? null;
+    }
+    renderTrafficLight();
+    renderFilterButtons();
+    renderIssueRows();
+    renderSummaryKv();
+    renderKeyFiguresContent();
+    schedulePreview();
+    scheduleBackgroundMap();
+    setRepairBanner('ok', 'Kontroll och nyckeltal uppdaterade.');
+    callbacks.onRevalidate();
+  });
+
   downloadCsvBtn.addEventListener('click', () => {
     void (async () => {
-      const csvText = `\uFEFF${formatKeyFiguresCsv(currentKfReport)}`;
-      const bytes = new TextEncoder().encode(csvText);
-      const baseName = (state.planFileName ?? 'detaljplan').replace(/\.(gpkg|geojson|json)$/i, '');
-      await saveBinaryFile(bytes, `${baseName}_nyckeltal.csv`, 'CSV-tabell (.csv)', '.csv');
+      try {
+        const csvText = `\uFEFF${formatKeyFiguresCsv(currentKfReport)}`;
+        const bytes = new TextEncoder().encode(csvText);
+        const baseName = (state.planFileName ?? 'detaljplan').replace(/\.(gpkg|geojson|json)$/i, '');
+        const fname = `${baseName}_nyckeltal.csv`;
+        const saved = await saveBinaryFile(bytes, fname, 'CSV-tabell (.csv)', '.csv');
+        if (saved) {
+          setKfFeedback('ok', `Nyckeltal sparad som CSV: ${fname}`);
+          callbacks.onFeedback?.({ kind: 'ok', message: `Nyckeltal sparad som CSV: ${fname}` });
+        } else {
+          setKfFeedback('err', 'CSV-export avbröts.');
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setKfFeedback('err', `Kunde inte exportera CSV: ${msg}`);
+        callbacks.onFeedback?.({ kind: 'err', message: `Kunde inte exportera CSV: ${msg}` });
+      }
     })();
   });
 
@@ -1484,17 +1569,23 @@ export function renderStep3Granska(
 
   autoRepairBtn.addEventListener('click', () => {
     const meta = currentPlanMetadata;
+    const prevPlanomradeCount = activeLayers.planomrade.length;
+    const prevPbSig = activeLayers.planbestammelser
+      .map((r) => `${String(r.properties.katalog_uuid ?? '')}:${String(r.properties.beteckning ?? '')}`)
+      .sort()
+      .join('|');
     const result = repairPlanTopology({
       crs: state.crs,
       metadata: meta,
       layers: activeLayers,
     });
+    const nextPbSig = result.project.layers.planbestammelser
+      .map((r) => `${String(r.properties.katalog_uuid ?? '')}:${String(r.properties.beteckning ?? '')}`)
+      .sort()
+      .join('|');
+    const pbSynced = prevPbSig !== nextPbSig;
     const totalChanges =
       result.snappedNodes + result.clippedOverlaps + result.filledGaps + result.removedSlivers;
-    const summaryMsg =
-      totalChanges > 0
-        ? `${I18N_SV.step3.autoRepairSuccessPrefix}${result.snappedNodes} snappade noder, ${result.clippedOverlaps} klippta överlapp, ${result.filledGaps} fyllda luckor, ${result.removedSlivers} borttagna rester.`
-        : I18N_SV.step3.autoRepairNoChanges;
 
     activeLayers = result.project.layers;
     report = validateDetaljplan(
@@ -1503,6 +1594,25 @@ export function renderStep3Granska(
       state.planFileName ?? 'detaljplan.gpkg',
     );
     localFocused = report.issues[0] ?? null;
+
+    let summaryMsg: string;
+    if (totalChanges > 0) {
+      const remText =
+        report.error_count === 0
+          ? ' — 0 fel återstår.'
+          : ` — ${report.error_count} granskningsfel återstår.`;
+      summaryMsg =
+        `${I18N_SV.step3.autoRepairSuccessPrefix}${result.snappedNodes} snappade noder, ` +
+        `${result.clippedOverlaps} klippta överlapp, ${result.filledGaps} fyllda luckor, ` +
+        `${result.removedSlivers} borttagna rester${remText}`;
+    } else if (prevPlanomradeCount === 0 && activeLayers.anvandningsomrade.length > 0) {
+      summaryMsg =
+        'Planområde saknas — rita plangräns i Rita plan innan topologi kan klippas mot plangräns.';
+    } else if (pbSynced) {
+      summaryMsg = 'Bestämmelselistan (1-till-1) synkroniserades mot kartan.';
+    } else {
+      summaryMsg = I18N_SV.step3.autoRepairNoChanges;
+    }
 
     renderTrafficLight();
     renderFilterButtons();

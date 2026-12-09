@@ -135,7 +135,6 @@ export function renderProvisionPanel(
       if (!face) return;
       const badge = document.createElement('div');
       badge.className = 'pv-kv-grid';
-      badge.innerHTML = '';
       const addKv = (k: string, v: string): void => {
         const ke = document.createElement('span');
         ke.className = 'pv-kv-key';
@@ -221,12 +220,14 @@ export function renderProvisionPanel(
             const entry = catalog.getByUuid(pr.uuid) ?? catalog.getByCode(pr.kod);
             if (!entry) return;
             const resolved = catalog.resolveProvision(entry.uuid);
+            const secBet = propText(face.properties, 'sekundar_anvandning');
+            const komb = secBet ? `${resolved.beteckning}${secBet}` : resolved.beteckning;
             controller.recordMutation(`Sätt användning ${resolved.beteckning}`, () => {
               return controller.graph.updateFaceProperties(face.id, {
                 objekt_uuid: propText(face.properties, 'objekt_uuid') || createUuid(),
                 anvandningsform: entry.anvandningsform,
                 primar_beteckning: resolved.beteckning,
-                kombinerad_beteckning: resolved.beteckning,
+                kombinerad_beteckning: komb,
                 katalog_uuid: entry.uuid,
                 bestammelsekod: entry.bestammelsekod,
                 formulering: resolved.formulering,
@@ -308,13 +309,31 @@ export function renderProvisionPanel(
         maxInp.setAttribute('data-testid', 'vertikal-max-input');
         maxInp.value = propText(face.properties, 'vertikal_avgransning_max');
 
+        const vertErr = document.createElement('div');
+        vertErr.className = 'pv-banner pv-banner-err';
+        vertErr.hidden = true;
+
         const applyVertBtn = document.createElement('button');
         applyVertBtn.type = 'button';
         applyVertBtn.className = 'pv-btn pv-btn-sm';
         applyVertBtn.textContent = 'Spara höjdgräns';
         applyVertBtn.addEventListener('click', () => {
-          const vMin = minInp.value.trim() ? parseDecimal(minInp.value) : null;
-          const vMax = maxInp.value.trim() ? parseDecimal(maxInp.value) : null;
+          vertErr.hidden = true;
+          let vMin: number | null = null;
+          let vMax: number | null = null;
+          try {
+            vMin = minInp.value.trim() ? parseDecimal(minInp.value) : null;
+            vMax = maxInp.value.trim() ? parseDecimal(maxInp.value) : null;
+          } catch {
+            vertErr.hidden = false;
+            vertErr.textContent = 'Ogiltigt höjdvärde. Ange tal i meter (t.ex. 12,5).';
+            return;
+          }
+          if (vMin !== null && vMax !== null && vMin > vMax) {
+            vertErr.hidden = false;
+            vertErr.textContent = 'Min höjd får inte vara högre än Max höjd.';
+            return;
+          }
           controller.recordMutation('Uppdatera vertikal avgränsning', () =>
             controller.graph.updateFaceProperties(face.id, {
               vertikal_avgransning_min: vMin,
@@ -324,7 +343,7 @@ export function renderProvisionPanel(
           callbacks.onGraphMutated();
         });
         vertRow.append(minInp, maxInp, applyVertBtn);
-        secWrap.appendChild(vertRow);
+        secWrap.append(vertRow, vertErr);
         selBody.appendChild(secWrap);
       }
 
@@ -425,12 +444,20 @@ export function renderProvisionPanel(
       const face = controller.graph.faces.get(currentSel.id);
       if (!face) return;
       if (face.layer === 'anvandningsomrade') {
+        if (entry.bestammelsetyp !== 'Användningsbestämmelse') {
+          lastAssignError =
+            'Välj en användningsbestämmelse för ett användningsområde (egenskapsbestämmelser placeras som egenskapsytor).';
+          renderPlaceholderForm();
+          return;
+        }
+        const secBet = propText(face.properties, 'sekundar_anvandning');
+        const komb = secBet ? `${resolved.beteckning}${secBet}` : resolved.beteckning;
         controller.recordMutation(`Koppla ${resolved.beteckning}`, () =>
           controller.graph.updateFaceProperties(face.id, {
             objekt_uuid: propText(face.properties, 'objekt_uuid') || createUuid(),
             anvandningsform: entry.anvandningsform,
             primar_beteckning: resolved.beteckning,
-            kombinerad_beteckning: resolved.beteckning,
+            kombinerad_beteckning: komb,
             katalog_uuid: entry.uuid,
             bestammelsekod: entry.bestammelsekod,
             formulering: resolved.formulering,
@@ -438,6 +465,11 @@ export function renderProvisionPanel(
           }),
         );
       } else {
+        if (entry.bestammelsetyp === 'Användningsbestämmelse') {
+          lastAssignError = 'Välj en egenskapsbestämmelse för ett egenskapsområde.';
+          renderPlaceholderForm();
+          return;
+        }
         const sym = inferEgenskapSymbol({
           symbol_typ: entry.symbol,
           bestammelsekod: entry.bestammelsekod,
@@ -470,9 +502,8 @@ export function renderProvisionPanel(
         beteckning: resolved.beteckning,
       });
       controller.recordMutation(`Koppla ${resolved.beteckning || entry.bestammelsekod}`, () => {
-        edge.properties = {
-          ...edge.properties,
-          objekt_uuid: propText(edge.properties, 'objekt_uuid') || createUuid(),
+        const nextProps: FeatureProperties = {
+          objekt_uuid: createUuid(),
           anvandningsform: entry.anvandningsform,
           kategori: entry.kategori,
           beteckning: resolved.beteckning,
@@ -481,10 +512,7 @@ export function renderProvisionPanel(
           formulering: resolved.formulering,
           symbol_typ: sym || entry.symbol,
         };
-        if (!edge.roles.includes('egenskapslinje')) {
-          edge.roles.push('egenskapslinje');
-        }
-        return true;
+        return controller.graph.addEdgeLineProvision(edge.id, nextProps);
       });
       callbacks.onGraphMutated();
     } else if (currentSel.kind === 'point') {

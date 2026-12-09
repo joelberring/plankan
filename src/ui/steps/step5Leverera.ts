@@ -154,9 +154,68 @@ export interface Step5State {
 
 export interface Step5Callbacks {
   onGoToGranska: () => void;
+  onGoToTeckenforklaring?: () => void;
+  onGoToRita?: () => void;
+  onGoToUnderlag?: () => void;
   onFeedback: (feedback: { kind: 'ok' | 'err'; message: string } | null) => void;
   onPlanSaved?: (fileName: string, savedBytes: Uint8Array) => void;
   onPlanbeskrivningChanged?: (next: PlanbeskrivningUiState | null) => void;
+}
+
+const FORBIDDEN_NGP_TOKEN_RE = /(?:^|[_-])(illustration|byggratt|gk_)/i;
+
+/**
+ * Defense-in-depth invariant: guarantees that `detaljplan_ngp_v4.geojson` never contains
+ * `illustration_*`, `byggratt_3d`, or `gk_*` features.
+ */
+export function assertLegalOnlyNgpCollection<
+  T extends {
+    readonly features: ReadonlyArray<{
+      readonly id?: string;
+      readonly properties?: Record<string, unknown>;
+    }>;
+  },
+>(ngp: T): T {
+  for (const feat of ngp.features) {
+    const id = String(feat.id ?? '');
+    const objTyp = String(feat.properties?.objekt_typ ?? '');
+    const objTypLow = objTyp.toLowerCase();
+    if (
+      FORBIDDEN_NGP_TOKEN_RE.test(id) ||
+      FORBIDDEN_NGP_TOKEN_RE.test(objTyp) ||
+      objTypLow.includes('illustration') ||
+      objTypLow.includes('byggratt')
+    ) {
+      throw new Error(
+        `Otillåtet icke-juridiskt objekt upptäcktes i NGP v4.1-export (${objTyp || id}).`,
+      );
+    }
+  }
+  return ngp;
+}
+
+function navigateToStep(stepNum: 1 | 2 | 3 | 4, cb?: () => void): void {
+  if (cb) {
+    cb();
+    return;
+  }
+  if (typeof document !== 'undefined') {
+    document.querySelector<HTMLButtonElement>(`.pv-step-btn[data-step="${stepNum}"]`)?.click();
+  }
+}
+
+function makeShortcutBtn(
+  label: string,
+  testId: string,
+  onClick: () => void,
+): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'pv-btn pv-btn-sm';
+  btn.setAttribute('data-testid', testId);
+  btn.textContent = label;
+  btn.addEventListener('click', onClick);
+  return btn;
 }
 
 // Session-only memory state: AI key is NEVER persisted to draftStore, localStorage, sessionStorage, or exports.
@@ -480,6 +539,11 @@ export async function buildDeliveryZipBytes(
   const gpkgBytes = await exportGpkg(purePlanDoc);
 
   const { project, metadata } = buildPlanProjectForSheet(purePlanDoc);
+  if (project.layers.planomrade.length === 0 && project.layers.anvandningsomrade.length === 0) {
+    throw new Error(
+      'Kan inte skapa leveranspaket (.zip): planen saknar ritat planområde och användningsområden. Rita planen i Rita plan först.',
+    );
+  }
   const gkItems = buildGrundkartaItemsForSheet(
     state.grundkartaDoc ?? null,
     state.grundkartaLayers,
@@ -491,9 +555,11 @@ export async function buildDeliveryZipBytes(
     state.planFileName ?? 'detaljplan.gpkg',
   );
 
-  const ngpObj = exportDetaljplanNgpV4(project.layers, metadata, {
-    sourceCrs: project.crs,
-  });
+  const ngpObj = assertLegalOnlyNgpCollection(
+    exportDetaljplanNgpV4(project.layers, metadata, {
+      sourceCrs: project.crs,
+    }),
+  );
   const ngpGeoJson = JSON.stringify(ngpObj, null, 2);
   const ngpBytes = encoder.encode(ngpGeoJson);
 
@@ -867,7 +933,17 @@ export function renderStep5Leverera(
     const msg = document.createElement('p');
     msg.className = 'pv-muted';
     msg.textContent = I18N_SV.step5.noProjectWarning;
-    leftCard.append(title, msg);
+    const emptyActions = document.createElement('div');
+    emptyActions.className = 'pv-btn-row pv-mt-sm';
+    emptyActions.append(
+      makeShortcutBtn('Öppna Underlag →', 'step5-shortcut-underlag', () =>
+        navigateToStep(1, callbacks.onGoToUnderlag),
+      ),
+      makeShortcutBtn('Öppna Rita plan →', 'step5-shortcut-rita', () =>
+        navigateToStep(3, callbacks.onGoToRita),
+      ),
+    );
+    leftCard.append(title, msg, emptyActions);
 
     const pbEmpty = document.createElement('section');
     pbEmpty.className = 'pv-glass-card pv-pb-panel';
@@ -913,6 +989,23 @@ export function renderStep5Leverera(
   const baseName = sanitizeBaseName(metadata?.plannamn ?? state.planFileName, 'detaljplan');
   const pureTableCount = Object.keys(state.planDoc.layers).filter((k) => k in LAYER_SPECS).length;
   const gkInPlanCount = Object.keys(state.planDoc.layers).filter((k) => k.startsWith('gk_')).length;
+
+  const hasPlanGeometry =
+    project.layers.planomrade.length > 0 || project.layers.anvandningsomrade.length > 0;
+  const hasAnyLegalFeature =
+    hasPlanGeometry ||
+    project.layers.egenskapsomrade.length > 0 ||
+    project.layers.egenskapslinje.length > 0 ||
+    project.layers.egenskapspunkt.length > 0 ||
+    project.layers.administrativ_bestammelse.length > 0;
+
+  const ensurePlanGeometry = (exportLabel: string): void => {
+    if (!hasPlanGeometry) {
+      throw new Error(
+        `Kan inte exportera ${exportLabel}: planen saknar ritat planområde och användningsområden. Öppna Rita plan för att rita planen först.`,
+      );
+    }
+  };
 
   const catalog = BoverketCatalog.load();
   const taxonomy = getBfs20208Taxonomy();
@@ -964,6 +1057,31 @@ export function renderStep5Leverera(
       taxonomy,
     });
   };
+
+  // Recompute readiness immediately against current planDoc/metadata when returning to Leverera
+  if (currentPbState) {
+    const prevReadiness = currentPbState.readinessReport;
+    const freshReadiness = computeReadiness(currentPbState);
+    currentPbState = {
+      ...currentPbState,
+      readinessReport: freshReadiness,
+    };
+    if (state.planbeskrivningState === undefined) {
+      fallbackPbCache = { planKey: planCacheKey, state: currentPbState };
+    } else if (
+      prevReadiness &&
+      freshReadiness &&
+      (prevReadiness.status !== freshReadiness.status ||
+        prevReadiness.coverageRatio !== freshReadiness.coverageRatio ||
+        prevReadiness.plankartaErrorCount !== freshReadiness.plankartaErrorCount ||
+        prevReadiness.unmotivatedProvisions.length !== freshReadiness.unmotivatedProvisions.length ||
+        prevReadiness.unmatchedPlanbeskrivningRefs.length !==
+          freshReadiness.unmatchedPlanbeskrivningRefs.length ||
+        prevReadiness.metadataMismatches.length !== freshReadiness.metadataMismatches.length)
+    ) {
+      callbacks.onPlanbeskrivningChanged?.(currentPbState);
+    }
+  }
 
   // Left Card Header + Readiness
   const readinessCard = document.createElement('div');
@@ -1046,15 +1164,65 @@ export function renderStep5Leverera(
       : 'Ingen grundkarta inläst (valfritt)',
     true,
   );
+  if (!hasPlanGeometry) {
+    addCheckRow(
+      'Ritade planobjekt',
+      'Saknar planområde och användningsområden',
+      false,
+    );
+  }
   readinessCard.appendChild(checksGrid);
 
-  if (report.error_count > 0) {
-    const fixBtn = document.createElement('button');
-    fixBtn.type = 'button';
-    fixBtn.className = 'pv-btn pv-btn-sm';
-    fixBtn.textContent = 'Öppna Granska för att rätta fel';
-    fixBtn.addEventListener('click', () => callbacks.onGoToGranska());
-    readinessCard.appendChild(fixBtn);
+  if (report.error_count > 0 || !report.summary.is_1to1_consistent || !hasPlanGeometry) {
+    const shortcutRow = document.createElement('div');
+    shortcutRow.className = 'pv-btn-row';
+    shortcutRow.setAttribute('data-testid', 'step5-blocking-shortcuts');
+
+    if (report.error_count > 0 || !report.summary.is_1to1_consistent) {
+      shortcutRow.appendChild(
+        makeShortcutBtn('Öppna Granska →', 'step5-shortcut-granska', () =>
+          callbacks.onGoToGranska(),
+        ),
+      );
+    }
+
+    const hasMetaOrCatalogIssue =
+      !report.summary.is_1to1_consistent ||
+      report.issues.some(
+        (i) =>
+          i.code === 'META_REQUIRED_FIELD' ||
+          i.code === 'META_GENOMFORANDETID' ||
+          i.code.startsWith('CATALOG_') ||
+          i.code === 'PBL_FORM_MISMATCH' ||
+          i.code === 'PROVISION_UNRESOLVED_PLACEHOLDER',
+      );
+    if (hasMetaOrCatalogIssue) {
+      shortcutRow.appendChild(
+        makeShortcutBtn('Teckenförklaring →', 'step5-shortcut-teckenforklaring', () =>
+          navigateToStep(2, callbacks.onGoToTeckenforklaring),
+        ),
+      );
+    }
+
+    const hasGeomOrDrawIssue =
+      !hasPlanGeometry ||
+      report.issues.some(
+        (i) =>
+          i.code === 'META_MISSING_PLANOMRADE' ||
+          i.code === 'GEOM_INVALID' ||
+          i.code === 'HIERARCHY_OUTSIDE_PLANOMRADE' ||
+          i.code === 'TOPOLOGY_GAP' ||
+          i.code === 'TOPOLOGY_OVERLAP',
+      );
+    if (hasGeomOrDrawIssue) {
+      shortcutRow.appendChild(
+        makeShortcutBtn('Rita plan →', 'step5-shortcut-rita', () =>
+          navigateToStep(3, callbacks.onGoToRita),
+        ),
+      );
+    }
+
+    readinessCard.appendChild(shortcutRow);
   }
   leftCard.appendChild(readinessCard);
 
@@ -1164,13 +1332,21 @@ export function renderStep5Leverera(
     false,
     FileCode2,
     async () => {
-      const ngp = exportDetaljplanNgpV4(project.layers, metadata, { sourceCrs: project.crs });
+      ensurePlanGeometry('NGP v4.1 GeoJSON');
+      const ngp = assertLegalOnlyNgpCollection(
+        exportDetaljplanNgpV4(project.layers, metadata, { sourceCrs: project.crs }),
+      );
       const bytes = new TextEncoder().encode(JSON.stringify(ngp, null, 2));
       const fname = `${baseName}_ngp_v4.geojson`;
       const saved = await saveBinaryFile(bytes, fname, 'NGP v4.1 GeoJSON', '.geojson');
-      return saved
-        ? withDownloadNote(`NGP v4.1 GeoJSON exporterad (${ngp.features.length} objekt): ${fname}`)
-        : 'Export avbröts.';
+      if (!saved) return 'Export avbröts.';
+      const warnNote =
+        report.error_count > 0
+          ? ` (Obs: ${report.error_count} granskningsfel återstår i Granska)`
+          : '';
+      return withDownloadNote(
+        `NGP v4.1 GeoJSON exporterad (${ngp.features.length} objekt): ${fname}${warnNote}`,
+      );
     },
     true,
   );
@@ -1181,6 +1357,11 @@ export function renderStep5Leverera(
     false,
     Compass,
     async () => {
+      if (!hasAnyLegalFeature) {
+        throw new Error(
+          'Kan inte exportera AutoCAD DXF: planen saknar ritade objekt. Rita planområde eller bestämmelser i Rita plan först.',
+        );
+      }
       const dxfStr = exportPlanToDxfString(project.layers, metadata, {
         profileId: state.sheetConfig.profileId,
         include3dEnvelope: true,
@@ -1200,6 +1381,7 @@ export function renderStep5Leverera(
     true,
     Archive,
     async () => {
+      ensurePlanGeometry('leveranspaket (.zip)');
       const stateForZip: Step5State = {
         ...state,
         planbeskrivningState: currentPbState,
@@ -1207,7 +1389,16 @@ export function renderStep5Leverera(
       const { zipBytes } = await buildDeliveryZipBytes(stateForZip, currentAttachments);
       const fname = `${baseName}_leveranspaket.zip`;
       const saved = await saveBinaryFile(zipBytes, fname, 'ZIP-leveranspaket', '.zip');
-      return saved ? withDownloadNote(`Leveranspaket skapat: ${fname}`) : 'Export avbröts.';
+      if (!saved) return 'Export avbröts.';
+      const notes: string[] = [];
+      if (currentAttachments.sections && (state.sectionLines?.length ?? 0) === 0) {
+        notes.push('inga snittlinjer ritade under Blad → Sektioner');
+      }
+      if (currentAttachments.planbeskrivning && (!currentPbState || currentPbState.sections.length === 0)) {
+        notes.push('ingen planbeskrivning inläst (endast korsvalidering inkluderad)');
+      }
+      const noteSuffix = notes.length > 0 ? ` (Obs: ${notes.join('; ')})` : '';
+      return withDownloadNote(`Leveranspaket skapat: ${fname}${noteSuffix}`);
     },
   );
   exportZipBtn.classList.add('pv-btn-full');
@@ -1284,6 +1475,7 @@ export function renderStep5Leverera(
     false,
     FileDown,
     async () => {
+      ensurePlanGeometry('Plankarta (PDF)');
       const model = createSbkSheetModel(project, state.sheetConfig, state.displayOptions);
       const bytes = await exportPlankartaPdfBytes(model, project, gkItems, {
         labelPositions: state.labelPositions,
@@ -1301,6 +1493,7 @@ export function renderStep5Leverera(
     false,
     ImageIcon,
     async () => {
+      ensurePlanGeometry('Plankarta (PNG)');
       const model = createSbkSheetModel(project, state.sheetConfig, state.displayOptions);
       const [pageWidthMm, pageHeightMm] = pageDimensionsMm(state.sheetConfig);
       const canvas = document.createElement('canvas');
@@ -1311,6 +1504,9 @@ export function renderStep5Leverera(
         labelPositions: state.labelPositions,
       });
       const bytes = dataUrlToBytes(canvas.toDataURL('image/png'));
+      if (bytes.byteLength === 0) {
+        throw new Error('Kunde inte rendera Plankarta (PNG).');
+      }
       const fname = `${baseName}_plankarta.png`;
       const saved = await saveBinaryFile(bytes, fname, 'PNG-bild', '.png');
       return saved ? withDownloadNote(`Plankarta PNG exporterad: ${fname}`) : 'Export avbröts.';
@@ -1324,6 +1520,7 @@ export function renderStep5Leverera(
     false,
     FileDown,
     async () => {
+      ensurePlanGeometry('Illustrationsplan (PDF)');
       const bytes = await exportIllustrationsplanPdfBytes(
         project,
         gkItems,
@@ -1344,6 +1541,7 @@ export function renderStep5Leverera(
     false,
     ImageIcon,
     async () => {
+      ensurePlanGeometry('Illustrationsplan (PNG)');
       const res = renderIllustrationsplanPngDataUrl(
         project,
         gkItems,
@@ -1353,6 +1551,9 @@ export function renderStep5Leverera(
         state.displayOptions,
       );
       const bytes = dataUrlToBytes(res.dataUrl);
+      if (bytes.byteLength === 0) {
+        throw new Error('Kunde inte rendera Illustrationsplan (PNG).');
+      }
       const fname = `${baseName}_illustrationsplan_${state.illustrationStyleId}.png`;
       const saved = await saveBinaryFile(bytes, fname, 'PNG-bild', '.png');
       return saved ? withDownloadNote(`Illustrationsplan PNG exporterad: ${fname}`) : 'Export avbröts.';
@@ -1366,6 +1567,7 @@ export function renderStep5Leverera(
     false,
     Layers,
     async () => {
+      ensurePlanGeometry('Illustrationsplan-studio (PDF)');
       const studioDoc = getFramelessStudioDoc(state, metadata?.plannamn);
       const bytes = await exportIllustrationsplanPdfBytes(
         project,
@@ -1390,6 +1592,7 @@ export function renderStep5Leverera(
     false,
     FileCode2,
     async () => {
+      ensurePlanGeometry('Illustrationsplan-studio (SVG)');
       const studioDoc = getFramelessStudioDoc(state, metadata?.plannamn);
       const svgStr = exportIllustrationsplanSvgString(
         project,
@@ -1415,6 +1618,7 @@ export function renderStep5Leverera(
     false,
     ImageIcon,
     async () => {
+      ensurePlanGeometry('Illustrationsplan-studio (PNG)');
       const studioDoc = getFramelessStudioDoc(state, metadata?.plannamn);
       const res = renderIllustrationsplanPngDataUrl(
         project,
@@ -1426,6 +1630,9 @@ export function renderStep5Leverera(
         studioDoc,
       );
       const bytes = dataUrlToBytes(res.dataUrl);
+      if (bytes.byteLength === 0) {
+        throw new Error('Kunde inte rendera Illustrationsplan-studio (PNG).');
+      }
       const fname = `${baseName}_illustrationsplan_studio.png`;
       const saved = await saveBinaryFile(bytes, fname, 'PNG-bild', '.png');
       return saved
@@ -1451,9 +1658,12 @@ export function renderStep5Leverera(
     false,
     Scissors,
     async () => {
+      ensurePlanGeometry('Sektioner (PDF)');
       const profile = getActiveSectionProfile();
       if (!profile) {
-        return 'Ingen snittlinje finns ännu — rita en snittlinje under Blad → Sektioner för att exportera sektioner.';
+        throw new Error(
+          'Ingen snittlinje finns ännu — rita en snittlinje under Blad → Sektioner för att exportera sektioner.',
+        );
       }
       const secFmt: PageFormat = state.sheetConfig.pageFormat === 'A4' ? 'A4' : 'A3';
       const bytes = await exportSectionPdfBytes(profile, project, {
@@ -1479,9 +1689,12 @@ export function renderStep5Leverera(
     false,
     Scissors,
     async () => {
+      ensurePlanGeometry('Sektioner (SVG)');
       const profile = getActiveSectionProfile();
       if (!profile) {
-        return 'Ingen snittlinje finns ännu — rita en snittlinje under Blad → Sektioner för att exportera sektioner.';
+        throw new Error(
+          'Ingen snittlinje finns ännu — rita en snittlinje under Blad → Sektioner för att exportera sektioner.',
+        );
       }
       const secFmt: PageFormat = state.sheetConfig.pageFormat === 'A4' ? 'A4' : 'A3';
       const svg = exportSectionSvg(profile, {
@@ -1534,6 +1747,7 @@ export function renderStep5Leverera(
     false,
     FileDown,
     async () => {
+      ensurePlanGeometry('Volymstudie (PDF)');
       const volCfg: SheetLayoutConfig = {
         ...state.sheetConfig,
         pageFormat: (state.sheetConfig.pageFormat === 'B2' ? 'A3' : state.sheetConfig.pageFormat) as PageFormat,
@@ -1553,6 +1767,7 @@ export function renderStep5Leverera(
     false,
     ImageIcon,
     async () => {
+      ensurePlanGeometry('Volymstudie (3D PNG)');
       const snap = renderVolumeSnapshot({
         planLayers: project.layers,
         grundkartaLayers: gkItems,
@@ -1576,6 +1791,11 @@ export function renderStep5Leverera(
         project.layers.byggratt_3d.length > 0
           ? project.layers.byggratt_3d
           : build3dEnvelope(project.layers).features;
+      if (feats.length === 0) {
+        throw new Error(
+          'Ingen 3D-byggrätt finns att exportera (planen saknar kvartersmark eller byggbar yta).',
+        );
+      }
       const res = buildVolumeObjMtl(feats, {
         styleId: state.volumeStyleId,
         profileId: state.sheetConfig.profileId,
@@ -1600,6 +1820,11 @@ export function renderStep5Leverera(
         project.layers.byggratt_3d.length > 0
           ? project.layers.byggratt_3d
           : build3dEnvelope(project.layers).features;
+      if (feats.length === 0) {
+        throw new Error(
+          'Ingen 3D-byggrätt finns att exportera (planen saknar kvartersmark eller byggbar yta).',
+        );
+      }
       const fc = {
         type: 'FeatureCollection',
         crs: { type: 'name', properties: { name: project.crs } },
@@ -1619,6 +1844,7 @@ export function renderStep5Leverera(
     false,
     Sun,
     async () => {
+      ensurePlanGeometry('Solstudie (PDF)');
       const solCfg: SheetLayoutConfig = {
         ...state.sheetConfig,
         pageFormat: (state.sheetConfig.pageFormat === 'B2' ? 'A3' : state.sheetConfig.pageFormat) as PageFormat,
@@ -1642,8 +1868,9 @@ export function renderStep5Leverera(
     false,
     FileSpreadsheet,
     async () => {
+      ensurePlanGeometry('nyckeltal (CSV)');
       const kf = computeKeyFiguresForState(state, project);
-      const bytes = new TextEncoder().encode(formatKeyFiguresCsv(kf));
+      const bytes = new TextEncoder().encode(`\uFEFF${formatKeyFiguresCsv(kf)}`);
       const fname = `${baseName}_nyckeltal.csv`;
       const saved = await saveBinaryFile(bytes, fname, 'CSV-tabell (.csv)', '.csv');
       return saved ? withDownloadNote(`Nyckeltal CSV exporterad: ${fname}`) : 'Export avbröts.';
@@ -1657,6 +1884,7 @@ export function renderStep5Leverera(
     false,
     FileCode2,
     async () => {
+      ensurePlanGeometry('nyckeltal (JSON)');
       const kf = computeKeyFiguresForState(state, project);
       const bytes = new TextEncoder().encode(JSON.stringify(kf, null, 2));
       const fname = `${baseName}_nyckeltal.json`;
@@ -1672,6 +1900,7 @@ export function renderStep5Leverera(
     false,
     Layers,
     async () => {
+      ensurePlanGeometry('Samrådsvy (samradsvy.html)');
       const kf = computeKeyFiguresForState(state, project);
       const envelope = resolveEnvelopeForState(project);
       const studioDoc = getFramelessStudioDoc(state, metadata?.plannamn);
@@ -1888,8 +2117,14 @@ export function renderStep5Leverera(
     offlineTagBtn.disabled = !pb || pb.sections.length === 0;
     aiTagBtn.disabled = !pb || pb.sections.length === 0;
 
-    // Cross-validation status card
-    const readiness = pb ? pb.readinessReport ?? computeReadiness(pb) : null;
+    // Always recompute cross-validation readiness against current plankarta/metadata
+    const readiness = pb ? computeReadiness(pb) : null;
+    if (pb && readiness) {
+      currentPbState = {
+        ...pb,
+        readinessReport: readiness,
+      };
+    }
     const readyBox = document.createElement('div');
     readyBox.className = 'pv-pb-section-row';
     readyBox.setAttribute('data-testid', 'pb-readiness-card');
@@ -1920,6 +2155,23 @@ export function renderStep5Leverera(
         `Plankarta: ${readiness.plankartaValid ? 'Godkänd (0 fel)' : `${readiness.plankartaErrorCount} fel`} · ${CATALOG_ATTRIBUTION}`;
       readyBox.appendChild(metaLine);
 
+      if (!readiness.plankartaValid) {
+        const pPlan = document.createElement('p');
+        pPlan.className = 'pv-check-warn';
+        pPlan.textContent = `Plankartan har ${readiness.plankartaErrorCount} granskningsfel som hindrar NGP-godkännande.`;
+        const planLinks = document.createElement('div');
+        planLinks.className = 'pv-btn-row';
+        planLinks.append(
+          makeShortcutBtn('Rätta i Granska →', 'pb-shortcut-granska', () =>
+            callbacks.onGoToGranska(),
+          ),
+          makeShortcutBtn('Rita plan →', 'pb-shortcut-plan-rita', () =>
+            navigateToStep(3, callbacks.onGoToRita),
+          ),
+        );
+        readyBox.append(pPlan, planLinks);
+      }
+
       if (readiness.missingMandatoryThemes.length > 0) {
         const missingNames = readiness.missingMandatoryThemes.map(
           (tid) => taxonomy.getTheme(tid)?.namn ?? tid,
@@ -1937,7 +2189,17 @@ export function renderStep5Leverera(
         const pUnm = document.createElement('p');
         pUnm.className = 'pv-check-warn';
         pUnm.textContent = `${pbSv.unmotivatedHeading} (${labels.length}): ${labels.join(', ')}`;
-        readyBox.appendChild(pUnm);
+        const unmLinks = document.createElement('div');
+        unmLinks.className = 'pv-btn-row';
+        unmLinks.append(
+          makeShortcutBtn('Justera i Rita plan →', 'pb-shortcut-rita', () =>
+            navigateToStep(3, callbacks.onGoToRita),
+          ),
+          makeShortcutBtn('Teckenförklaring →', 'pb-shortcut-teckenforklaring', () =>
+            navigateToStep(2, callbacks.onGoToTeckenforklaring),
+          ),
+        );
+        readyBox.append(pUnm, unmLinks);
       }
 
       if (readiness.unmatchedPlanbeskrivningRefs.length > 0) {
@@ -1947,14 +2209,31 @@ export function renderStep5Leverera(
         const pRef = document.createElement('p');
         pRef.className = 'pv-check-warn';
         pRef.textContent = `Okända referenser i planbeskrivning: ${refs.join(', ')}`;
-        readyBox.appendChild(pRef);
+        const refLinks = document.createElement('div');
+        refLinks.className = 'pv-btn-row';
+        refLinks.appendChild(
+          makeShortcutBtn('Teckenförklaring →', 'pb-shortcut-teckenforklaring-refs', () =>
+            navigateToStep(2, callbacks.onGoToTeckenforklaring),
+          ),
+        );
+        readyBox.append(pRef, refLinks);
       }
 
       if (readiness.metadataMismatches.length > 0) {
         const pMeta = document.createElement('p');
         pMeta.className = 'pv-check-warn';
         pMeta.textContent = `Metadataavvikelser: ${readiness.metadataMismatches.join(' | ')}`;
-        readyBox.appendChild(pMeta);
+        const metaLinks = document.createElement('div');
+        metaLinks.className = 'pv-btn-row';
+        metaLinks.append(
+          makeShortcutBtn('Uppdatera i Teckenförklaring →', 'pb-shortcut-teckenforklaring-meta', () =>
+            navigateToStep(2, callbacks.onGoToTeckenforklaring),
+          ),
+          makeShortcutBtn('Granska planmetadata →', 'pb-shortcut-granska-meta', () =>
+            callbacks.onGoToGranska(),
+          ),
+        );
+        readyBox.append(pMeta, metaLinks);
       }
     }
     pbReadinessHost.appendChild(readyBox);
@@ -2244,13 +2523,13 @@ export function renderStep5Leverera(
       FileText,
       async () => {
         const rep =
-          currentPbState?.readinessReport ??
+          computeReadiness(currentPbState) ??
           validateNgpReadiness(
             project.layers,
             metadata,
             currentPbState?.sections ?? [],
             catalog,
-            { crs: effectiveCrs, taxonomy },
+            { docMeta: currentPbState?.docMeta ?? undefined, crs: effectiveCrs, taxonomy },
           );
         const md = formatCrossValidationMarkdown(rep);
         const fname = 'korsvalidering_ngp.md';
@@ -2272,13 +2551,13 @@ export function renderStep5Leverera(
       FileCode2,
       async () => {
         const rep =
-          currentPbState?.readinessReport ??
+          computeReadiness(currentPbState) ??
           validateNgpReadiness(
             project.layers,
             metadata,
             currentPbState?.sections ?? [],
             catalog,
-            { crs: effectiveCrs, taxonomy },
+            { docMeta: currentPbState?.docMeta ?? undefined, crs: effectiveCrs, taxonomy },
           );
         const fname = 'korsvalidering_ngp.json';
         const saved = await saveBinaryFile(
@@ -2298,12 +2577,14 @@ export function renderStep5Leverera(
       false,
       Archive,
       async () => {
+        ensurePlanGeometry('ngp_manifest.json');
         const enc = new TextEncoder();
         const pureDoc = buildPurePlanGpkgDoc(state.planDoc!);
         const gpkgBytes = await exportGpkg(pureDoc);
-        const ngpBytes = enc.encode(
-          JSON.stringify(exportDetaljplanNgpV4(project.layers, metadata, { sourceCrs: project.crs }), null, 2),
+        const ngpObj = assertLegalOnlyNgpCollection(
+          exportDetaljplanNgpV4(project.layers, metadata, { sourceCrs: project.crs }),
         );
+        const ngpBytes = enc.encode(JSON.stringify(ngpObj, null, 2));
         const manifestEntries: Array<readonly [string, Uint8Array]> = [
           ['detaljplan.gpkg', gpkgBytes],
           ['detaljplan_ngp_v4.geojson', ngpBytes],
@@ -2329,13 +2610,13 @@ export function renderStep5Leverera(
           manifestEntries.push(['planbeskrivning_ngp_v2.json', ngpV2Bytes]);
         }
         const rep =
-          currentPbState?.readinessReport ??
+          computeReadiness(currentPbState) ??
           validateNgpReadiness(
             project.layers,
             metadata,
             currentPbState?.sections ?? [],
             catalog,
-            { crs: effectiveCrs, taxonomy },
+            { docMeta: currentPbState?.docMeta ?? undefined, crs: effectiveCrs, taxonomy },
           );
         const payload = buildNgpManifestPayload({
           metadata,

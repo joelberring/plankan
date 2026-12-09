@@ -883,9 +883,13 @@ export class DrawController {
       if (tool === 'fill_over' && !keepLegend) {
         this.fillOverClipsSameLayer = true;
       }
+      if (this.selectionOffsetActive) {
+        this.cancelSelectionOffset();
+      }
       if (clearedLegend) {
         this.lastLiveHud = null;
         this.lastMagicPreview = null;
+        this.statusMessage = null;
       }
       this.emit();
       return;
@@ -1447,16 +1451,17 @@ export class DrawController {
   }
 
   public cancelSelectionOffset(): void {
-    if (
-      !this.selectionOffsetActive &&
-      this.lastOffsetPreviews.length === 0 &&
-      !this.lastOffsetPreview
-    ) {
-      return;
-    }
+    const hadOffset =
+      this.selectionOffsetActive ||
+      this.lastOffsetPreviews.length > 0 ||
+      this.lastOffsetPreview !== null;
+    if (!hadOffset) return;
     this.selectionOffsetActive = false;
     this.lastOffsetPreviews = [];
     this.lastOffsetPreview = null;
+    if (this.statusMessage?.text.startsWith('Förskjutning')) {
+      this.statusMessage = null;
+    }
     this.emit();
   }
 
@@ -1847,13 +1852,213 @@ export class DrawController {
     const list = this.graph.getEdgeLineProvisions(edgeId);
     if (index < 0 || index >= list.length) return false;
     const targetProps = list[index];
-    return this.recordMutation('Ta bort egenskapslinje-bestämmelse', () => {
+    const tag =
+      String(targetProps['beteckning'] ?? '').trim() ||
+      formatSymbolTypLabelSv(String(targetProps['symbol_typ'] ?? '')) ||
+      'linjebestämmelse';
+    return this.recordMutation(`Ta bort ${tag}`, () => {
+      if (edge.lineProvisions && edge.lineProvisions.length > 0) {
+        const next = edge.lineProvisions.filter((_, i) => i !== index);
+        if (next.length === 0) {
+          edge.roles = edge.roles.filter((r) => r !== 'egenskapslinje');
+          edge.lineProvisions = undefined;
+          edge.properties = {};
+          if (edge.roles.length === 0 && !this.graph.isEdgeUsedByAnyFace(edge.id)) {
+            this.graph.deleteEdge(edge.id);
+            this.selectedItems = this.selectedItems.filter(
+              (s) => !(s.kind === 'edge' && s.id === edgeId),
+            );
+          }
+        } else {
+          edge.lineProvisions = next;
+          edge.properties = { ...next[0] };
+        }
+        this.statusMessage = {
+          kind: 'info',
+          text:
+            next.length > 0
+              ? `Tog bort ${tag} (${next.length} kvar på linjen).`
+              : `Tog bort ${tag} från linjen.`,
+        };
+        return true;
+      }
       const res = this.graph.toggleEdgeLineProvision(edgeId, targetProps);
       if (res.edgeDeleted) {
         this.selectedItems = this.selectedItems.filter(
           (s) => !(s.kind === 'edge' && s.id === edgeId),
         );
       }
+      this.statusMessage = {
+        kind: 'info',
+        text: `Tog bort ${tag} från linjen.`,
+      };
+      return true;
+    });
+  }
+
+  public addEdgeLineProvisionFromInspector(
+    edgeId: string,
+    props: FeatureProperties,
+    label?: string,
+  ): boolean {
+    const edge = this.graph.edges.get(edgeId);
+    if (!edge) return false;
+    const tag =
+      label ||
+      String(props['beteckning'] ?? '').trim() ||
+      formatSymbolTypLabelSv(String(props['symbol_typ'] ?? '')) ||
+      'linjebestämmelse';
+    return this.recordMutation(`Lägg till ${tag}`, () => {
+      const ok = this.graph.addEdgeLineProvision(edgeId, this.freshFeatureProps(props));
+      if (ok) {
+        this.statusMessage = {
+          kind: 'info',
+          text: `Lade till ${tag} längs linjen.`,
+        };
+      }
+      return ok;
+    });
+  }
+
+  public removeSecondaryUseFromFace(faceId: string): boolean {
+    const face = this.graph.faces.get(faceId);
+    if (!face || face.layer !== 'anvandningsomrade') return false;
+    const secBet = String(face.properties['sekundar_anvandning'] ?? '').trim();
+    if (!secBet) return false;
+    const primBet = String(face.properties['primar_beteckning'] ?? '').trim();
+    return this.recordMutation(`Ta bort sekundär användning ${secBet}`, () => {
+      const ok = this.graph.updateFaceProperties(face.id, {
+        sekundar_anvandning: null,
+        sekundar_katalog_uuid: null,
+        kombinerad_beteckning: primBet || null,
+      });
+      if (ok) {
+        this.statusMessage = {
+          kind: 'info',
+          text: `Tog bort sekundär användning ${secBet} från ${primBet || 'ytan'}.`,
+        };
+      }
+      return ok;
+    });
+  }
+
+  public removeFaceProvision(faceId: string): boolean {
+    const face = this.graph.faces.get(faceId);
+    if (!face) return false;
+    const bet =
+      face.layer === 'anvandningsomrade'
+        ? String(face.properties['kombinerad_beteckning'] ?? '').trim() ||
+          String(face.properties['primar_beteckning'] ?? '').trim()
+        : String(face.properties['beteckning'] ?? '').trim();
+    const sym = formatSymbolTypLabelSv(String(face.properties['symbol_typ'] ?? ''));
+    const label =
+      bet ||
+      sym ||
+      (face.layer === 'anvandningsomrade'
+        ? 'användning'
+        : face.layer === 'egenskapsomrade'
+          ? 'egenskapsbestämmelse'
+          : 'yta');
+    const remaining = getOverlappingFacesForFace(this.graph, faceId).filter(
+      (o) => o.id !== faceId,
+    );
+    return this.recordMutation(`Ta bort ${label}`, () => {
+      const deleted = this.graph.deleteFace(faceId);
+      if (!deleted) return false;
+      const wasSelected = this.selectedItems.some((s) => s.kind === 'face' && s.id === faceId);
+      if (wasSelected) {
+        const filtered = this.selectedItems.filter(
+          (s) => !(s.kind === 'face' && s.id === faceId),
+        );
+        if (filtered.length === 0 && remaining.length > 0) {
+          this.selectedItems = [{ kind: 'face', id: remaining[0].id }];
+        } else {
+          this.selectedItems = filtered;
+        }
+      }
+      this.statusMessage = {
+        kind: 'info',
+        text: `Tog bort ${label} från ytan (gränslinjer behålls).`,
+      };
+      return true;
+    });
+  }
+
+  public resolveTargetUseFaceIdForSelection(selectedFaceId: string): string | null {
+    const face = this.graph.faces.get(selectedFaceId);
+    if (!face) return null;
+    if (face.layer === 'anvandningsomrade') return face.id;
+
+    const overlappingUse = getOverlappingFacesForFace(this.graph, selectedFaceId).filter(
+      (o) => o.layer === 'anvandningsomrade',
+    );
+    if (overlappingUse.length === 0) return null;
+
+    if (this.lastSelectClickPt) {
+      const stackedAtClick = this.getStackedUseFacesAt(this.lastSelectClickPt);
+      const matchingClick = stackedAtClick.find((s) =>
+        overlappingUse.some((o) => o.id === s.id),
+      );
+      if (matchingClick) return matchingClick.id;
+    }
+    return overlappingUse[0].id;
+  }
+
+  public applyProvisionToSelectedFace(
+    faceId: string,
+    targetLayer: 'anvandningsomrade' | 'egenskapsomrade',
+    props: FeatureProperties,
+    opts?: { readonly combineUse?: boolean; readonly label?: string },
+  ): boolean {
+    const effectiveFaceId =
+      targetLayer === 'anvandningsomrade'
+        ? (this.resolveTargetUseFaceIdForSelection(faceId) ?? faceId)
+        : faceId;
+    const face = this.graph.faces.get(effectiveFaceId);
+    if (!face) return false;
+    const combineUse = Boolean(opts?.combineUse) && targetLayer === 'anvandningsomrade';
+    const title =
+      opts?.label ||
+      (targetLayer === 'anvandningsomrade'
+        ? String(props['primar_beteckning'] ?? props['kombinerad_beteckning'] ?? '').trim()
+        : String(props['beteckning'] ?? '').trim() ||
+          formatSymbolTypLabelSv(String(props['symbol_typ'] ?? ''))) ||
+      'bestämmelse';
+    const mutationLabel = combineUse
+      ? `Kombinera med ${title}`
+      : targetLayer === 'anvandningsomrade'
+        ? `Byt användning till ${title}`
+        : `Lägg till ${title} på yta`;
+
+    return this.recordMutation(mutationLabel, () => {
+      const applied = applyProvisionToCell(
+        this.graph,
+        targetLayer,
+        face.outer,
+        face.holes,
+        this.applyVerticalBoundsToProps(this.freshFeatureProps(props), targetLayer),
+        { toggleIfSame: false, combineUse },
+      );
+      if (!applied.ok) {
+        this.statusMessage = {
+          kind: 'err',
+          text: applied.warning ?? `Kunde inte uppdatera ${title} på ytan.`,
+        };
+        return false;
+      }
+      if (applied.faceId) {
+        this.selection = { kind: 'face', id: applied.faceId };
+      }
+      const actionMsg =
+        applied.action === 'combine'
+          ? `Kombinerade ytan med ${title}.`
+          : applied.action === 'replace'
+            ? `Bytte ytans användning till ${title}.`
+            : `Lade till ${title} på ytan.`;
+      this.statusMessage = {
+        kind: 'info',
+        text: applied.warning ? `${actionMsg} ${applied.warning}` : actionMsg,
+      };
       return true;
     });
   }
@@ -1984,11 +2189,45 @@ export class DrawController {
     return units;
   }
 
+  private isSelectionAlive(item: CadSelection): boolean {
+    if (item.kind === 'face') return this.graph.faces.has(item.id);
+    if (item.kind === 'edge') return this.graph.edges.has(item.id);
+    if (item.kind === 'node') return this.graph.nodes.has(item.id);
+    if (item.kind === 'point') return this.graph.points.has(item.id);
+    if (item.kind === 'admin') return this.graph.adminFeatures.has(item.id);
+    return this.graph.getIllustrationLines().some((l) => l.id === item.id);
+  }
+
+  private clearTransientToolStateAfterHistory(): void {
+    this.activeDrag = null;
+    this.pendingSelectGripDrag = null;
+    this.hoveredSelectGrip = null;
+    this.altCopyDrag = null;
+    this.draftPoints = [];
+    this.filletFirstEdge = null;
+    this.chamferFirstEdge = null;
+    this.mergeFirstFaceId = null;
+    this.offsetSourceEdgeId = null;
+    this.splitAreaFaceId = null;
+    this.transformPreview = null;
+    this.transformMirrorLine = null;
+    this.lastRectPreview = null;
+    this.lastArcPreview = null;
+    this.selectionOffsetActive = false;
+    this.lastOffsetPreviews = [];
+    this.lastOffsetPreview = null;
+    this.selectedItems = this.selectedItems.filter((s) => this.isSelectionAlive(s));
+    if (this.transformTarget && !this.isSelectionAlive(this.transformTarget)) {
+      this.transformTarget = null;
+    }
+  }
+
   public recordMutation(label: string, fn: () => boolean, group?: string): boolean {
     const before = this.graph.snapshot();
     const ok = fn();
     if (!ok) {
       this.graph.restoreSnapshot(before);
+      this.emit();
       return false;
     }
     const after = this.graph.snapshot();
@@ -2014,9 +2253,7 @@ export class DrawController {
     this.snapDirty = true;
     this.graphRevision += 1;
     this.selection = null;
-    this.selectionOffsetActive = false;
-    this.lastOffsetPreviews = [];
-    this.lastOffsetPreview = null;
+    this.clearTransientToolStateAfterHistory();
     this.refreshHoverPreviewAfterGraphChange();
     this.statusMessage = { kind: 'info', text: `Ångrade: ${earliest.label}` };
     this.emit();
@@ -2039,10 +2276,8 @@ export class DrawController {
     this.undoStack.push(...popped);
     this.snapDirty = true;
     this.graphRevision += 1;
+    this.clearTransientToolStateAfterHistory();
     this.refreshHoverPreviewAfterGraphChange();
-    this.selectionOffsetActive = false;
-    this.lastOffsetPreviews = [];
-    this.lastOffsetPreview = null;
     this.statusMessage = { kind: 'info', text: `Gjorde om: ${latest.label}` };
     this.emit();
     return true;
@@ -2127,7 +2362,9 @@ export class DrawController {
       });
     }
 
-    // 1. Exact OSNAP point modes override free directional guides
+    const hardAxisLock = Boolean(this.orthoEnabled || modifiers?.shift);
+
+    // 1. Point-exact OSNAP modes (and all geometric OSNAPs when hard axis lock isn't held)
     if (
       snapHit &&
       (snapHit.mode === 'endpoint' ||
@@ -2136,7 +2373,12 @@ export class DrawController {
         snapHit.mode === 'apparent_intersection' ||
         snapHit.mode === 'midpoint' ||
         snapHit.mode === 'quadrant' ||
-        snapHit.mode === 'center')
+        snapHit.mode === 'center' ||
+        (!hardAxisLock &&
+          (snapHit.mode === 'perpendicular' ||
+            snapHit.mode === 'nearest' ||
+            snapHit.mode === 'extension' ||
+            snapHit.mode === 'parallel')))
     ) {
       if (anchor) {
         this.lastAngleRad = Math.atan2(snapHit.at[1] - anchor[1], snapHit.at[0] - anchor[0]);
@@ -2174,9 +2416,15 @@ export class DrawController {
 
       if (polarOrtho.kind === 'ortho' || polarOrtho.kind === 'shift_lock') {
         this.lastAngleRad = (polarOrtho.angleDeg * Math.PI) / 180.0;
+        const keepSnap =
+          snapHit &&
+          dist2D(snapHit.at[0], snapHit.at[1], polarOrtho.snappedXy[0], polarOrtho.snappedXy[1]) <=
+            1e-6
+            ? snapHit
+            : null;
         return {
           pt: polarOrtho.snappedXy,
-          snap: snapHit,
+          snap: keepSnap,
           guide: null,
           otrack: otrackHit,
           polarOrtho,
@@ -2194,11 +2442,16 @@ export class DrawController {
         };
       }
 
+      if (snapHit && snapHit.mode === 'grid') {
+        this.lastAngleRad = Math.atan2(snapHit.at[1] - anchor[1], snapHit.at[0] - anchor[0]);
+        return { pt: snapHit.at, snap: snapHit, guide: null, otrack: null, polarOrtho: null };
+      }
+
       if (polarOrtho.kind === 'polar') {
         this.lastAngleRad = (polarOrtho.angleDeg * Math.PI) / 180.0;
         return {
           pt: polarOrtho.snappedXy,
-          snap: snapHit,
+          snap: null,
           guide: null,
           otrack: null,
           polarOrtho,
@@ -2206,10 +2459,37 @@ export class DrawController {
       }
 
       const idx = this.ensureSnapIndex();
-      const refSegs = idx.allSegments
+      const searchPad = Math.max(pickTolM * 60, 50);
+      const guideBox = {
+        minX: Math.min(anchor[0], rawPt[0]) - searchPad,
+        minY: Math.min(anchor[1], rawPt[1]) - searchPad,
+        maxX: Math.max(anchor[0], rawPt[0]) + searchPad,
+        maxY: Math.max(anchor[1], rawPt[1]) + searchPad,
+      };
+      const localSegs = idx.segmentTree
+        .search(guideBox)
+        .filter((s) => !s.edgeId || !excludeEdgeIds?.has(s.edgeId));
+      localSegs.sort(
+        (a, b) =>
+          pointToSegmentDist(rawPt[0], rawPt[1], a.ax, a.ay, a.bx, a.by).dist -
+          pointToSegmentDist(rawPt[0], rawPt[1], b.ax, b.ay, b.bx, b.by).dist,
+      );
+      const refSegs = localSegs
         .slice(0, 120)
         .map((s): readonly [Coord2D, Coord2D] => [[s.ax, s.ay], [s.bx, s.by]]);
-      const refVerts = idx.allVertices.slice(0, 200).map((v): Coord2D => [v.x, v.y]);
+
+      const localVerts = idx.vertexTree
+        .search(guideBox)
+        .filter(
+          (v) =>
+            (!v.nodeId || !excludeNodeIds?.has(v.nodeId)) &&
+            (!v.edgeId || !excludeEdgeIds?.has(v.edgeId)),
+        );
+      localVerts.sort(
+        (a, b) =>
+          dist2D(rawPt[0], rawPt[1], a.x, a.y) - dist2D(rawPt[0], rawPt[1], b.x, b.y),
+      );
+      const refVerts = localVerts.slice(0, 200).map((v): Coord2D => [v.x, v.y]);
       const guide = computeSmartGuideSnap({
         anchorXy: anchor,
         cursorXy: basePt,
@@ -2222,7 +2502,7 @@ export class DrawController {
       });
       if (guide.kind !== 'free') {
         this.lastAngleRad = (guide.angleDeg * Math.PI) / 180.0;
-        return { pt: guide.snappedXy, snap: snapHit, guide, otrack: null, polarOrtho: null };
+        return { pt: guide.snappedXy, snap: null, guide, otrack: null, polarOrtho: null };
       }
       this.lastAngleRad = Math.atan2(basePt[1] - anchor[1], basePt[0] - anchor[0]);
       return { pt: basePt, snap: snapHit, guide, otrack: null, polarOrtho: null };
@@ -3063,19 +3343,15 @@ export class DrawController {
         }
         return anvStack[0].id;
       }
-      if (!preferredLayer && anvStack.length > 1) {
+      if (!preferredLayer && egAtPt.length + anvStack.length > 1) {
+        const cycleIds = [...egAtPt.map((f) => f.id), ...anvStack.map((s) => s.id)];
         if (this.selection?.kind === 'face') {
-          const anvIdx = anvStack.findIndex((s) => s.id === this.selection!.id);
-          if (anvIdx >= 0) {
-            return anvStack[(anvIdx + 1) % anvStack.length].id;
-          }
-          const egIdx = egAtPt.findIndex((f) => f.id === this.selection!.id);
-          if (egIdx >= 0) {
-            if (egIdx + 1 < egAtPt.length) return egAtPt[egIdx + 1].id;
-            return anvStack[0].id;
+          const curIdx = cycleIds.indexOf(this.selection.id);
+          if (curIdx >= 0) {
+            return cycleIds[(curIdx + 1) % cycleIds.length];
           }
         }
-        return egAtPt.length > 0 ? egAtPt[0].id : anvStack[0].id;
+        return cycleIds[0];
       }
     }
 
@@ -3183,7 +3459,15 @@ export class DrawController {
 
     const excludeNodes =
       this.activeDrag?.kind === 'node' ? new Set([this.activeDrag.id]) : undefined;
-    const res = this.resolvePoint(rawPt, meterPerPx, modifiers, undefined, excludeNodes);
+    let excludeEdges: Set<string> | undefined;
+    if (this.activeDrag?.kind === 'node') {
+      excludeEdges = new Set(
+        this.graph.edgesConnectedToNode(this.activeDrag.id).map((e) => e.id),
+      );
+    } else if (this.activeDrag?.kind === 'edge_vertex') {
+      excludeEdges = new Set([this.activeDrag.id]);
+    }
+    const res = this.resolvePoint(rawPt, meterPerPx, modifiers, excludeEdges, excludeNodes);
     this.rawCursorPoint = [rawPt[0], rawPt[1]];
     this.cursorPoint = res.pt;
     this.lastSnapHit = res.snap;
@@ -3998,7 +4282,20 @@ export class DrawController {
         this.lastOffsetPreview = null;
         this.lastOffsetPreviews = [];
         if (!srcEdge || poly.length < 2) return;
-        const offsetVerts = parallelOffsetPolyline(poly, this.parallelDistanceM, rawPt);
+        let offsetVerts: Coord2D[] = [];
+        try {
+          offsetVerts = parallelOffsetPolyline(poly, this.parallelDistanceM, rawPt);
+        } catch {
+          offsetVerts = [];
+        }
+        if (offsetVerts.length < 2) {
+          this.statusMessage = {
+            kind: 'err',
+            text: 'Kunde inte parallellförskjuta linjen med valt avstånd.',
+          };
+          this.emit();
+          return;
+        }
         this.recordMutation('Parallellförskjutning', () => {
           const ids = this.graph.addEdge(offsetVerts, srcEdge.roles, srcEdge.properties);
           if (ids.length > 0) {
@@ -4474,8 +4771,11 @@ export class DrawController {
     const before = this.activeDrag.beforeSnap;
     const after = this.graph.snapshot();
     this.activeDrag = null;
-    this.pushHistory({ label: 'Flytta hörn', before, after });
-    this.statusMessage = { kind: 'info', text: 'Hörn flyttat.' };
+    const changed = JSON.stringify(before) !== JSON.stringify(after);
+    if (changed) {
+      this.pushHistory({ label: 'Flytta hörn', before, after });
+      this.statusMessage = { kind: 'info', text: 'Hörn flyttat.' };
+    }
     this.emit();
   }
 
@@ -4965,6 +5265,9 @@ export class DrawController {
     this.draftPoints = this.draftPoints.slice(0, -1);
     this.lastRectPreview = null;
     this.lastArcPreview = null;
+    if (this.draftPoints.length === 0) {
+      this.splitAreaFaceId = null;
+    }
     if (this.tool === 'measure') {
       this.lastMeasureResult = this.draftPoints.length >= 2 ? measurePath(this.draftPoints) : null;
     }
@@ -5055,6 +5358,7 @@ export class DrawController {
     this.selectionOffsetActive = false;
     this.offsetSourceEdgeId = null;
     this.splitAreaFaceId = null;
+    this.statusMessage = null;
     this.emit();
   }
 
@@ -5265,6 +5569,9 @@ export class DrawController {
       return this.deleteCurrentSelection();
     }
     if (key === 'Delete') {
+      if (this.draftPoints.length > 0) {
+        return this.backspace();
+      }
       return this.deleteCurrentSelection();
     }
     if (key === 'F3') {

@@ -816,17 +816,29 @@ export function findBestSnap(index: SnapIndex, opts: SnapQueryOptions): SnapHit 
     }
   }
 
+  if (bestEndpoint && bestVertex) {
+    return bestEndpoint.distanceM <= bestVertex.distanceM + 1e-4 ? bestEndpoint : bestVertex;
+  }
   if (bestEndpoint) return bestEndpoint;
   if (bestVertex) return bestVertex;
 
   // 2. Intersection
   if (modes.has('intersection') && candSegs.length >= 2) {
     let bestInter: SnapHit | null = null;
-    const maxSegs = Math.min(candSegs.length, 48);
-    for (let i = 0; i < maxSegs; i++) {
-      for (let j = i + 1; j < maxSegs; j++) {
-        const s1 = candSegs[i];
-        const s2 = candSegs[j];
+    const interSegs =
+      candSegs.length > 48
+        ? [...candSegs]
+            .sort(
+              (a, b) =>
+                pointToSegmentDist(cx, cy, a.ax, a.ay, a.bx, a.by).dist -
+                pointToSegmentDist(cx, cy, b.ax, b.ay, b.bx, b.by).dist,
+            )
+            .slice(0, 48)
+        : candSegs;
+    for (let i = 0; i < interSegs.length; i++) {
+      for (let j = i + 1; j < interSegs.length; j++) {
+        const s1 = interSegs[i];
+        const s2 = interSegs[j];
         if (s1.edgeId && s1.edgeId === s2.edgeId && Math.abs(s1.segmentIndex - s2.segmentIndex) <= 1) {
           continue;
         }
@@ -981,9 +993,36 @@ export function findBestSnap(index: SnapIndex, opts: SnapQueryOptions): SnapHit 
     if (bestPerp) return bestPerp;
   }
 
-  // 4b. Apparent intersection (APPINT: intersection of two segment extensions)
+  // 4b. Nearest point on segment (prioritized over virtual apparent intersections at high zoom)
+  if (modes.has('nearest')) {
+    let bestNear: SnapHit | null = null;
+    for (const s of candSegs) {
+      const proj = pointToSegmentDist(cx, cy, s.ax, s.ay, s.bx, s.by);
+      if (proj.dist <= pickToleranceM && (!bestNear || proj.dist < bestNear.distanceM)) {
+        bestNear = {
+          mode: 'nearest',
+          at: [proj.x, proj.y],
+          distanceM: proj.dist,
+          labelSv: SNAP_MODE_LABELS_SV.nearest,
+          target: {
+            source: s.source,
+            edgeId: s.edgeId,
+            segmentIndex: s.segmentIndex,
+            t: proj.t,
+            from: [s.ax, s.ay],
+            to: [s.bx, s.by],
+            sourcePolyline: s.sourcePolyline,
+            sourceClosed: s.sourceClosed,
+          },
+        };
+      }
+    }
+    if (bestNear) return bestNear;
+  }
+
+  // 5. Apparent intersection (APPINT: intersection of two segment extensions)
   if (modes.has('apparent_intersection')) {
-    const appRadius = Math.max(pickToleranceM * 25, 25);
+    const appRadius = Math.min(25, Math.max(pickToleranceM * 25, 2));
     const appSegs = index.segmentTree
       .search({
         minX: cx - appRadius,
@@ -1005,7 +1044,7 @@ export function findBestSnap(index: SnapIndex, opts: SnapQueryOptions): SnapHit 
               .slice(0, 48)
           : appSegs;
 
-      const maxRayDist = Math.max(pickToleranceM * 40, 200);
+      const maxRayDist = Math.min(200, Math.max(pickToleranceM * 40, 25));
       let bestApp: SnapHit | null = null;
       for (let i = 0; i < sortedSegs.length; i++) {
         for (let j = i + 1; j < sortedSegs.length; j++) {
@@ -1076,33 +1115,6 @@ export function findBestSnap(index: SnapIndex, opts: SnapQueryOptions): SnapHit 
     }
   }
 
-  // 5. Nearest point on segment
-  if (modes.has('nearest')) {
-    let bestNear: SnapHit | null = null;
-    for (const s of candSegs) {
-      const proj = pointToSegmentDist(cx, cy, s.ax, s.ay, s.bx, s.by);
-      if (proj.dist <= pickToleranceM && (!bestNear || proj.dist < bestNear.distanceM)) {
-        bestNear = {
-          mode: 'nearest',
-          at: [proj.x, proj.y],
-          distanceM: proj.dist,
-          labelSv: SNAP_MODE_LABELS_SV.nearest,
-          target: {
-            source: s.source,
-            edgeId: s.edgeId,
-            segmentIndex: s.segmentIndex,
-            t: proj.t,
-            from: [s.ax, s.ay],
-            to: [s.bx, s.by],
-            sourcePolyline: s.sourcePolyline,
-            sourceClosed: s.sourceClosed,
-          },
-        };
-      }
-    }
-    if (bestNear) return bestNear;
-  }
-
   // 6. Extension along open endpoints near cursor
   if (modes.has('extension')) {
     const extBox = {
@@ -1111,7 +1123,9 @@ export function findBestSnap(index: SnapIndex, opts: SnapQueryOptions): SnapHit 
       maxX: cx + pickToleranceM * 25,
       maxY: cy + pickToleranceM * 25,
     };
-    const extSegs = index.segmentTree.search(extBox);
+    const extSegs = index.segmentTree
+      .search(extBox)
+      .filter((s) => !s.edgeId || !opts.excludeEdgeIds?.has(s.edgeId));
     let bestExt: SnapHit | null = null;
     for (const s of extSegs) {
       const candidates: Array<{ end: Coord2D; dirFrom: Coord2D }> = [];
@@ -1155,12 +1169,14 @@ export function findBestSnap(index: SnapIndex, opts: SnapQueryOptions): SnapHit 
     if (rayLen > 1e-6) {
       const curAng = Math.atan2(cy - ay0, cx - ax0);
       const tolRad = (5.0 * Math.PI) / 180.0;
-      const nearby = index.segmentTree.search({
-        minX: Math.min(ax0, cx) - 50,
-        minY: Math.min(ay0, cy) - 50,
-        maxX: Math.max(ax0, cx) + 50,
-        maxY: Math.max(ay0, cy) + 50,
-      });
+      const nearby = index.segmentTree
+        .search({
+          minX: Math.min(ax0, cx) - 50,
+          minY: Math.min(ay0, cy) - 50,
+          maxX: Math.max(ax0, cx) + 50,
+          maxY: Math.max(ay0, cy) + 50,
+        })
+        .filter((s) => !s.edgeId || !opts.excludeEdgeIds?.has(s.edgeId));
       let bestPar: SnapHit | null = null;
       let bestErr = tolRad;
       for (const s of nearby) {
@@ -1203,14 +1219,17 @@ export function findBestSnap(index: SnapIndex, opts: SnapQueryOptions): SnapHit 
     }
   }
 
-  // 8. Grid snap
+  // 8. Grid snap (bounded relative to grid step so coarse zoom / fine steps don't swallow free points)
   if (modes.has('grid')) {
     const step = opts.gridStepM ?? 1.0;
     if (step > 0) {
-      const gx = Math.round(cx / step) * step;
-      const gy = Math.round(cy / step) * step;
+      const inv = step < 1 ? Math.round(1 / step) : 0;
+      const cleanInv = inv > 0 && Math.abs(step * inv - 1) < 1e-9;
+      const gx = cleanInv ? Math.round(cx * inv) / inv : Math.round(cx / step) * step;
+      const gy = cleanInv ? Math.round(cy * inv) / inv : Math.round(cy / step) * step;
       const d = dist2D(cx, cy, gx, gy);
-      if (d <= pickToleranceM) {
+      const gridTolM = Math.min(pickToleranceM, step * 0.35);
+      if (d <= gridTolM) {
         return {
           mode: 'grid',
           at: [gx, gy],

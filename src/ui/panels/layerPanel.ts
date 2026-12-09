@@ -271,6 +271,10 @@ export function renderGrundkartaLayerPanel(
   container.replaceChildren();
   const secKey = options?.sectionId ?? 'gk';
   let filterQuery = gkFilterQueryBySection.get(secKey) ?? '';
+  if (layers.length <= 6 && filterQuery) {
+    filterQuery = '';
+    gkFilterQueryBySection.delete(secKey);
+  }
 
   const headerRow = document.createElement('div');
   headerRow.className = 'pv-layer-header-row';
