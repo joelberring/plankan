@@ -2999,7 +2999,7 @@ export function renderStep4Blad(
 
       const attrib = document.createElement('p');
       attrib.className = 'pv-attrib';
-      attrib.textContent = `${NON_BINDING_BANNER} · ${I18N_SV.step4.catalogAttribution}`;
+      attrib.textContent = `VOLYMSTUDIE \u2014 EJ JURIDISKT BINDANDE \u00b7 ${I18N_SV.step4.catalogAttribution}`;
 
       const viewport3dWrap = document.createElement('div');
       viewport3dWrap.style.flex = '1 1 auto';
@@ -3274,42 +3274,50 @@ export function renderStep4Blad(
       };
 
       const redrawSolstudie = (): void => {
-        const cssPxPerMm =
-          currentConfig.pageFormat === 'A0' || currentConfig.pageFormat === 'A1' ? 1.0 : 2.0;
-        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        try {
+          const cssPxPerMm =
+            currentConfig.pageFormat === 'A0' || currentConfig.pageFormat === 'A1' ? 1.0 : 2.0;
+          const dpr = Math.min(2, window.devicePixelRatio || 1);
 
-        if (currentSolMode === 'sunhours') {
-          const { project: latestProject, grid, options } = computeSunHoursBundle();
-          updateSunHoursKpis(grid);
-          renderSunHoursSheetToCanvas(
-            solCanvas,
-            latestProject,
-            gkItems,
-            currentConfig,
-            cssPxPerMm * dpr,
-            options,
+          if (currentSolMode === 'sunhours') {
+            const { project: latestProject, grid, options } = computeSunHoursBundle();
+            updateSunHoursKpis(grid);
+            renderSunHoursSheetToCanvas(
+              solCanvas,
+              latestProject,
+              gkItems,
+              currentConfig,
+              cssPxPerMm * dpr,
+              options,
+            );
+          } else {
+            const latest = buildPlanProjectForSheet(state.planDoc);
+            renderSolstudieSheetToCanvas(
+              solCanvas,
+              latest.project,
+              gkItems,
+              currentConfig,
+              cssPxPerMm * dpr,
+              {
+                dates: currentSolDates,
+                hours: currentSolHours,
+                overrides: toShadowOverrides(),
+              },
+            );
+          }
+
+          solCanvas.dataset.solMode = currentSolMode;
+          solZoomCtl.setBaseSize(
+            Math.round(solCanvas.width / dpr),
+            Math.round(solCanvas.height / dpr),
           );
-        } else {
-          const latest = buildPlanProjectForSheet(state.planDoc);
-          renderSolstudieSheetToCanvas(
-            solCanvas,
-            latest.project,
-            gkItems,
-            currentConfig,
-            cssPxPerMm * dpr,
-            {
-              dates: currentSolDates,
-              hours: currentSolHours,
-              overrides: toShadowOverrides(),
-            },
-          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          callbacks.onFeedback({
+            kind: 'err',
+            message: `Kunde inte rendera solstudie: ${msg}`,
+          });
         }
-
-        solCanvas.dataset.solMode = currentSolMode;
-        solZoomCtl.setBaseSize(
-          Math.round(solCanvas.width / dpr),
-          Math.round(solCanvas.height / dpr),
-        );
       };
 
       const setSolMode = (nextMode: SolstudieMode): void => {
@@ -3345,7 +3353,8 @@ export function renderStep4Blad(
 
       const attrib = document.createElement('p');
       attrib.className = 'pv-attrib';
-      attrib.textContent = `${NON_BINDING_BANNER} · ${I18N_SV.step4.catalogAttribution}`;
+      attrib.setAttribute('data-testid', 'solstudie-footer-attrib');
+      attrib.textContent = `SOLSTUDIE \u2014 EJ JURIDISKT BINDANDE \u00b7 ${I18N_SV.step4.catalogAttribution}`;
 
       card.append(toolbar, viewport, attrib);
       stageNodes.push(card);
@@ -3900,7 +3909,7 @@ export function renderStep4Blad(
 
     const attrib = document.createElement('p');
     attrib.className = 'pv-attrib';
-    attrib.textContent = `${NON_BINDING_BANNER} · ${I18N_SV.step4.catalogAttribution}`;
+    attrib.textContent = `SEKTION \u2014 EJ JURIDISKT BINDANDE \u00b7 ${I18N_SV.step4.catalogAttribution}`;
 
     card.append(toolbar, viewport, attrib);
     stageNodes.push(card);

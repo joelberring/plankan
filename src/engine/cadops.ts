@@ -314,6 +314,248 @@ export function parallelOffsetPolyline(
   return out;
 }
 
+export type OffsetSideOrDirection = Coord2D | 'left' | 'right' | 'outward' | 'inward';
+
+function sanitizeOffsetVertices(
+  rawVertices: readonly Coord2D[],
+  minSegLenM = 1e-9,
+): Coord2D[] {
+  const clean: Coord2D[] = [];
+  for (const pt of rawVertices) {
+    if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+    const prev = clean[clean.length - 1];
+    if (!prev || dist2D(prev[0], prev[1], pt[0], pt[1]) > minSegLenM) {
+      clean.push([pt[0], pt[1]]);
+    }
+  }
+  return clean;
+}
+
+function polylineTotalLength(pts: readonly Coord2D[]): number {
+  let total = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    total += dist2D(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+  }
+  return total;
+}
+
+function polylinesMatchWithinTol(
+  a: readonly Coord2D[],
+  b: readonly Coord2D[],
+  tol: number,
+): boolean {
+  if (a.length !== b.length) return false;
+  let forward = true;
+  for (let i = 0; i < a.length; i++) {
+    if (dist2D(a[i][0], a[i][1], b[i][0], b[i][1]) > tol) {
+      forward = false;
+      break;
+    }
+  }
+  if (forward) return true;
+  for (let i = 0; i < a.length; i++) {
+    const j = b.length - 1 - i;
+    if (dist2D(a[i][0], a[i][1], b[j][0], b[j][1]) > tol) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Joins selected open segments/polylines into maximal connected open chains or closed rings,
+ * reversing segments automatically and welding corners within `tolerance` (meters).
+ */
+export function stitchPolylinesForOffset(
+  polylines: readonly (readonly Coord2D[])[],
+  tolerance = 1e-4,
+): Coord2D[][] {
+  const tol = Number.isFinite(tolerance) && tolerance >= 0 ? tolerance : 1e-4;
+  const dedupTol = Math.min(tol, 1e-7);
+
+  const uniquePolys: Coord2D[][] = [];
+  for (const raw of polylines) {
+    const clean = sanitizeOffsetVertices(raw, 1e-9);
+    if (clean.length < 2 || polylineTotalLength(clean) <= 1e-9) continue;
+    if (uniquePolys.some((existing) => polylinesMatchWithinTol(existing, clean, dedupTol))) {
+      continue;
+    }
+    uniquePolys.push(clean);
+  }
+
+  const closedRings: Coord2D[][] = [];
+  const openPool: Coord2D[][] = [];
+  for (const poly of uniquePolys) {
+    const first = poly[0];
+    const last = poly[poly.length - 1];
+    if (poly.length >= 4 && dist2D(first[0], first[1], last[0], last[1]) <= tol) {
+      const closed = poly.map(([x, y]): Coord2D => [x, y]);
+      closed[closed.length - 1] = [first[0], first[1]];
+      closedRings.push(closed);
+    } else {
+      openPool.push(poly);
+    }
+  }
+
+  const chains: Coord2D[][] = [...closedRings];
+  while (openPool.length > 0) {
+    const chain = openPool.shift()!.map(([x, y]): Coord2D => [x, y]);
+
+    while (openPool.length > 0) {
+      const head = chain[0];
+      const tail = chain[chain.length - 1];
+      if (chain.length >= 4 && dist2D(head[0], head[1], tail[0], tail[1]) <= tol) {
+        break;
+      }
+
+      let bestIdx = -1;
+      let bestDist = tol;
+      let bestEnd: 'tail' | 'head' = 'tail';
+      let bestReverse = false;
+
+      for (let i = 0; i < openPool.length; i++) {
+        const cand = openPool[i];
+        const cStart = cand[0];
+        const cEnd = cand[cand.length - 1];
+
+        const dTailStart = dist2D(tail[0], tail[1], cStart[0], cStart[1]);
+        if (dTailStart <= bestDist) {
+          bestDist = dTailStart;
+          bestIdx = i;
+          bestEnd = 'tail';
+          bestReverse = false;
+        }
+        const dTailEnd = dist2D(tail[0], tail[1], cEnd[0], cEnd[1]);
+        if (dTailEnd <= bestDist) {
+          bestDist = dTailEnd;
+          bestIdx = i;
+          bestEnd = 'tail';
+          bestReverse = true;
+        }
+        const dHeadEnd = dist2D(head[0], head[1], cEnd[0], cEnd[1]);
+        if (dHeadEnd <= bestDist) {
+          bestDist = dHeadEnd;
+          bestIdx = i;
+          bestEnd = 'head';
+          bestReverse = false;
+        }
+        const dHeadStart = dist2D(head[0], head[1], cStart[0], cStart[1]);
+        if (dHeadStart <= bestDist) {
+          bestDist = dHeadStart;
+          bestIdx = i;
+          bestEnd = 'head';
+          bestReverse = true;
+        }
+      }
+
+      if (bestIdx < 0) break;
+      const picked = openPool.splice(bestIdx, 1)[0].map(([x, y]): Coord2D => [x, y]);
+      if (bestReverse) picked.reverse();
+
+      if (bestEnd === 'tail') {
+        chain.push(...picked.slice(1));
+      } else {
+        chain.unshift(...picked.slice(0, -1));
+      }
+    }
+
+    const cleanedChain = sanitizeOffsetVertices(chain, 1e-9);
+    if (
+      cleanedChain.length >= 4 &&
+      dist2D(
+        cleanedChain[0][0],
+        cleanedChain[0][1],
+        cleanedChain[cleanedChain.length - 1][0],
+        cleanedChain[cleanedChain.length - 1][1],
+      ) <= tol
+    ) {
+      cleanedChain[cleanedChain.length - 1] = [cleanedChain[0][0], cleanedChain[0][1]];
+      chains.push(cleanedChain);
+    } else if (cleanedChain.length >= 2 && polylineTotalLength(cleanedChain) > 1e-9) {
+      chains.push(cleanedChain);
+    }
+  }
+
+  return chains;
+}
+
+function isCoord2D(v: OffsetSideOrDirection): v is Coord2D {
+  return Array.isArray(v);
+}
+
+/**
+ * Computes mitered parallel offsets for each stitched open chain or closed ring,
+ * safely skipping degenerate segments and zero-area rings.
+ */
+export function offsetEdgeChains(
+  chains: readonly (readonly Coord2D[])[],
+  distanceM: number,
+  sidePtOrDir: OffsetSideOrDirection = 'outward',
+  miterLimit = 5.0,
+): Coord2D[][] {
+  if (!Number.isFinite(distanceM) || distanceM <= 0) {
+    throw new Error(`Offset distance must be > 0, got ${distanceM}`);
+  }
+  const safeMiter = Number.isFinite(miterLimit) && miterLimit >= 1 ? miterLimit : 5.0;
+  const results: Coord2D[][] = [];
+
+  for (const rawChain of chains) {
+    const clean = sanitizeOffsetVertices(rawChain, 1e-9);
+    if (clean.length < 2 || polylineTotalLength(clean) <= 1e-9) continue;
+
+    const isClosed =
+      clean.length >= 4 &&
+      dist2D(clean[0][0], clean[0][1], clean[clean.length - 1][0], clean[clean.length - 1][1]) <=
+        1e-6;
+
+    let inputPts = clean;
+    if (isClosed) {
+      inputPts = clean.map(([x, y]): Coord2D => [x, y]);
+      inputPts[inputPts.length - 1] = [inputPts[0][0], inputPts[0][1]];
+      const open = ensureOpenRing(inputPts);
+      if (open.length < 3 || Math.abs(signedRingArea(open)) <= 1e-9) continue;
+    } else if (
+      clean.length === 3 &&
+      dist2D(clean[0][0], clean[0][1], clean[2][0], clean[2][1]) <= 1e-9
+    ) {
+      continue;
+    }
+
+    let resolvedSide: Coord2D | 'left' | 'right';
+    if (isCoord2D(sidePtOrDir)) {
+      resolvedSide = sidePtOrDir;
+    } else if (sidePtOrDir === 'left' || sidePtOrDir === 'right') {
+      resolvedSide = sidePtOrDir;
+    } else if (isClosed) {
+      resolvedSide = sidePtOrDir === 'inward' ? 'left' : 'right';
+    } else {
+      const turnArea = signedRingArea([...inputPts, inputPts[0]]);
+      if (Math.abs(turnArea) > 1e-6) {
+        const inwardSide: 'left' | 'right' = turnArea > 0 ? 'left' : 'right';
+        resolvedSide =
+          sidePtOrDir === 'inward' ? inwardSide : inwardSide === 'left' ? 'right' : 'left';
+      } else {
+        resolvedSide = sidePtOrDir === 'inward' ? 'left' : 'right';
+      }
+    }
+
+    try {
+      const offsetPts = parallelOffsetPolyline(inputPts, distanceM, resolvedSide, safeMiter);
+      const minLen = isClosed ? 4 : 2;
+      if (
+        offsetPts.length >= minLen &&
+        offsetPts.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]))
+      ) {
+        results.push(offsetPts);
+      }
+    } catch {
+      // Skip collapsed or degenerate geometry safely
+    }
+  }
+
+  return results;
+}
+
 export function splitEdgeAtPoint(
   graph: PlanarGraph,
   edgeId: string,

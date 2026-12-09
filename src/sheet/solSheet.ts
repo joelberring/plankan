@@ -15,19 +15,22 @@ import {
   build3dEnvelope,
   computePlanCentroid,
   computePlanRawBounds,
-  computeSolarPositionStockholm,
+  computeSolarPositionFromLatLonStockholm,
   computeVectorShadows,
   extractGkBuildingFeatures,
-  extractPolygons2D,
   formatera,
   formateraHogst,
   formatHourMinute,
   getProfile,
   pageDimensionsMm,
+  prepareShadowScene,
+  sanitizeGeometryPolygons2D,
   sbkScalebarLengthM,
   SOL_DATE_PRESETS,
   SOL_DEFAULT_HOURS,
+  type BBox2D,
   type EngineFeature,
+  type ExistingBuildingSpec,
   type PlanProject,
   type ShadowOverrides,
   type SheetLayoutConfig,
@@ -56,6 +59,68 @@ function formatDateRowLabel(dateIso: string): string {
   const preset = SOL_DATE_PRESETS.find((p) => p.dateIso === dateIso);
   if (preset) return preset.shortLabel;
   return dateIso;
+}
+
+function worldPolylineOverlaps(
+  pts: readonly (readonly [number, number])[],
+  bounds: BBox2D,
+  pad = 2.0,
+): boolean {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return !(
+    maxX + pad < bounds[0] ||
+    minX - pad > bounds[2] ||
+    maxY + pad < bounds[1] ||
+    minY - pad > bounds[3]
+  );
+}
+
+function polyOverlapsBounds(poly: PcPolygon, bounds: BBox2D, pad = 2.0): boolean {
+  const outer = poly[0];
+  if (!outer || outer.length < 4) return false;
+  return worldPolylineOverlaps(outer, bounds, pad);
+}
+
+function extractSanitizedContext(
+  gkLayers: readonly GrundkartaLayerRenderItem[],
+  bounds: BBox2D,
+): { polys: PcPolygon[]; lines: Array<Array<readonly [number, number]>> } {
+  const polys: PcPolygon[] = [];
+  const lines: Array<Array<readonly [number, number]>> = [];
+  for (const gkl of gkLayers) {
+    if (!gkl.visible || (gkl.tableName !== 'gk_fastighetsgranser' && gkl.tableName !== 'gk_vagmittlinjer')) {
+      continue;
+    }
+    for (const f of gkl.features) {
+      for (const poly of sanitizeGeometryPolygons2D(f.geometry)) {
+        if (polyOverlapsBounds(poly, bounds)) polys.push(poly);
+      }
+      const geom = f.geometry;
+      if (geom?.type === 'LineString') {
+        const pts = geom.coordinates
+          .filter((c) => c.length >= 2 && Number.isFinite(c[0]) && Number.isFinite(c[1]))
+          .map(([wx, wy]): readonly [number, number] => [wx, wy]);
+        if (pts.length >= 2 && worldPolylineOverlaps(pts, bounds)) lines.push(pts);
+      } else if (geom?.type === 'MultiLineString') {
+        for (const ln of geom.coordinates) {
+          const pts = ln
+            .filter((c) => c.length >= 2 && Number.isFinite(c[0]) && Number.isFinite(c[1]))
+            .map(([wx, wy]): readonly [number, number] => [wx, wy]);
+          if (pts.length >= 2 && worldPolylineOverlaps(pts, bounds)) lines.push(pts);
+        }
+      }
+    }
+  }
+  return { polys, lines };
 }
 
 function toPaperPoly(
@@ -189,10 +254,7 @@ export function renderSolstudieSheetToPainter(
 
   const rawBounds = computePlanRawBounds(project.layers) ?? [142330, 6582345, 142470, 6582455];
   const centroid = computePlanCentroid(project.layers, crs);
-  const planOuterPolys = project.layers.planomrade.flatMap((f) => extractPolygons2D(f.geometry));
-  const gkContextLines = grundkartaLayers.filter(
-    (l) => l.visible && (l.tableName === 'gk_fastighetsgranser' || l.tableName === 'gk_vagmittlinjer'),
-  );
+  const planOuterPolys = project.layers.planomrade.flatMap((f) => sanitizeGeometryPolygons2D(f.geometry));
 
   // Page white fill
   painter.save();
@@ -253,6 +315,36 @@ export function renderSolstudieSheetToPainter(
   const cellScale = resolveUniformCellScale(rawBounds, cellW, cellMapH);
   const mmPerM = 1000.0 / Math.max(1, cellScale);
 
+  const halfCellWorldW = (cellW * 0.5) / mmPerM;
+  const halfCellWorldH = (cellMapH * 0.5) / mmPerM;
+  const cellWorldBounds: BBox2D = [
+    centroid.easting - halfCellWorldW,
+    centroid.northing - halfCellWorldH,
+    centroid.easting + halfCellWorldW,
+    centroid.northing + halfCellWorldH,
+  ];
+  const preparedScene = prepareShadowScene({
+    byggrattFeatures: byggrattFeats,
+    existingBuildingFeatures: gkBuildFeats,
+    overrides,
+  });
+  const visibleExistingBuildings: ExistingBuildingSpec[] = [];
+  for (let i = 0; i < preparedScene.existingBuildings.length; i++) {
+    const bb = preparedScene.existingBboxes[i];
+    if (
+      bb &&
+      !(
+        bb[2] + 2.0 < cellWorldBounds[0] ||
+        bb[0] - 2.0 > cellWorldBounds[2] ||
+        bb[3] + 2.0 < cellWorldBounds[1] ||
+        bb[1] - 2.0 > cellWorldBounds[3]
+      )
+    ) {
+      visibleExistingBuildings.push(preparedScene.existingBuildings[i]);
+    }
+  }
+  const gkContext = extractSanitizedContext(grundkartaLayers, cellWorldBounds);
+
   // Render matrix: rows = dates, cols = times
   for (let r = 0; r < dates.length; r++) {
     const dateIso = dates[r];
@@ -280,12 +372,11 @@ export function renderSolstudieSheetToPainter(
       const cellBox: readonly [number, number, number, number] = [cellX, rowY, cellW, cellMapH];
       const hm = formatHourMinute(hourSpec);
 
-      const solarPos = computeSolarPositionStockholm(
+      const solarPos = computeSolarPositionFromLatLonStockholm(
         dateIso,
         hm.label,
-        centroid.easting,
-        centroid.northing,
-        crs,
+        centroid.latDeg,
+        centroid.lonDeg,
         false,
       );
       const shadowRes = computeVectorShadows(
@@ -293,6 +384,8 @@ export function renderSolstudieSheetToPainter(
           byggrattFeatures: byggrattFeats,
           existingBuildingFeatures: gkBuildFeats,
           overrides,
+          cullBounds: cellWorldBounds,
+          prepared: preparedScene,
         },
         solarPos,
       );
@@ -308,33 +401,20 @@ export function renderSolstudieSheetToPainter(
       painter.rect(cellX, rowY, cellW, cellMapH);
       painter.fill('nonzero');
 
-      // Muted Grundkarta parcels/roads
+      // Muted Grundkarta parcels/roads (pre-culled to cell viewport)
       painter.setStroke('#E2E0D8', 0.14, 0.85);
       painter.setDash([]);
-      for (const gkl of gkContextLines) {
-        for (const f of gkl.features) {
-          for (const poly of extractPolygons2D(f.geometry)) {
-            tracePolygonRings(painter, toPaperPoly(poly, centroid.easting, centroid.northing, cellBox, mmPerM));
-            painter.stroke();
-          }
-          if (f.geometry?.type === 'LineString') {
-            const pts: PaperPoint[] = f.geometry.coordinates.map(([wx, wy]): PaperPoint => [
-              cellBox[0] + cellBox[2] * 0.5 + (wx - centroid.easting) * mmPerM,
-              cellBox[1] + cellBox[3] * 0.5 - (wy - centroid.northing) * mmPerM,
-            ]);
-            tracePolyline(painter, pts);
-            painter.stroke();
-          } else if (f.geometry?.type === 'MultiLineString') {
-            for (const ln of f.geometry.coordinates) {
-              const pts: PaperPoint[] = ln.map(([wx, wy]): PaperPoint => [
-                cellBox[0] + cellBox[2] * 0.5 + (wx - centroid.easting) * mmPerM,
-                cellBox[1] + cellBox[3] * 0.5 - (wy - centroid.northing) * mmPerM,
-              ]);
-              tracePolyline(painter, pts);
-              painter.stroke();
-            }
-          }
-        }
+      for (const poly of gkContext.polys) {
+        tracePolygonRings(painter, toPaperPoly(poly, centroid.easting, centroid.northing, cellBox, mmPerM));
+        painter.stroke();
+      }
+      for (const ln of gkContext.lines) {
+        const pts: PaperPoint[] = ln.map(([wx, wy]): PaperPoint => [
+          cellBox[0] + cellBox[2] * 0.5 + (wx - centroid.easting) * mmPerM,
+          cellBox[1] + cellBox[3] * 0.5 - (wy - centroid.northing) * mmPerM,
+        ]);
+        tracePolyline(painter, pts);
+        painter.stroke();
       }
 
       // Shadows when sun is above horizon
@@ -363,8 +443,8 @@ export function renderSolstudieSheetToPainter(
         }
       }
 
-      // Existing buildings
-      for (const b of shadowRes.existingBuildings) {
+      // Existing buildings (pre-culled to cell viewport)
+      for (const b of visibleExistingBuildings) {
         if (b.demolished) {
           painter.setStroke('#94A3B8', 0.18, 0.75);
           painter.setDash([1.1, 0.8]);
@@ -687,10 +767,7 @@ export function renderSunHoursSheetToPainter(
     });
 
   const rawBounds = computePlanRawBounds(project.layers) ?? grid.bbox;
-  const planOuterPolys = project.layers.planomrade.flatMap((f) => extractPolygons2D(f.geometry));
-  const gkContextLines = grundkartaLayers.filter(
-    (l) => l.visible && (l.tableName === 'gk_fastighetsgranser' || l.tableName === 'gk_vagmittlinjer'),
-  );
+  const planOuterPolys = project.layers.planomrade.flatMap((f) => sanitizeGeometryPolygons2D(f.geometry));
 
   // Page white fill
   painter.save();
@@ -762,15 +839,18 @@ export function renderSunHoursSheetToPainter(
   painter.fill('nonzero');
 
   // Muted Grundkarta
+  const mapWorldBounds: BBox2D = [
+    cx - (mapW * 0.5) / mmPerM,
+    cy - (mapH * 0.5) / mmPerM,
+    cx + (mapW * 0.5) / mmPerM,
+    cy + (mapH * 0.5) / mmPerM,
+  ];
+  const sunGkContext = extractSanitizedContext(grundkartaLayers, mapWorldBounds);
   painter.setStroke('#E2E0D8', 0.16, 0.9);
   painter.setDash([]);
-  for (const gkl of gkContextLines) {
-    for (const f of gkl.features) {
-      for (const poly of extractPolygons2D(f.geometry)) {
-        tracePolygonRings(painter, toPaperPoly(poly, cx, cy, mapBox, mmPerM));
-        painter.stroke();
-      }
-    }
+  for (const poly of sunGkContext.polys) {
+    tracePolygonRings(painter, toPaperPoly(poly, cx, cy, mapBox, mmPerM));
+    painter.stroke();
   }
 
   // Sun-hours heatmap cells batched by color bucket
@@ -843,7 +923,8 @@ export function renderSunHoursSheetToPainter(
     painter.setFill('#D6D3CD', 0.95);
     painter.setStroke('#6B7280', 0.22, 1.0);
     painter.setDash([]);
-    for (const poly of extractPolygons2D(bf.geometry)) {
+    for (const poly of sanitizeGeometryPolygons2D(bf.geometry)) {
+      if (!polyOverlapsBounds(poly, mapWorldBounds)) continue;
       tracePolygonRings(painter, toPaperPoly(poly, cx, cy, mapBox, mmPerM));
       painter.fill('evenodd');
       painter.stroke();
@@ -857,7 +938,7 @@ export function renderSunHoursSheetToPainter(
     painter.setFill('#F9E9D2', 0.85);
     painter.setStroke('#2B1A12', 0.3, 1.0);
     painter.setDash([]);
-    for (const poly of extractPolygons2D(f.geometry)) {
+    for (const poly of sanitizeGeometryPolygons2D(f.geometry)) {
       tracePolygonRings(painter, toPaperPoly(poly, cx, cy, mapBox, mmPerM));
       painter.fill('evenodd');
       painter.stroke();

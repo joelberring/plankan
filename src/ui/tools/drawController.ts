@@ -38,6 +38,7 @@ import {
   inspectCellProvisions,
   measurePath,
   mergeAdjacentFaces,
+  offsetEdgeChains,
   OSNAP_TOGGLE_MODES,
   parallelOffsetPolyline,
   parseCadNumericInput,
@@ -50,6 +51,7 @@ import {
   signedRingArea,
   splitAreaWithLine,
   splitEdgeAtPoint,
+  stitchPolylinesForOffset,
   transformGraphTarget,
   trimOrExtendEdge,
   type ArcBuildSuccess,
@@ -61,10 +63,12 @@ import {
   type EngineFeature,
   type FaceLayerName,
   type FeatureProperties,
+  type GraphFace,
   type GraphSelectionTarget,
   type MagicFillCommitResult,
   type MagicFillPreviewResult,
   type MeasureResult,
+  type OffsetSideOrDirection,
   type OtrackHit,
   type OtrackPoint,
   type PlanBoundaryFromUsesResult,
@@ -116,6 +120,21 @@ export type TransformSubMode = 'move' | 'copy' | 'rotate' | 'mirror';
 export type ArcSubMode = 'arc' | 'circle';
 export type LegendAreaMode = 'stamp' | 'polygon' | 'rect';
 export type LegendLineMode = 'edge' | 'draw';
+export type OffsetDirectionMode = 'outward' | 'inward' | 'click';
+
+export interface CommitSelectionOffsetOptions {
+  readonly distanceM?: number;
+  readonly direction?: OffsetDirectionMode;
+  readonly sidePt?: Coord2D;
+  readonly role?: BoundaryRole;
+}
+
+export interface SelectGripTarget {
+  readonly kind: 'node' | 'edge_vertex' | 'point';
+  readonly id: string;
+  readonly vertexIndex?: number;
+  readonly coord: Coord2D;
+}
 
 export interface ActiveLegendMeta {
   readonly id: string;
@@ -374,6 +393,12 @@ export interface DrawDraftState {
   readonly legendLineMode: LegendLineMode;
   readonly rectPreview: readonly Coord2D[] | null;
   readonly offsetPreview: readonly Coord2D[] | null;
+  readonly offsetPreviews: readonly (readonly Coord2D[])[];
+  readonly selectionOffsetActive: boolean;
+  readonly selectionOffsetDirection: OffsetDirectionMode;
+  readonly selectionOffsetDistanceM: number;
+  readonly selectionOffsetTargetRole: BoundaryRole;
+  readonly hoveredSelectGrip: SelectGripTarget | null;
   readonly activeVertexDrag: {
     readonly kind: 'node' | 'edge_vertex' | 'point';
     readonly id: string;
@@ -471,9 +496,14 @@ export class DrawController {
   private lastMagicPreview: MagicFillPreviewResult | null = null;
   private lastRectPreview: Coord2D[] | null = null;
   private lastOffsetPreview: Coord2D[] | null = null;
+  private lastOffsetPreviews: Coord2D[][] = [];
   private lastAngleRad = 0;
 
   private offsetSourceEdgeId: string | null = null;
+  private selectionOffsetActive = false;
+  private selectionOffsetDirection: OffsetDirectionMode = 'outward';
+  private selectionOffsetTargetRole: BoundaryRole = 'egenskapsgrans';
+  private rawCursorPoint: Coord2D | null = null;
   private splitAreaFaceId: string | null = null;
   private activeDrag: {
     readonly kind: 'node' | 'edge_vertex' | 'point';
@@ -481,6 +511,12 @@ export class DrawController {
     readonly vertexIndex?: number;
     readonly beforeSnap: PlanarGraphSnapshot;
   } | null = null;
+  private pendingSelectGripDrag: {
+    readonly target: SelectGripTarget;
+    readonly downRawPt: Coord2D;
+    readonly meterPerPx: number;
+  } | null = null;
+  private hoveredSelectGrip: SelectGripTarget | null = null;
 
   private selectedItems: CadSelection[] = [];
   private statusMessage: { readonly kind: 'info' | 'err'; readonly text: string } | null = null;
@@ -546,6 +582,7 @@ export class DrawController {
   public setSelection(selection: CadSelection | null): void {
     this.selectedItems = selection ? [selection] : [];
     this.lastSelectClickPt = null;
+    this.syncSelectionOffsetAfterSelectionChange();
     this.emit();
   }
 
@@ -734,6 +771,7 @@ export class DrawController {
       }
     }
     this.selectedItems = deduped;
+    this.syncSelectionOffsetAfterSelectionChange();
     this.emit();
   }
 
@@ -745,6 +783,7 @@ export class DrawController {
     } else {
       this.selectedItems = [...this.selectedItems, item];
     }
+    this.syncSelectionOffsetAfterSelectionChange();
     this.emit();
   }
 
@@ -1357,12 +1396,307 @@ export class DrawController {
   public setParallelDistanceM(distM: number): void {
     if (Number.isFinite(distM) && distM > 0) {
       this.parallelDistanceM = distM;
+      if (this.selectionOffsetActive) {
+        this.refreshSelectionOffsetPreview();
+      }
       this.emit();
     }
   }
 
   public getParallelDistanceM(): number {
     return this.parallelDistanceM;
+  }
+
+  public hasOffsettableSelection(): boolean {
+    for (const item of this.selectedItems) {
+      if (item.kind === 'edge' && this.graph.edges.has(item.id)) return true;
+      if (item.kind === 'face' && this.graph.faces.has(item.id)) return true;
+      if (
+        item.kind === 'illustration_linje' &&
+        this.graph.getIllustrationLines().some((l) => l.id === item.id)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public isSelectionOffsetActive(): boolean {
+    return this.selectionOffsetActive;
+  }
+
+  public getSelectionOffsetDirection(): OffsetDirectionMode {
+    return this.selectionOffsetDirection;
+  }
+
+  public setSelectionOffsetDirection(dir: OffsetDirectionMode): void {
+    this.selectionOffsetDirection = dir;
+    if (this.selectionOffsetActive) {
+      this.refreshSelectionOffsetPreview();
+    }
+    this.emit();
+  }
+
+  public getSelectionOffsetTargetRole(): BoundaryRole {
+    return this.selectionOffsetTargetRole;
+  }
+
+  public setSelectionOffsetTargetRole(role: BoundaryRole): void {
+    this.selectionOffsetTargetRole = role;
+    this.emit();
+  }
+
+  public cancelSelectionOffset(): void {
+    if (
+      !this.selectionOffsetActive &&
+      this.lastOffsetPreviews.length === 0 &&
+      !this.lastOffsetPreview
+    ) {
+      return;
+    }
+    this.selectionOffsetActive = false;
+    this.lastOffsetPreviews = [];
+    this.lastOffsetPreview = null;
+    this.emit();
+  }
+
+  private collectSelectionOffsetGeometry(): {
+    edgePolylines: Coord2D[][];
+    faces: GraphFace[];
+    onlyIllustration: boolean;
+  } {
+    const edgePolylines: Coord2D[][] = [];
+    const selectedEdgeIds = new Set<string>();
+    const rawFaces: GraphFace[] = [];
+    let hasNonIll = false;
+    let hasIll = false;
+
+    const illById = new Map(this.graph.getIllustrationLines().map((l) => [l.id, l]));
+    for (const item of this.selectedItems) {
+      if (item.kind === 'edge') {
+        const poly = this.graph.getEdgePolyline(item.id);
+        if (poly.length >= 2) {
+          edgePolylines.push(poly);
+          selectedEdgeIds.add(item.id);
+          hasNonIll = true;
+        }
+      } else if (item.kind === 'illustration_linje') {
+        const il = illById.get(item.id);
+        if (il && il.coords.length >= 2) {
+          edgePolylines.push(il.coords.map(([x, y]): Coord2D => [x, y]));
+          hasIll = true;
+        }
+      } else if (item.kind === 'face') {
+        const face = this.graph.faces.get(item.id);
+        if (face) {
+          rawFaces.push(face);
+          hasNonIll = true;
+        }
+      }
+    }
+
+    const faces = rawFaces.filter((face) => {
+      if (face.outerEdgeIds.length === 0) return true;
+      return !face.outerEdgeIds.every((eid) => selectedEdgeIds.has(eid));
+    });
+
+    return {
+      edgePolylines,
+      faces,
+      onlyIllustration: hasIll && !hasNonIll,
+    };
+  }
+
+  private computeSelectionOffsetPolylines(
+    distM: number,
+    sidePtOrDir: OffsetSideOrDirection,
+  ): { polys: Coord2D[][]; onlyIllustration: boolean } {
+    if (!Number.isFinite(distM) || distM <= 0) {
+      return { polys: [], onlyIllustration: false };
+    }
+    const { edgePolylines, faces, onlyIllustration } = this.collectSelectionOffsetGeometry();
+    const outPolys: Coord2D[][] = [];
+
+    if (edgePolylines.length > 0) {
+      const chains = stitchPolylinesForOffset(edgePolylines, 1e-4);
+      const offsetChains = offsetEdgeChains(chains, distM, sidePtOrDir, 5.0);
+      outPolys.push(...offsetChains);
+    }
+
+    for (const face of faces) {
+      let faceDir: 'outward' | 'inward';
+      if (Array.isArray(sidePtOrDir)) {
+        faceDir = pointInFace2D(sidePtOrDir[0], sidePtOrDir[1], face.outer, face.holes)
+          ? 'inward'
+          : 'outward';
+      } else if (sidePtOrDir === 'inward' || sidePtOrDir === 'left') {
+        faceDir = 'inward';
+      } else {
+        faceDir = 'outward';
+      }
+      outPolys.push(...offsetEdgeChains([face.outer], distM, faceDir, 5.0));
+      if (face.holes.length > 0) {
+        const holeDir: 'outward' | 'inward' = faceDir === 'outward' ? 'inward' : 'outward';
+        outPolys.push(...offsetEdgeChains(face.holes, distM, holeDir, 5.0));
+      }
+    }
+
+    return { polys: outPolys, onlyIllustration };
+  }
+
+  private syncSelectionOffsetAfterSelectionChange(): void {
+    if (!this.selectionOffsetActive) return;
+    if (!this.hasOffsettableSelection()) {
+      this.selectionOffsetActive = false;
+      this.lastOffsetPreviews = [];
+      this.lastOffsetPreview = null;
+      return;
+    }
+    this.refreshSelectionOffsetPreview();
+  }
+
+  private refreshSelectionOffsetPreview(sidePt?: Coord2D): void {
+    if (!this.selectionOffsetActive || !this.hasOffsettableSelection()) {
+      this.lastOffsetPreviews = [];
+      this.lastOffsetPreview = null;
+      return;
+    }
+    let sideArg: OffsetSideOrDirection;
+    if (this.selectionOffsetDirection === 'click') {
+      sideArg = sidePt ?? this.rawCursorPoint ?? this.cursorPoint ?? 'outward';
+    } else {
+      sideArg = this.selectionOffsetDirection;
+    }
+    const { polys } = this.computeSelectionOffsetPolylines(this.parallelDistanceM, sideArg);
+    this.lastOffsetPreviews = polys;
+    this.lastOffsetPreview = polys[0] ?? null;
+  }
+
+  public startOffsetFromSelection(opts?: {
+    readonly distanceM?: number;
+    readonly direction?: OffsetDirectionMode;
+    readonly role?: BoundaryRole;
+  }): boolean {
+    if (!this.hasOffsettableSelection()) {
+      this.statusMessage = { kind: 'err', text: 'Markera minst en linje eller yta först.' };
+      this.emit();
+      return false;
+    }
+    if (opts?.distanceM !== undefined && Number.isFinite(opts.distanceM) && opts.distanceM > 0) {
+      this.parallelDistanceM = opts.distanceM;
+    }
+    const { edgePolylines, faces, onlyIllustration } = this.collectSelectionOffsetGeometry();
+    const stitched = edgePolylines.length > 0 ? stitchPolylinesForOffset(edgePolylines, 1e-4) : [];
+    const hasClosedChain = stitched.some(
+      (c) =>
+        c.length >= 4 &&
+        dist2D(c[0][0], c[0][1], c[c.length - 1][0], c[c.length - 1][1]) <= 1e-4,
+    );
+
+    this.selectionOffsetDirection =
+      opts?.direction ?? (faces.length > 0 || hasClosedChain ? 'outward' : 'click');
+    if (opts?.role) {
+      this.selectionOffsetTargetRole = opts.role;
+    } else if (onlyIllustration) {
+      this.selectionOffsetTargetRole = 'illustration';
+    }
+    this.selectionOffsetActive = true;
+    this.refreshSelectionOffsetPreview();
+    this.statusMessage = {
+      kind: 'info',
+      text:
+        this.selectionOffsetDirection === 'click'
+          ? `Förskjutning (${formatera(this.parallelDistanceM, 2)} m): peka och klicka på mål-sidan, eller välj Utåt/Inåt.`
+          : `Förskjutning (${formatera(this.parallelDistanceM, 2)} m): tryck Verkställ eller Enter.`,
+    };
+    this.emit();
+    return true;
+  }
+
+  public commitDirectionalOffsetFromSelection(
+    optsOrSide?: CommitSelectionOffsetOptions | OffsetSideOrDirection,
+    distanceOverrideM?: number,
+    roleOverride?: BoundaryRole,
+  ): boolean {
+    if (!this.hasOffsettableSelection()) {
+      this.statusMessage = { kind: 'err', text: 'Markera minst en linje eller yta först.' };
+      this.emit();
+      return false;
+    }
+
+    let distM = this.parallelDistanceM;
+    let role: BoundaryRole = this.selectionOffsetTargetRole;
+    let sideArg: OffsetSideOrDirection | undefined;
+
+    if (Array.isArray(optsOrSide)) {
+      sideArg = optsOrSide as Coord2D;
+    } else if (typeof optsOrSide === 'string') {
+      sideArg = optsOrSide;
+    } else if (optsOrSide && typeof optsOrSide === 'object') {
+      const opts = optsOrSide as CommitSelectionOffsetOptions;
+      if (opts.distanceM !== undefined) distM = opts.distanceM;
+      if (opts.role) role = opts.role;
+      if (opts.sidePt) {
+        sideArg = opts.sidePt;
+      } else if (opts.direction === 'outward' || opts.direction === 'inward') {
+        sideArg = opts.direction;
+      } else if (opts.direction === 'click') {
+        sideArg = this.rawCursorPoint ?? this.cursorPoint ?? 'outward';
+      }
+    }
+
+    if (distanceOverrideM !== undefined) distM = distanceOverrideM;
+    if (roleOverride) role = roleOverride;
+
+    if (!Number.isFinite(distM) || distM <= 0) {
+      this.statusMessage = { kind: 'err', text: 'Förskjutningsmåttet måste vara större än 0 m.' };
+      this.emit();
+      return false;
+    }
+
+    if (!sideArg) {
+      sideArg =
+        this.selectionOffsetDirection === 'click'
+          ? (this.rawCursorPoint ?? this.cursorPoint ?? 'outward')
+          : this.selectionOffsetDirection;
+    }
+
+    this.parallelDistanceM = distM;
+    const { polys, onlyIllustration } = this.computeSelectionOffsetPolylines(distM, sideArg);
+    if (polys.length === 0) {
+      this.statusMessage = {
+        kind: 'err',
+        text: 'Kunde inte skapa förskjutning (degenererad eller kollapsad geometri).',
+      };
+      this.emit();
+      return false;
+    }
+
+    return this.recordMutation(`Parallellförskjutning (${formatera(distM, 2)} m)`, () => {
+      const created: CadSelection[] = [];
+      for (const poly of polys) {
+        if (poly.length < 2) continue;
+        if (role === 'illustration' && onlyIllustration) {
+          const id = this.graph.addIllustrationLine(poly);
+          if (id) created.push({ kind: 'illustration_linje', id });
+        } else {
+          const ids = this.graph.addEdge(poly, [role], {});
+          for (const id of ids) {
+            created.push({ kind: 'edge', id });
+          }
+        }
+      }
+      if (created.length === 0) return false;
+      this.selectedItems = created;
+      this.selectionOffsetActive = false;
+      this.lastOffsetPreviews = [];
+      this.lastOffsetPreview = null;
+      this.statusMessage = {
+        kind: 'info',
+        text: `Skapade ${created.length} ${created.length === 1 ? 'förskjuten linje' : 'förskjutna linjer'} (${formatera(distM, 2)} m).`,
+      };
+      return true;
+    });
   }
 
   public setTargetFillLayer(layer: FaceLayerName): void {
@@ -1588,6 +1922,12 @@ export class DrawController {
       legendLineMode: this.legendLineMode,
       rectPreview: this.lastRectPreview,
       offsetPreview: this.lastOffsetPreview,
+      offsetPreviews: this.lastOffsetPreviews,
+      selectionOffsetActive: this.selectionOffsetActive,
+      selectionOffsetDirection: this.selectionOffsetDirection,
+      selectionOffsetDistanceM: this.parallelDistanceM,
+      selectionOffsetTargetRole: this.selectionOffsetTargetRole,
+      hoveredSelectGrip: this.hoveredSelectGrip,
       activeVertexDrag: this.activeDrag
         ? {
             kind: this.activeDrag.kind,
@@ -1674,6 +2014,9 @@ export class DrawController {
     this.snapDirty = true;
     this.graphRevision += 1;
     this.selection = null;
+    this.selectionOffsetActive = false;
+    this.lastOffsetPreviews = [];
+    this.lastOffsetPreview = null;
     this.refreshHoverPreviewAfterGraphChange();
     this.statusMessage = { kind: 'info', text: `Ångrade: ${earliest.label}` };
     this.emit();
@@ -1697,6 +2040,9 @@ export class DrawController {
     this.snapDirty = true;
     this.graphRevision += 1;
     this.refreshHoverPreviewAfterGraphChange();
+    this.selectionOffsetActive = false;
+    this.lastOffsetPreviews = [];
+    this.lastOffsetPreview = null;
     this.statusMessage = { kind: 'info', text: `Gjorde om: ${latest.label}` };
     this.emit();
     return true;
@@ -1981,6 +2327,8 @@ export class DrawController {
       extraLabel = this.hoveredDeleteTarget.label;
     } else if (this.tool === 'pipette') {
       extraLabel = this.hoveredPipetteSummary ?? 'Pipett: klicka på en bestämmelse';
+    } else if (this.tool === 'select' && this.hoveredSelectGrip) {
+      extraLabel = 'Dra punkt för att flytta — snäpper mot grundkartan';
     } else if (this.tool === 'select' && this.hoveredSelectSummary) {
       extraLabel = this.hoveredSelectSummary;
     }
@@ -2366,6 +2714,139 @@ export class DrawController {
   // Hit testing in graph
   // ---------------------------------------------------------------------------
 
+  private performSelectClick(
+    rawPt: Coord2D,
+    pickTolM: number,
+    modifiers?: PointerModifiers,
+  ): void {
+    this.statusMessage = null;
+    let hit: CadSelection | null = null;
+    const ptHit = this.hitTestPoint(rawPt, pickTolM);
+    if (ptHit) {
+      hit = { kind: 'point', id: ptHit };
+    } else {
+      const nodeHit = this.hitTestNode(rawPt, pickTolM);
+      if (nodeHit) {
+        hit = { kind: 'node', id: nodeHit };
+      } else {
+        const edgeHit = this.hitTestEdge(rawPt, pickTolM);
+        if (edgeHit) {
+          hit = { kind: 'edge', id: edgeHit.edgeId };
+        } else {
+          const illLineHit = this.hitTestIllustrationLine(rawPt, pickTolM);
+          if (illLineHit) {
+            hit = { kind: 'illustration_linje', id: illLineHit };
+          } else {
+            const faceHit = this.hitTestFace(rawPt, undefined, !modifiers?.shift);
+            if (faceHit) hit = { kind: 'face', id: faceHit };
+          }
+        }
+      }
+    }
+    if (hit?.kind === 'face') {
+      this.lastSelectClickPt = [rawPt[0], rawPt[1]];
+    } else {
+      this.lastSelectClickPt = null;
+    }
+    if (modifiers?.shift) {
+      if (hit) {
+        this.toggleSelectionItem(hit);
+      } else {
+        this.emit();
+      }
+    } else {
+      this.selectedItems = hit ? [hit] : [];
+      this.syncSelectionOffsetAfterSelectionChange();
+      if (hit?.kind === 'face') {
+        const stack = this.getStackedUseFacesAt(rawPt);
+        const hitIdx = stack.findIndex((s) => s.id === hit!.id);
+        if (stack.length > 1 && hitIdx >= 0) {
+          const cur = stack[hitIdx];
+          this.statusMessage = {
+            kind: 'info',
+            text: `Skikt ${hitIdx + 1}/${stack.length}: ${cur.beteckning || 'Användning'} (${this.formatVerticalLayerSpan(cur.minZ, cur.maxZ)})`,
+          };
+        }
+      }
+      this.emit();
+    }
+  }
+
+  public hitTestSelectedGripAt(
+    rawPt: Coord2D,
+    meterPerPx = 0.25,
+    modifiers?: PointerModifiers,
+  ): SelectGripTarget | null {
+    return this.hitTestSelectedGrip(rawPt, this.pickToleranceM(meterPerPx, modifiers));
+  }
+
+  private hitTestSelectedGrip(pt: Coord2D, tolM: number): SelectGripTarget | null {
+    if (this.selectedItems.length === 0) return null;
+    let best: { target: SelectGripTarget; dist: number; prio: number } | null = null;
+    const consider = (target: SelectGripTarget, prio: number): void => {
+      const d = dist2D(pt[0], pt[1], target.coord[0], target.coord[1]);
+      if (d > tolM) return;
+      if (
+        !best ||
+        d < best.dist - 1e-6 ||
+        (Math.abs(d - best.dist) <= 1e-6 && prio < best.prio)
+      ) {
+        best = { target, dist: d, prio };
+      }
+    };
+
+    const considerEdgeGrips = (edgeId: string): void => {
+      const edge = this.graph.edges.get(edgeId);
+      if (!edge) return;
+      const poly = this.graph.getEdgePolyline(edgeId);
+      if (poly.length < 2) return;
+      const fromNode = this.graph.nodes.get(edge.from);
+      if (fromNode) {
+        consider({ kind: 'node', id: fromNode.id, coord: [fromNode.x, fromNode.y] }, 1);
+      }
+      const toNode = this.graph.nodes.get(edge.to);
+      if (toNode) {
+        consider({ kind: 'node', id: toNode.id, coord: [toNode.x, toNode.y] }, 1);
+      }
+      for (let i = 1; i < poly.length - 1; i++) {
+        consider(
+          {
+            kind: 'edge_vertex',
+            id: edge.id,
+            vertexIndex: i,
+            coord: [poly[i][0], poly[i][1]],
+          },
+          2,
+        );
+      }
+    };
+
+    for (const item of this.selectedItems) {
+      if (item.kind === 'point') {
+        const p = this.graph.points.get(item.id);
+        if (p) {
+          consider({ kind: 'point', id: p.id, coord: [p.x, p.y] }, 0);
+        }
+      } else if (item.kind === 'node') {
+        const n = this.graph.nodes.get(item.id);
+        if (n) {
+          consider({ kind: 'node', id: n.id, coord: [n.x, n.y] }, 1);
+        }
+      } else if (item.kind === 'edge') {
+        considerEdgeGrips(item.id);
+      } else if (item.kind === 'face') {
+        const face = this.graph.faces.get(item.id);
+        if (face) {
+          for (const eid of face.edgeIds) {
+            considerEdgeGrips(eid);
+          }
+        }
+      }
+    }
+
+    return best ? (best as { target: SelectGripTarget }).target : null;
+  }
+
   private hitTestNode(pt: Coord2D, tolM: number): string | null {
     let bestId: string | null = null;
     let bestD = tolM;
@@ -2679,9 +3160,31 @@ export class DrawController {
       return;
     }
 
+    if (this.tool === 'select' && this.pendingSelectGripDrag) {
+      const distPx =
+        dist2D(
+          rawPt[0],
+          rawPt[1],
+          this.pendingSelectGripDrag.downRawPt[0],
+          this.pendingSelectGripDrag.downRawPt[1],
+        ) / Math.max(this.pendingSelectGripDrag.meterPerPx, 1e-6);
+      if (distPx >= 4) {
+        const pending = this.pendingSelectGripDrag;
+        this.pendingSelectGripDrag = null;
+        this.hoveredSelectGrip = null;
+        this.activeDrag = {
+          kind: pending.target.kind,
+          id: pending.target.id,
+          vertexIndex: pending.target.vertexIndex,
+          beforeSnap: this.graph.snapshot(),
+        };
+      }
+    }
+
     const excludeNodes =
       this.activeDrag?.kind === 'node' ? new Set([this.activeDrag.id]) : undefined;
     const res = this.resolvePoint(rawPt, meterPerPx, modifiers, undefined, excludeNodes);
+    this.rawCursorPoint = [rawPt[0], rawPt[1]];
     this.cursorPoint = res.pt;
     this.lastSnapHit = res.snap;
     this.lastSmartGuide = res.guide;
@@ -2724,14 +3227,29 @@ export class DrawController {
       return;
     }
 
+    if (this.tool === 'select' && this.pendingSelectGripDrag && !this.activeDrag) {
+      this.lastLiveHud = this.buildLiveHud(res.pt, res.snap, res.otrack, res.polarOrtho, res.guide);
+      this.emit();
+      return;
+    }
+
     this.lastCadPickPreview = null;
     this.hoveredEdgeForLineAttach = null;
     this.hoveredSelectSummary = null;
+    this.hoveredSelectGrip = null;
     this.hoveredPipetteSummary = null;
     this.hoveredDeleteTarget = null;
     if (this.tool === 'select') {
+      if (this.selectionOffsetActive && this.selectionOffsetDirection === 'click') {
+        this.refreshSelectionOffsetPreview(rawPt);
+      }
       const pickTolM = this.pickToleranceM(meterPerPx, modifiers);
-      this.hoveredSelectSummary = this.inspectHoveredObjectsForSelect(rawPt, pickTolM);
+      if (!this.selectionOffsetActive) {
+        this.hoveredSelectGrip = this.hitTestSelectedGrip(rawPt, pickTolM);
+      }
+      this.hoveredSelectSummary = this.hoveredSelectGrip
+        ? 'Dra punkt för att flytta — snäpper mot grundkartan'
+        : this.inspectHoveredObjectsForSelect(rawPt, pickTolM);
     } else if (this.tool === 'pipette') {
       const pickTolM = this.pickToleranceM(meterPerPx, modifiers);
       const hoveredPick = this.pickProvisionAt(rawPt, pickTolM);
@@ -2796,13 +3314,16 @@ export class DrawController {
       const edgePoly = this.graph.getEdgePolyline(this.offsetSourceEdgeId);
       if (edgePoly.length >= 2) {
         try {
-          this.lastOffsetPreview = parallelOffsetPolyline(
+          const preview = parallelOffsetPolyline(
             edgePoly,
             this.parallelDistanceM,
-            res.pt,
+            rawPt,
           );
+          this.lastOffsetPreview = preview;
+          this.lastOffsetPreviews = preview.length >= 2 ? [preview] : [];
         } catch {
           this.lastOffsetPreview = null;
+          this.lastOffsetPreviews = [];
         }
       }
     } else if (this.tool === 'measure' && this.draftPoints.length >= 1 && !this.measureLocked) {
@@ -2950,8 +3471,19 @@ export class DrawController {
       return;
     }
 
-    // 1. Select / Ctrl+click point edit / Alt+drag copy
+    // 1. Select / Ctrl+click point edit / Alt+drag copy / direct grip drag
     if (this.tool === 'select') {
+      this.rawCursorPoint = [rawPt[0], rawPt[1]];
+      if (
+        this.selectionOffsetActive &&
+        this.selectionOffsetDirection === 'click' &&
+        !modifiers?.alt &&
+        !modifiers?.ctrl
+      ) {
+        this.commitDirectionalOffsetFromSelection({ sidePt: rawPt });
+        return;
+      }
+
       if (modifiers?.alt) {
         const target = this.resolveSelectionTarget(rawPt, pickTolM);
         if (target) {
@@ -2983,56 +3515,21 @@ export class DrawController {
         }
       }
 
-      this.statusMessage = null;
-      let hit: CadSelection | null = null;
-      const ptHit = this.hitTestPoint(rawPt, pickTolM);
-      if (ptHit) {
-        hit = { kind: 'point', id: ptHit };
-      } else {
-        const nodeHit = this.hitTestNode(rawPt, pickTolM);
-        if (nodeHit) {
-          hit = { kind: 'node', id: nodeHit };
-        } else {
-          const edgeHit = this.hitTestEdge(rawPt, pickTolM);
-          if (edgeHit) {
-            hit = { kind: 'edge', id: edgeHit.edgeId };
-          } else {
-            const illLineHit = this.hitTestIllustrationLine(rawPt, pickTolM);
-            if (illLineHit) {
-              hit = { kind: 'illustration_linje', id: illLineHit };
-            } else {
-              const faceHit = this.hitTestFace(rawPt, undefined, !modifiers?.shift);
-              if (faceHit) hit = { kind: 'face', id: faceHit };
-            }
-          }
-        }
-      }
-      if (hit?.kind === 'face') {
-        this.lastSelectClickPt = [rawPt[0], rawPt[1]];
-      } else {
-        this.lastSelectClickPt = null;
-      }
-      if (modifiers?.shift) {
-        if (hit) {
-          this.toggleSelectionItem(hit);
-        } else {
+      if (!modifiers?.shift && !this.selectionOffsetActive) {
+        const grip = this.hitTestSelectedGrip(rawPt, pickTolM);
+        if (grip) {
+          this.pendingSelectGripDrag = {
+            target: grip,
+            downRawPt: [rawPt[0], rawPt[1]],
+            meterPerPx,
+          };
+          this.hoveredSelectGrip = grip;
           this.emit();
+          return;
         }
-      } else {
-        this.selectedItems = hit ? [hit] : [];
-        if (hit?.kind === 'face') {
-          const stack = this.getStackedUseFacesAt(rawPt);
-          const hitIdx = stack.findIndex((s) => s.id === hit!.id);
-          if (stack.length > 1 && hitIdx >= 0) {
-            const cur = stack[hitIdx];
-            this.statusMessage = {
-              kind: 'info',
-              text: `Skikt ${hitIdx + 1}/${stack.length}: ${cur.beteckning || 'Användning'} (${this.formatVerticalLayerSpan(cur.minZ, cur.maxZ)})`,
-            };
-          }
-        }
-        this.emit();
       }
+
+      this.performSelectClick(rawPt, pickTolM, modifiers);
       return;
     }
 
@@ -3499,8 +3996,9 @@ export class DrawController {
         const poly = this.graph.getEdgePolyline(srcId);
         this.offsetSourceEdgeId = null;
         this.lastOffsetPreview = null;
+        this.lastOffsetPreviews = [];
         if (!srcEdge || poly.length < 2) return;
-        const offsetVerts = parallelOffsetPolyline(poly, this.parallelDistanceM, pt);
+        const offsetVerts = parallelOffsetPolyline(poly, this.parallelDistanceM, rawPt);
         this.recordMutation('Parallellförskjutning', () => {
           const ids = this.graph.addEdge(offsetVerts, srcEdge.roles, srcEdge.properties);
           if (ids.length > 0) {
@@ -3960,6 +4458,15 @@ export class DrawController {
         });
       }
       this.emit();
+      return;
+    }
+
+    if (this.pendingSelectGripDrag) {
+      const pending = this.pendingSelectGripDrag;
+      this.pendingSelectGripDrag = null;
+      this.hoveredSelectGrip = null;
+      const pickTolM = this.pickToleranceM(pending.meterPerPx, modifiers);
+      this.performSelectClick(pending.downRawPt, pickTolM, modifiers);
       return;
     }
 
@@ -4439,6 +4946,10 @@ export class DrawController {
       });
     }
 
+    if (this.tool === 'select' && this.selectionOffsetActive) {
+      return this.commitDirectionalOffsetFromSelection();
+    }
+
     if (this.tool === 'measure' && this.draftPoints.length >= 2) {
       this.lastMeasureResult = measurePath(this.draftPoints);
       this.measureLocked = true;
@@ -4474,13 +4985,16 @@ export class DrawController {
       this.lastCadPickPreview !== null ||
       this.hoveredEdgeForLineAttach !== null ||
       this.hoveredSelectSummary !== null ||
+      this.hoveredSelectGrip !== null ||
       this.hoveredPipetteSummary !== null ||
       this.hoveredDeleteTarget !== null ||
       this.lastRectPreview !== null ||
       this.lastOffsetPreview !== null ||
+      this.lastOffsetPreviews.length > 0 ||
       this.lastArcPreview !== null;
     if (!hadAny) return;
     this.cursorPoint = null;
+    this.rawCursorPoint = null;
     this.lastLiveHud = null;
     this.lastSnapHit = null;
     this.lastSmartGuide = null;
@@ -4494,7 +5008,10 @@ export class DrawController {
     this.hoveredPipetteSummary = null;
     this.hoveredDeleteTarget = null;
     this.lastRectPreview = null;
-    this.lastOffsetPreview = null;
+    if (!this.selectionOffsetActive) {
+      this.lastOffsetPreview = null;
+      this.lastOffsetPreviews = [];
+    }
     this.lastArcPreview = null;
     this.emit();
   }
@@ -4504,6 +5021,8 @@ export class DrawController {
       this.graph.restoreSnapshot(this.activeDrag.beforeSnap);
       this.activeDrag = null;
     }
+    this.pendingSelectGripDrag = null;
+    this.hoveredSelectGrip = null;
     this.altCopyDrag = null;
     this.draftPoints = [];
     this.lastSnapHit = null;
@@ -4532,6 +5051,8 @@ export class DrawController {
     this.hoveredDeleteTarget = null;
     this.lastRectPreview = null;
     this.lastOffsetPreview = null;
+    this.lastOffsetPreviews = [];
+    this.selectionOffsetActive = false;
     this.offsetSourceEdgeId = null;
     this.splitAreaFaceId = null;
     this.emit();
@@ -4677,6 +5198,9 @@ export class DrawController {
     return this.recordMutation(label, () => {
       const resDel = deleteSelectionWithCleanup(this.graph, targets);
       this.selectedItems = [];
+      this.selectionOffsetActive = false;
+      this.lastOffsetPreviews = [];
+      this.lastOffsetPreview = null;
       if (resDel.deletedCount > 0) {
         this.statusMessage = {
           kind: 'info',
@@ -4715,10 +5239,12 @@ export class DrawController {
         this.m2pActive ||
         this.otrackPoints.length > 0 ||
         this.offsetSourceEdgeId !== null ||
+        this.selectionOffsetActive ||
         this.filletFirstEdge !== null ||
         this.chamferFirstEdge !== null ||
         this.mergeFirstFaceId !== null ||
         this.activeDrag !== null ||
+        this.pendingSelectGripDrag !== null ||
         this.altCopyDrag !== null;
       if (hadActiveDraft) {
         this.cancel();

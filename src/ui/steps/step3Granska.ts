@@ -23,10 +23,12 @@ import {
   repairPlanTopology,
   validateDetaljplan,
   type EngineFeature,
+  type FeatureProperties,
   type PlanKeyFiguresReport,
   type PlanLayersMap,
   type PlanMetadata,
   type PlanProject,
+  type PropertyScalar,
   type TopologyRepairResult,
   type ValidationIssue,
   type ValidationReport,
@@ -81,6 +83,8 @@ export interface Step3Callbacks {
   readonly onRevalidate: () => void;
   readonly onApplyRepairedProject?: (project: PlanProject, result: TopologyRepairResult) => void;
   readonly onFeedback?: (feedback: { kind: 'ok' | 'err'; message: string } | null) => void;
+  readonly onUpdateMetadata?: (patch: Partial<PlanMetadata>) => void;
+  readonly onGoToTeckenforklaring?: () => void;
 }
 
 function severityLabel(sev: ValidationSeverity): string {
@@ -117,11 +121,219 @@ function fallbackPlanMetadata(crs: string): PlanMetadata {
   };
 }
 
-function overlayForIssue(
+export function isMetadataIssue(issue: ValidationIssue | null | undefined): boolean {
+  return Boolean(issue && issue.code.startsWith('META_'));
+}
+
+export type MetaQuickFixField =
+  | 'diarienummer'
+  | 'kommunnamn'
+  | 'plannamn'
+  | 'huvudmannaskap'
+  | 'kommunkod'
+  | 'genomforandetid_ar';
+
+const META_REQUIRED_FIELDS: ReadonlySet<MetaQuickFixField> = new Set([
+  'diarienummer',
+  'kommunnamn',
+  'plannamn',
+  'huvudmannaskap',
+  'kommunkod',
+]);
+
+export function detectMetadataQuickFixField(issue: ValidationIssue): MetaQuickFixField | null {
+  if (
+    issue.code === 'META_GENOMFORANDETID' ||
+    issue.code === 'META_GENOMFORANDETID_RANGE'
+  ) {
+    return 'genomforandetid_ar';
+  }
+  if (issue.code === 'META_REQUIRED_FIELD') {
+    const quoted = issue.message.match(
+      /'(diarienummer|kommunnamn|plannamn|huvudmannaskap|kommunkod)'/i,
+    );
+    if (quoted) {
+      const f = quoted[1].toLowerCase() as MetaQuickFixField;
+      if (META_REQUIRED_FIELDS.has(f)) return f;
+    }
+    const lowerMsg = issue.message.toLowerCase();
+    for (const candidate of META_REQUIRED_FIELDS) {
+      if (lowerMsg.includes(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+function guardInlineInputShortcuts(el: HTMLElement, onEnter?: () => void): void {
+  el.addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+      return;
+    }
+    ev.stopPropagation();
+    if (ev.key === 'Enter' && onEnter) {
+      ev.preventDefault();
+      onEnter();
+    }
+  });
+  el.addEventListener('keyup', (ev) => {
+    ev.stopPropagation();
+  });
+  el.addEventListener('keypress', (ev) => {
+    ev.stopPropagation();
+  });
+}
+
+function buildInlineMetaQuickFix(
+  field: MetaQuickFixField,
+  layers: PlanLayersMap,
+  fallbackMeta: PlanMetadata | null | undefined,
+  onSave: (patch: Partial<PlanMetadata>) => void,
+): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'pv-meta-quickfix';
+  wrap.style.display = 'flex';
+  wrap.style.flexWrap = 'wrap';
+  wrap.style.alignItems = 'center';
+  wrap.style.gap = '6px';
+  wrap.style.marginTop = '8px';
+  wrap.addEventListener('click', (ev) => ev.stopPropagation());
+
+  const planProps = layers.planomrade[0]?.properties;
+  const errEl = document.createElement('div');
+  errEl.className = 'pv-issue-hint';
+  errEl.style.color = 'var(--status-err-fg, #b91c1c)';
+  errEl.style.width = '100%';
+  errEl.hidden = true;
+
+  const showInlineErr = (msg: string, focusEl: HTMLElement): void => {
+    errEl.textContent = msg;
+    errEl.hidden = false;
+    focusEl.focus();
+  };
+
+  let controlEl: HTMLInputElement | HTMLSelectElement;
+  let submitFix: () => void;
+
+  if (field === 'huvudmannaskap') {
+    const sel = document.createElement('select');
+    sel.className = 'pv-select pv-select-sm';
+    sel.setAttribute('data-testid', 'granska-meta-huvudmannaskap-input');
+    sel.setAttribute('aria-label', 'Huvudmannaskap');
+    const current = String(
+      planProps?.huvudmannaskap ?? fallbackMeta?.huvudmannaskap ?? 'Kommunalt',
+    ).toLowerCase();
+    for (const val of ['Kommunalt', 'Enskilt'] as const) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = val;
+      if (current === val.toLowerCase()) {
+        opt.selected = true;
+      }
+      sel.appendChild(opt);
+    }
+    controlEl = sel;
+    submitFix = () => {
+      errEl.hidden = true;
+      onSave({ huvudmannaskap: sel.value || 'Kommunalt' });
+    };
+    guardInlineInputShortcuts(sel, submitFix);
+  } else if (field === 'genomforandetid_ar') {
+    const inp = document.createElement('input');
+    inp.type = 'number';
+    inp.min = '5';
+    inp.max = '15';
+    inp.step = '1';
+    inp.className = 'pv-num-input';
+    inp.placeholder = '5–15 år';
+    inp.setAttribute('data-testid', 'granska-meta-genomforandetid_ar-input');
+    inp.setAttribute('aria-label', 'Genomförandetid (år)');
+    const raw = planProps?.genomforandetid_ar ?? fallbackMeta?.genomforandetid_ar;
+    inp.value = raw !== null && raw !== undefined ? String(raw) : '';
+    controlEl = inp;
+    submitFix = () => {
+      const val = Number(inp.value.trim());
+      if (!Number.isInteger(val) || val < 5 || val > 15) {
+        showInlineErr('Ange ett heltal mellan 5 och 15 år.', inp);
+        return;
+      }
+      errEl.hidden = true;
+      onSave({ genomforandetid_ar: val });
+    };
+    guardInlineInputShortcuts(inp, submitFix);
+  } else {
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'pv-input';
+    inp.style.flex = '1 1 180px';
+    inp.style.minWidth = '140px';
+    inp.setAttribute('data-testid', `granska-meta-${field}-input`);
+
+    const metaLabels: Record<'diarienummer' | 'kommunnamn' | 'plannamn' | 'kommunkod', [string, string]> = {
+      diarienummer: ['Diarienummer', 'T.ex. Dnr 2026-001'],
+      kommunnamn: ['Kommunnamn', 'T.ex. Stockholm'],
+      plannamn: ['Plannamn', 'T.ex. Kvarteret Solen'],
+      kommunkod: ['Kommunkod', '4 siffror (t.ex. 0180)'],
+    };
+    const [ariaLabel, placeholder] = metaLabels[field];
+    inp.setAttribute('aria-label', ariaLabel);
+    inp.placeholder = placeholder;
+    if (field === 'kommunkod') {
+      inp.maxLength = 4;
+      inp.inputMode = 'numeric';
+    }
+    const raw = planProps?.[field] ?? fallbackMeta?.[field];
+    inp.value = raw !== null && raw !== undefined ? String(raw) : '';
+    controlEl = inp;
+    submitFix = () => {
+      const trimmed = inp.value.trim();
+      if (field === 'kommunkod') {
+        if (!/^\d{4}$/.test(trimmed)) {
+          showInlineErr('Ange 4-siffrig kommunkod (t.ex. 0180).', inp);
+          return;
+        }
+        errEl.hidden = true;
+        onSave({ kommunkod: trimmed });
+        return;
+      }
+      if (!trimmed) {
+        showInlineErr(`${ariaLabel} får inte vara tomt.`, inp);
+        return;
+      }
+      errEl.hidden = true;
+      onSave({ [field]: trimmed } as Partial<PlanMetadata>);
+    };
+    guardInlineInputShortcuts(inp, submitFix);
+  }
+
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'button';
+  saveBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
+  saveBtn.setAttribute('data-testid', 'granska-meta-save-btn');
+  saveBtn.textContent = 'Spara';
+  saveBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    submitFix();
+  });
+
+  wrap.append(controlEl, saveBtn, errEl);
+  return wrap;
+}
+
+export function overlayForIssue(
   layers: PlanLayersMap,
   issue: ValidationIssue | null,
 ): CadOverlayInput | undefined {
   if (!issue) return undefined;
+  if (isMetadataIssue(issue)) {
+    return {
+      selectedPolygonRings: [],
+      selectedLines: [],
+      selectedPoints: [],
+      highlightPoint: null,
+    };
+  }
 
   const selectedPolygonRings: Array<Array<[number, number]>> = [];
   const selectedLines: Array<Array<[number, number]>> = [];
@@ -216,6 +428,10 @@ export function renderStep3Granska(
   panelEl.replaceChildren();
 
   let activeLayers: PlanLayersMap = state.planLayers;
+  let currentPlanMetadata: PlanMetadata =
+    state.planMetadata ??
+    extractPlanMetadata(activeLayers.planomrade) ??
+    fallbackPlanMetadata(state.crs);
   let report: ValidationReport = validateDetaljplan(
     activeLayers,
     state.crs,
@@ -515,7 +731,12 @@ export function renderStep3Granska(
     let centerN = state.viewCenter.n;
     let scale = state.scaleDenominator;
 
-    if (localFocused && localFocused.x !== null && localFocused.y !== null) {
+    if (
+      localFocused &&
+      !isMetadataIssue(localFocused) &&
+      localFocused.x !== null &&
+      localFocused.y !== null
+    ) {
       centerE = localFocused.x;
       centerN = localFocused.y;
       scale = Math.min(scale, 500);
@@ -569,6 +790,84 @@ export function renderStep3Granska(
     });
   };
 
+  const kv = document.createElement('div');
+  kv.className = 'pv-kv-grid';
+  const renderSummaryKv = (): void => {
+    kv.replaceChildren();
+    const rows: Array<[string, string]> = [
+      ['Planområde', String(report.summary.planomrade_count)],
+      ['Användningsområden', String(report.summary.anvandningsomrade_count)],
+      ['Egenskapsområden', String(report.summary.egenskapsomrade_count)],
+      ['Egenskapslinjer', String(report.summary.egenskapslinje_count)],
+      ['Egenskapspunkter', String(report.summary.egenskapspunkt_count)],
+      ['Adm. bestämmelser', String(report.summary.administrativ_bestammelse_count)],
+      [
+        '1-till-1 (karta / tabell)',
+        `${report.summary.map_signatures_count} / ${report.summary.table_signatures_count}`,
+      ],
+      ['Koordinatsystem', report.crs],
+    ];
+    for (const [k, v] of rows) {
+      const kEl = document.createElement('div');
+      kEl.className = 'pv-kv-key';
+      kEl.textContent = k;
+      const vEl = document.createElement('div');
+      vEl.className = 'pv-kv-val';
+      vEl.textContent = v;
+      kv.append(kEl, vEl);
+    }
+  };
+
+  let renderFilterButtons: () => void = () => {};
+
+  const applyInlineMetadataPatch = (patch: Partial<PlanMetadata>): void => {
+    activeLayers = {
+      ...activeLayers,
+      planomrade: activeLayers.planomrade.map((feat) => {
+        const nextProps: FeatureProperties = { ...feat.properties };
+        for (const [k, v] of Object.entries(patch)) {
+          if (v !== undefined) {
+            nextProps[k] = v as PropertyScalar;
+          }
+        }
+        return {
+          ...feat,
+          properties: nextProps,
+        };
+      }),
+    };
+    currentPlanMetadata = {
+      ...currentPlanMetadata,
+      ...patch,
+    };
+    report = validateDetaljplan(
+      activeLayers,
+      state.crs,
+      state.planFileName ?? 'detaljplan.gpkg',
+    );
+    const stillExists =
+      localFocused !== null &&
+      report.issues.some(
+        (it) =>
+          it.code === localFocused!.code &&
+          it.objekt_uuid === localFocused!.objekt_uuid &&
+          it.message === localFocused!.message,
+      );
+    if (!stillExists) {
+      localFocused = report.issues[0] ?? null;
+    }
+
+    renderTrafficLight();
+    renderFilterButtons();
+    renderIssueRows();
+    renderSummaryKv();
+    schedulePreview();
+    scheduleBackgroundMap();
+    setRepairBanner('ok', 'Planmetadata sparad — kontrollen har uppdaterats.');
+
+    callbacks.onUpdateMetadata?.(patch);
+  };
+
   const renderIssueRows = (): void => {
     issueListEl.replaceChildren();
     const visible =
@@ -589,15 +888,20 @@ export function renderStep3Granska(
 
     for (const issue of visible) {
       const item = document.createElement('div');
+      const isMeta = isMetadataIssue(issue);
       const isFocused =
         localFocused === issue ||
         (localFocused?.code === issue.code &&
           localFocused?.objekt_uuid === issue.objekt_uuid &&
           localFocused?.message === issue.message);
-      item.className = `pv-issue-item is-${issue.severity.toLowerCase()}${isFocused ? ' is-selected' : ''}`;
+      item.className = `pv-issue-item is-${issue.severity.toLowerCase()}${isFocused ? ' is-selected' : ''}${isMeta ? ' is-meta' : ''}`;
       item.setAttribute('data-testid', 'validation-issue-item');
       item.setAttribute('data-severity', issue.severity);
       item.setAttribute('data-code', issue.code);
+
+      const itemBody = document.createElement('div');
+      itemBody.style.flex = '1 1 auto';
+      itemBody.style.minWidth = '0';
 
       const mainBtn = document.createElement('button');
       mainBtn.type = 'button';
@@ -623,11 +927,11 @@ export function renderStep3Granska(
 
       const layerEl = document.createElement('span');
       layerEl.className = 'pv-muted';
-      layerEl.textContent = getSwedishLayerLabel(issue.layer);
+      layerEl.textContent = isMeta ? 'Planmetadata (ej ritfel)' : getSwedishLayerLabel(issue.layer);
 
       top.append(sevBadge, codeEl, layerEl);
 
-      if (issue.x !== null && issue.y !== null) {
+      if (!isMeta && issue.x !== null && issue.y !== null) {
         const coordEl = document.createElement('span');
         coordEl.className = 'pv-mono pv-muted';
         coordEl.textContent = `N ${formatera(issue.y, 1)} / E ${formatera(issue.x, 1)}`;
@@ -647,41 +951,70 @@ export function renderStep3Granska(
         mainBtn.appendChild(hintEl);
       }
 
+      itemBody.appendChild(mainBtn);
+
+      if (isMeta) {
+        const quickFixField = detectMetadataQuickFixField(issue);
+        if (quickFixField) {
+          itemBody.appendChild(
+            buildInlineMetaQuickFix(
+              quickFixField,
+              activeLayers,
+              currentPlanMetadata,
+              applyInlineMetadataPatch,
+            ),
+          );
+        }
+      }
+
       const itemActions = document.createElement('div');
       itemActions.className = 'pv-issue-actions';
 
-      if (issue.x !== null && issue.y !== null) {
-        const zoomIssueBtn = document.createElement('button');
-        zoomIssueBtn.type = 'button';
-        zoomIssueBtn.className = 'pv-btn pv-btn-sm';
-        zoomIssueBtn.title = 'Centrera kartan på felet';
-        zoomIssueBtn.append(makeIcon(Crosshair, 14), document.createTextNode('Visa'));
-        zoomIssueBtn.addEventListener('click', () => {
-          localFocused = issue;
-          callbacks.onFocusIssue(issue);
-          renderIssueRows();
-          schedulePreview();
-          scheduleBackgroundMap();
+      if (isMeta) {
+        const teckenBtn = document.createElement('button');
+        teckenBtn.type = 'button';
+        teckenBtn.className = 'pv-btn pv-btn-sm';
+        teckenBtn.setAttribute('data-testid', 'granska-meta-teckenforklaring-btn');
+        teckenBtn.title = 'Öppna Teckenförklaring för planmetadata';
+        teckenBtn.textContent = 'Teckenförklaring →';
+        teckenBtn.addEventListener('click', () => {
+          callbacks.onGoToTeckenforklaring?.();
         });
-        itemActions.appendChild(zoomIssueBtn);
+        itemActions.appendChild(teckenBtn);
+      } else {
+        if (issue.x !== null && issue.y !== null) {
+          const zoomIssueBtn = document.createElement('button');
+          zoomIssueBtn.type = 'button';
+          zoomIssueBtn.className = 'pv-btn pv-btn-sm';
+          zoomIssueBtn.title = 'Centrera kartan på felet';
+          zoomIssueBtn.append(makeIcon(Crosshair, 14), document.createTextNode('Visa'));
+          zoomIssueBtn.addEventListener('click', () => {
+            localFocused = issue;
+            callbacks.onFocusIssue(issue);
+            renderIssueRows();
+            schedulePreview();
+            scheduleBackgroundMap();
+          });
+          itemActions.appendChild(zoomIssueBtn);
+        }
+
+        const fixBtn = document.createElement('button');
+        fixBtn.type = 'button';
+        fixBtn.className = 'pv-btn pv-btn-sm';
+        fixBtn.title = 'Öppna och markera i Rita plan';
+        fixBtn.append(makeIcon(PenTool, 14), document.createTextNode('Rita plan'));
+        fixBtn.addEventListener('click', () => {
+          callbacks.onOpenInEditor(issue);
+        });
+        itemActions.appendChild(fixBtn);
       }
 
-      const fixBtn = document.createElement('button');
-      fixBtn.type = 'button';
-      fixBtn.className = 'pv-btn pv-btn-sm';
-      fixBtn.title = 'Öppna och markera i Rita plan';
-      fixBtn.append(makeIcon(PenTool, 14), document.createTextNode('Rita plan'));
-      fixBtn.addEventListener('click', () => {
-        callbacks.onOpenInEditor(issue);
-      });
-      itemActions.appendChild(fixBtn);
-
-      item.append(mainBtn, itemActions);
+      item.append(itemBody, itemActions);
       issueListEl.appendChild(item);
     }
   };
 
-  const renderFilterButtons = (): void => {
+  renderFilterButtons = (): void => {
     filterRow.replaceChildren();
     const filters: Array<{ id: 'ALL' | ValidationSeverity; label: string }> = [
       { id: 'ALL', label: `Alla (${report.issues.length})` },
@@ -1141,33 +1474,6 @@ export function renderStep3Granska(
   });
 
   // Populate bottom-right Kontrollsammanfattning card inside panelEl
-  const kv = document.createElement('div');
-  kv.className = 'pv-kv-grid';
-  const renderSummaryKv = (): void => {
-    kv.replaceChildren();
-    const rows: Array<[string, string]> = [
-      ['Planområde', String(report.summary.planomrade_count)],
-      ['Användningsområden', String(report.summary.anvandningsomrade_count)],
-      ['Egenskapsområden', String(report.summary.egenskapsomrade_count)],
-      ['Egenskapslinjer', String(report.summary.egenskapslinje_count)],
-      ['Egenskapspunkter', String(report.summary.egenskapspunkt_count)],
-      ['Adm. bestämmelser', String(report.summary.administrativ_bestammelse_count)],
-      [
-        '1-till-1 (karta / tabell)',
-        `${report.summary.map_signatures_count} / ${report.summary.table_signatures_count}`,
-      ],
-      ['Koordinatsystem', report.crs],
-    ];
-    for (const [k, v] of rows) {
-      const kEl = document.createElement('div');
-      kEl.className = 'pv-kv-key';
-      kEl.textContent = k;
-      const vEl = document.createElement('div');
-      vEl.className = 'pv-kv-val';
-      vEl.textContent = v;
-      kv.append(kEl, vEl);
-    }
-  };
   renderSummaryKv();
   summaryCard.appendChild(kv);
   const attrib = document.createElement('p');
@@ -1177,10 +1483,7 @@ export function renderStep3Granska(
   panelEl.appendChild(summaryCard);
 
   autoRepairBtn.addEventListener('click', () => {
-    const meta =
-      state.planMetadata ??
-      extractPlanMetadata(activeLayers.planomrade) ??
-      fallbackPlanMetadata(state.crs);
+    const meta = currentPlanMetadata;
     const result = repairPlanTopology({
       crs: state.crs,
       metadata: meta,

@@ -138,7 +138,7 @@ import {
   type Step2LegendBrowserUiState,
 } from './steps/step2Teckenforklaring';
 import { renderStep2Rita } from './steps/step2Rita';
-import { renderStep3Granska } from './steps/step3Granska';
+import { isMetadataIssue, renderStep3Granska } from './steps/step3Granska';
 import {
   buildEffectiveDisplayOptions,
   buildGrundkartaItemsForSheet,
@@ -3144,10 +3144,28 @@ export class PlanverktygetApp {
         {
           onFocusIssue: (issue) => {
             this.state.focusedIssue = issue;
-            if (issue.x !== null && issue.y !== null) {
+            if (!isMetadataIssue(issue) && issue.x !== null && issue.y !== null) {
               this.state.viewCenter = { e: issue.x, n: issue.y };
               this.updateStatusCoords(issue.y, issue.x);
             }
+          },
+          onUpdateMetadata: (patch) => {
+            this.applyMetadataPatch(patch);
+            const hasPlanomradeFace = Array.from(this.cadController.graph.faces.values()).some(
+              (f) => f.layer === 'planomrade',
+            );
+            if (hasPlanomradeFace) {
+              this.syncControllerToPlanDoc();
+            }
+            if (this.state.focusedIssue && isMetadataIssue(this.state.focusedIssue)) {
+              this.state.focusedIssue = null;
+            }
+            this.scheduleDraftSave();
+            this.render();
+          },
+          onGoToTeckenforklaring: () => {
+            this.state.activeStep = 2;
+            this.render();
           },
           onOpenInEditor: (issue) => {
             this.state.focusedIssue = issue;

@@ -26,6 +26,7 @@ import {
   BoverketCatalog,
   NEUTRAL_PROFILE_ID,
   formatera,
+  formateraHogst,
   getOverlappingFacesForFace,
   GRID_STEP_OPTIONS_M,
   inferEgenskapSymbol,
@@ -89,6 +90,7 @@ import {
   type ArcSubMode,
   type CadSelection,
   type DrawController,
+  type OffsetDirectionMode,
   type PickedProvisionResult,
   type TransformSubMode,
 } from '../tools/drawController';
@@ -236,6 +238,19 @@ function buildOverlayFromController(
   const selectedLines: Coord2D[][] = [];
   const selectedPoints: Coord2D[] = [];
   const editableVertices: CadOverlayVertexHandle[] = [];
+  const seenGripKeys = new Set<string>();
+  const hoveredGrip = draft.hoveredSelectGrip;
+  const pushEditableVertex = (coord: Coord2D, kind: 'node' | 'vertex', forceActive = false): void => {
+    if (editableVertices.length >= 200) return;
+    const key = `${coord[0].toFixed(4)}:${coord[1].toFixed(4)}:${kind}`;
+    if (seenGripKeys.has(key)) return;
+    seenGripKeys.add(key);
+    const isHovered =
+      forceActive ||
+      (hoveredGrip !== null &&
+        Math.hypot(hoveredGrip.coord[0] - coord[0], hoveredGrip.coord[1] - coord[1]) <= 1e-4);
+    editableVertices.push({ coord, kind, active: isHovered || undefined });
+  };
   const selectedIllLineIds = new Set<string>();
   const selectedPointIds = new Set<string>();
 
@@ -244,15 +259,10 @@ function buildOverlayFromController(
       const face = controller.graph.faces.get(sel.id);
       if (face) {
         selectedPolygonRings.push(face.outer, ...face.holes);
-        if (selectedItems.length === 1) {
-          for (const eid of face.edgeIds) {
-            const poly = controller.graph.getEdgePolyline(eid);
-            for (let i = 0; i < poly.length; i++) {
-              editableVertices.push({
-                coord: poly[i],
-                kind: i === 0 || i === poly.length - 1 ? 'node' : 'vertex',
-              });
-            }
+        for (const eid of face.edgeIds) {
+          const poly = controller.graph.getEdgePolyline(eid);
+          for (let i = 0; i < poly.length; i++) {
+            pushEditableVertex(poly[i], i === 0 || i === poly.length - 1 ? 'node' : 'vertex');
           }
         }
       }
@@ -260,29 +270,22 @@ function buildOverlayFromController(
       const poly = controller.graph.getEdgePolyline(sel.id);
       if (poly.length >= 2) {
         selectedLines.push(poly);
-        if (selectedItems.length === 1) {
-          const edgeObj = controller.graph.edges.get(sel.id);
-          const isArcEdge = Boolean(edgeObj?.properties['arc_json']) && poly.length > 12;
-          if (isArcEdge) {
-            editableVertices.push(
-              { coord: poly[0], kind: 'node' },
-              { coord: poly[Math.floor(poly.length / 2)], kind: 'vertex' },
-              { coord: poly[poly.length - 1], kind: 'node' },
-            );
-          } else {
-            for (let i = 0; i < poly.length; i++) {
-              editableVertices.push({
-                coord: poly[i],
-                kind: i === 0 || i === poly.length - 1 ? 'node' : 'vertex',
-              });
-            }
+        const edgeObj = controller.graph.edges.get(sel.id);
+        const isArcEdge = Boolean(edgeObj?.properties['arc_json']) && poly.length > 12;
+        if (isArcEdge) {
+          pushEditableVertex(poly[0], 'node');
+          pushEditableVertex(poly[Math.floor(poly.length / 2)], 'vertex');
+          pushEditableVertex(poly[poly.length - 1], 'node');
+        } else {
+          for (let i = 0; i < poly.length; i++) {
+            pushEditableVertex(poly[i], i === 0 || i === poly.length - 1 ? 'node' : 'vertex');
           }
         }
       }
     } else if (sel.kind === 'node') {
       const n = controller.graph.nodes.get(sel.id);
       if (n) {
-        editableVertices.push({ coord: [n.x, n.y], kind: 'node', active: true });
+        pushEditableVertex([n.x, n.y], 'node', true);
       }
     } else if (sel.kind === 'point') {
       const pt = controller.graph.points.get(sel.id);
@@ -348,7 +351,7 @@ function buildOverlayFromController(
     });
   }
 
-  if (draft.offsetPreview && draft.offsetPreview.length >= 2) {
+  if (!draft.selectionOffsetActive && draft.offsetPreview && draft.offsetPreview.length >= 2) {
     selectedLines.push([...draft.offsetPreview]);
   }
   if (draft.hoveredEdgeForLineAttach && draft.hoveredEdgeForLineAttach.length >= 2) {
@@ -886,6 +889,45 @@ function drawCadEnhancements(
     ctx.beginPath();
     ctx.moveTo(ax, ay);
     ctx.lineTo(bx, by);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 7b. Multi-line / polygon selection offset live preview
+  if (draft.selectionOffsetActive && draft.offsetPreviews.length > 0) {
+    ctx.save();
+    ctx.strokeStyle = '#2E6B55';
+    ctx.lineWidth = 2.2 * dpr;
+    ctx.setLineDash([6 * dpr, 4 * dpr]);
+    for (const poly of draft.offsetPreviews) {
+      if (poly.length < 2) continue;
+      ctx.beginPath();
+      poly.forEach((p, idx) => {
+        const [px, py] = toPx(p);
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 7c. Direct grip hover highlight in Markera (Q)
+  if (draft.tool === 'select' && draft.hoveredSelectGrip && !draft.activeVertexDrag) {
+    const [gx, gy] = toPx(draft.hoveredSelectGrip.coord);
+    const sz = 6.5 * dpr;
+    ctx.save();
+    ctx.fillStyle = 'rgba(2, 132, 199, 0.22)';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3 * dpr;
+    ctx.beginPath();
+    ctx.rect(gx - sz, gy - sz, sz * 2, sz * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#0284c7';
+    ctx.lineWidth = 1.8 * dpr;
+    ctx.beginPath();
+    ctx.rect(gx - sz, gy - sz, sz * 2, sz * 2);
     ctx.stroke();
     ctx.restore();
   }
@@ -1978,6 +2020,159 @@ export function renderStep2Rita(
     controller.cycleSelectedVerticalLayer();
   });
 
+  const offsetSelectionBtn = document.createElement('button');
+  offsetSelectionBtn.type = 'button';
+  offsetSelectionBtn.className = 'pv-btn pv-btn-sm';
+  offsetSelectionBtn.style.borderRadius = '0px';
+  offsetSelectionBtn.setAttribute('data-testid', 'cad-offset-selection-btn');
+  offsetSelectionBtn.textContent = 'Offset…';
+  offsetSelectionBtn.title = 'Parallellförskjut markerade linjer eller yta (t.ex. för husmån)';
+  offsetSelectionBtn.hidden = true;
+
+  // Compact inline Studio-themed offset bar (0px flat, no styles.css edits)
+  const offsetBar = document.createElement('div');
+  offsetBar.className = 'pv-cad-tool-options cad-offset-bar';
+  offsetBar.setAttribute('data-testid', 'cad-offset-bar');
+  offsetBar.style.borderRadius = '0px';
+  offsetBar.style.border = 'var(--border-subtle)';
+  offsetBar.style.background = 'var(--glass-bg-strong)';
+  offsetBar.style.boxShadow = 'var(--glass-shadow)';
+  offsetBar.hidden = true;
+
+  const offsetDistLbl = document.createElement('label');
+  offsetDistLbl.className = 'pv-num-lbl';
+  offsetDistLbl.textContent = 'Offset (m):';
+
+  const offsetDistInp = document.createElement('input');
+  offsetDistInp.type = 'text';
+  offsetDistInp.className = 'pv-num-input pv-num-input-sm';
+  offsetDistInp.style.borderRadius = '0px';
+  offsetDistInp.setAttribute('data-testid', 'cad-offset-dist-input');
+  offsetDistInp.value = formateraHogst(controller.getParallelDistanceM(), 2);
+
+  const offsetDirGroup = document.createElement('div');
+  offsetDirGroup.className = 'pv-btn-group';
+  offsetDirGroup.style.gap = '2px';
+
+  const makeOffsetDirBtn = (dir: OffsetDirectionMode, label: string, testId: string): HTMLButtonElement => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pv-btn pv-btn-sm';
+    btn.style.borderRadius = '0px';
+    btn.textContent = label;
+    btn.setAttribute('data-testid', testId);
+    btn.addEventListener('click', () => {
+      controller.setSelectionOffsetDirection(dir);
+    });
+    return btn;
+  };
+  const offsetOutwardBtn = makeOffsetDirBtn('outward', 'Utåt', 'cad-offset-dir-outward');
+  const offsetInwardBtn = makeOffsetDirBtn('inward', 'Inåt', 'cad-offset-dir-inward');
+  const offsetClickBtn = makeOffsetDirBtn('click', 'Klicka sida', 'cad-offset-dir-click');
+  offsetDirGroup.append(offsetOutwardBtn, offsetInwardBtn, offsetClickBtn);
+
+  const offsetRoleSel = document.createElement('select');
+  offsetRoleSel.className = 'pv-select pv-select-sm';
+  offsetRoleSel.style.borderRadius = '0px';
+  offsetRoleSel.setAttribute('data-testid', 'cad-offset-role-select');
+  for (const [val, txt] of [
+    ['egenskapsgrans', 'Egenskapsgräns'],
+    ['anvandningsgrans', 'Användningsgräns'],
+    ['planomradesgrans', 'Plangräns'],
+    ['sekundar_egenskapsgrans', 'Sekundär egenskapsgräns (+)'],
+    ['egenskapslinje', 'Egenskapslinje'],
+    ['illustration', 'Illustrationslinje'],
+  ] as const) {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = txt;
+    offsetRoleSel.appendChild(opt);
+  }
+  offsetRoleSel.value = controller.getSelectionOffsetTargetRole();
+  offsetRoleSel.addEventListener('change', () => {
+    controller.setSelectionOffsetTargetRole(offsetRoleSel.value as BoundaryRole);
+  });
+  offsetRoleSel.addEventListener('keydown', (ev) => {
+    ev.stopPropagation();
+  });
+
+  const offsetApplyBtn = document.createElement('button');
+  offsetApplyBtn.type = 'button';
+  offsetApplyBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
+  offsetApplyBtn.style.borderRadius = '0px';
+  offsetApplyBtn.textContent = 'Verkställ';
+  offsetApplyBtn.setAttribute('data-testid', 'cad-offset-apply-btn');
+
+  const offsetCancelBtn = document.createElement('button');
+  offsetCancelBtn.type = 'button';
+  offsetCancelBtn.className = 'pv-btn pv-btn-sm';
+  offsetCancelBtn.style.borderRadius = '0px';
+  offsetCancelBtn.textContent = 'Avbryt';
+  offsetCancelBtn.setAttribute('data-testid', 'cad-offset-cancel-btn');
+
+  const commitOffsetFromBar = (): void => {
+    const parsed = parseSvFloat(offsetDistInp.value);
+    if (parsed !== null && parsed > 0) {
+      controller.setParallelDistanceM(parsed);
+      controller.commitDirectionalOffsetFromSelection({ distanceM: parsed });
+    } else {
+      controller.commitDirectionalOffsetFromSelection();
+    }
+  };
+
+  offsetDistInp.addEventListener('input', () => {
+    const v = parseSvFloat(offsetDistInp.value);
+    if (v !== null && v > 0) {
+      controller.setParallelDistanceM(v);
+    }
+  });
+  offsetDistInp.addEventListener('change', () => {
+    const v = parseSvFloat(offsetDistInp.value);
+    if (v !== null && v > 0) {
+      controller.setParallelDistanceM(v);
+      offsetDistInp.value = formateraHogst(v, 2);
+    }
+  });
+  offsetDistInp.addEventListener('keydown', (ev) => {
+    ev.stopPropagation();
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      commitOffsetFromBar();
+      offsetDistInp.blur();
+    } else if (ev.key === 'Escape') {
+      ev.preventDefault();
+      controller.cancelSelectionOffset();
+      offsetDistInp.blur();
+    }
+  });
+
+  offsetApplyBtn.addEventListener('click', () => {
+    commitOffsetFromBar();
+  });
+  offsetCancelBtn.addEventListener('click', () => {
+    controller.cancelSelectionOffset();
+  });
+  offsetSelectionBtn.addEventListener('click', () => {
+    if (controller.getDraftState().selectionOffsetActive) {
+      controller.cancelSelectionOffset();
+      return;
+    }
+    if (controller.startOffsetFromSelection()) {
+      offsetDistInp.value = formateraHogst(controller.getParallelDistanceM(), 2);
+      offsetDistInp.focus();
+      offsetDistInp.select();
+    }
+  });
+
+  offsetBar.append(
+    offsetDistLbl,
+    offsetDistInp,
+    offsetDirGroup,
+    offsetRoleSel,
+    offsetApplyBtn,
+    offsetCancelBtn,
+  );
+
   const deleteSelectionBtn = document.createElement('button');
   deleteSelectionBtn.type = 'button';
   deleteSelectionBtn.className = 'pv-btn pv-btn-sm pv-btn-warn';
@@ -1989,6 +2184,7 @@ export function renderStep2Rita(
 
   draftActionsEl.append(
     cycleLayerBtn,
+    offsetSelectionBtn,
     deleteSelectionBtn,
     bridgeGapsBtn,
     finishDraftBtn,
@@ -1999,7 +2195,7 @@ export function renderStep2Rita(
 
   const bottomStack = document.createElement('div');
   bottomStack.className = 'pv-cad-bottom-stack';
-  bottomStack.append(toolOptionsBar, activeLegendBanner, statusBar, numBar.element);
+  bottomStack.append(toolOptionsBar, offsetBar, activeLegendBanner, statusBar, numBar.element);
 
   mapCard.append(toolbar, viewportEl, bottomStack);
   stageEl.appendChild(mapCard);
@@ -3558,6 +3754,22 @@ export function renderStep2Rita(
       cycleLayerBtn.hidden = true;
     }
 
+    const canOffsetSel = !drafting && tool === 'select' && controller.hasOffsettableSelection();
+    offsetSelectionBtn.hidden = !canOffsetSel;
+    offsetSelectionBtn.classList.toggle('is-toggled', canOffsetSel && draft.selectionOffsetActive);
+
+    const showOffsetBar = canOffsetSel && draft.selectionOffsetActive;
+    offsetBar.hidden = !showOffsetBar;
+    if (showOffsetBar) {
+      if (document.activeElement !== offsetDistInp) {
+        offsetDistInp.value = formateraHogst(draft.selectionOffsetDistanceM, 2);
+      }
+      offsetOutwardBtn.classList.toggle('is-toggled', draft.selectionOffsetDirection === 'outward');
+      offsetInwardBtn.classList.toggle('is-toggled', draft.selectionOffsetDirection === 'inward');
+      offsetClickBtn.classList.toggle('is-toggled', draft.selectionOffsetDirection === 'click');
+      offsetRoleSel.value = draft.selectionOffsetTargetRole;
+    }
+
     const selSummary = controller.getSelectionSummary();
     if (!drafting && selSummary.count >= 1) {
       deleteSelectionBtn.hidden = false;
@@ -3615,7 +3827,10 @@ export function renderStep2Rita(
     } else {
       const selectedItems = controller.getSelectedItems();
       const sel = controller.getSelection();
-      if (tool === 'select' && selectedItems.length > 1) {
+      if (tool === 'select' && draft.hoveredSelectGrip) {
+        statusTextEl.textContent = 'Dra punkt för att flytta — snäpper mot grundkartan';
+        statusTextEl.className = 'pv-status-info';
+      } else if (tool === 'select' && selectedItems.length > 1) {
         statusTextEl.textContent = `Markerat: ${selSummary.text || `${selSummary.count} st`} — tryck Backspace/Delete eller klicka Ta bort`;
         statusTextEl.className = 'pv-status-info';
       } else if (tool === 'select' && activePanelTab === 'teckenforklaring' && sel?.kind === 'face') {
@@ -3897,6 +4112,21 @@ export function renderStep2Rita(
     if (ev.button !== 0) return;
 
     const curTool = controller.getTool();
+    const curDraft = controller.getDraftState();
+    if (
+      curTool === 'select' &&
+      curDraft.selectionOffsetActive &&
+      curDraft.selectionOffsetDirection === 'click' &&
+      !ev.altKey &&
+      !ev.ctrlKey &&
+      !ev.metaKey
+    ) {
+      controller.pointerDown(pt, meterPerPx(), mods);
+      syncPanel();
+      syncControls();
+      scheduleDraw();
+      return;
+    }
     if (curTool === 'illustration_text') {
       openInlineTextInput(ev.clientX, ev.clientY, pt);
       return;
@@ -3946,6 +4176,27 @@ export function renderStep2Rita(
         }
       }
       if (curTool === 'move_label') {
+        return;
+      }
+    }
+
+    // Direct vertex/grip drag in Markera (Q) when pointerDown hits a selected grip
+    if (
+      curTool === 'select' &&
+      !ev.altKey &&
+      !ev.shiftKey &&
+      !ev.ctrlKey &&
+      !ev.metaKey &&
+      !curDraft.selectionOffsetActive
+    ) {
+      const gripHit = controller.hitTestSelectedGripAt(pt, meterPerPx(), mods);
+      if (gripHit) {
+        controller.pointerDown(pt, meterPerPx(), mods);
+        try {
+          canvas.setPointerCapture(ev.pointerId);
+        } catch {
+          // Ignore synthetic pointer events without capture support
+        }
         return;
       }
     }
@@ -4139,6 +4390,19 @@ export function renderStep2Rita(
       pointerType: pType,
     });
 
+    const postMoveDraft = controller.getDraftState();
+    if (controller.getTool() === 'select') {
+      if (postMoveDraft.activeVertexDrag) {
+        canvas.style.cursor = 'grabbing';
+      } else if (postMoveDraft.hoveredSelectGrip) {
+        canvas.style.cursor = 'grab';
+      } else if (hoveredLabelKey) {
+        canvas.style.cursor = 'move';
+      } else {
+        canvas.style.cursor = '';
+      }
+    }
+
     // AutoCAD / Illustrator Smart Guides hover-to-acquire OTRACK point (450 ms dwell on exact OSNAP)
     const snap = controller.getDraftState().snapHit;
     if (
@@ -4291,15 +4555,19 @@ export function renderStep2Rita(
     }
 
     if (ev.button === 0 || isCancel) {
-      const pt = clientToWorld(ev.clientX, ev.clientY);
-      const pType =
-        ev.pointerType === 'touch' || ev.pointerType === 'pen' ? ev.pointerType : 'mouse';
-      controller.pointerUp(pt, meterPerPx(), {
-        ctrl: ev.ctrlKey || ev.metaKey,
-        shift: ev.shiftKey,
-        alt: ev.altKey,
-        pointerType: pType,
-      });
+      if (isCancel && controller.getDraftState().activeVertexDrag) {
+        controller.cancel();
+      } else {
+        const pt = clientToWorld(ev.clientX, ev.clientY);
+        const pType =
+          ev.pointerType === 'touch' || ev.pointerType === 'pen' ? ev.pointerType : 'mouse';
+        controller.pointerUp(pt, meterPerPx(), {
+          ctrl: ev.ctrlKey || ev.metaKey,
+          shift: ev.shiftKey,
+          alt: ev.altKey,
+          pointerType: pType,
+        });
+      }
       if (canvas.hasPointerCapture(ev.pointerId)) {
         canvas.releasePointerCapture(ev.pointerId);
       }
@@ -4314,6 +4582,8 @@ export function renderStep2Rita(
       hoveredLabelKey = null;
       canvas.style.cursor = '';
       scheduleDraw();
+    } else if (canvas.style.cursor === 'grab' || canvas.style.cursor === 'grabbing') {
+      canvas.style.cursor = '';
     }
     if (!panState && !activeLabelDrag && !controller.getDraftState().activeVertexDrag) {
       controller.clearHoverPreview();
@@ -4446,7 +4716,14 @@ export function renderStep2Rita(
   window.addEventListener('keyup', onSpaceUp);
 
   const detachShortcuts = attachCadShortcuts(controller, {
-    isBlocked: () => state.isModalOpen?.() ?? false,
+    isBlocked: () => {
+      if (state.isModalOpen?.()) return true;
+      const active = document.activeElement as HTMLElement | null;
+      if (active && offsetBar.contains(active) && active.closest('input, textarea, select')) {
+        return true;
+      }
+      return false;
+    },
     onAfterCommand: () => {
       syncControls();
       scheduleDraw();

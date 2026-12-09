@@ -10,6 +10,13 @@ import type { PlanMetadata, SheetDisplayOptions } from './types';
 
 export const SBK_FONT = 'Arial, Helvetica, sans-serif';
 
+/** Canonical SBK line dash patterns in paper millimeters shared by map rendering and legend swatches. */
+export const SBK_DASH_MM: Readonly<Record<string, readonly number[]>> = {
+  dash: [3.2, 1.6],
+  dashdot: [4.5, 1.2, 0.35, 1.2],
+  dashdotdot: [4.5, 1.0, 0.35, 1.0, 0.35, 1.0],
+};
+
 export const SBK_LEAD_TEXT =
   'Följande gäller inom områden med nedanstående beteckningar. ' +
   'Bestämmelse utan beteckning gäller inom hela planområdet. ' +

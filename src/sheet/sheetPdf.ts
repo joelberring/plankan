@@ -2,6 +2,7 @@ import { PDFDocument } from 'pdf-lib';
 import {
   computeDefaultSectionLine,
   computeSbkGeometry,
+  SBK_DASH_MM,
   SBK_LEAD_TEXT,
   SBK_PT,
   wrapParagraphLines,
@@ -173,14 +174,14 @@ function drawProvisionSwatch(
       painter.stroke();
     } else if (kind === 'anvandningsgrans') {
       painter.setStroke('#000000', 0.35 * fs, 1.0);
-      painter.setDash([4.5 * fs, 1.2 * fs, 0.35 * fs, 1.2 * fs]);
+      painter.setDash(SBK_DASH_MM.dashdot.map((d) => d * fs));
       painter.beginPath();
       painter.moveTo(x0, cy);
       painter.lineTo(x1, cy);
       painter.stroke();
     } else if (kind === 'egenskapsgrans') {
       painter.setStroke('#000000', 0.3 * fs, 1.0);
-      painter.setDash([3.2 * fs, 1.6 * fs]);
+      painter.setDash(SBK_DASH_MM.dash.map((d) => d * fs));
       painter.beginPath();
       painter.moveTo(x0, cy);
       painter.lineTo(x1, cy);
@@ -201,7 +202,7 @@ function drawProvisionSwatch(
       painter.stroke();
     } else if (kind === 'administrativ_grans') {
       painter.setStroke('#000000', 0.3 * fs, 1.0);
-      painter.setDash([4.5 * fs, 1.0 * fs, 0.3 * fs, 1.0 * fs, 0.3 * fs, 1.0 * fs]);
+      painter.setDash(SBK_DASH_MM.dashdotdot.map((d) => d * fs));
       painter.beginPath();
       painter.moveTo(x0, cy);
       painter.lineTo(x1, cy);
