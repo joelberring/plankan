@@ -163,6 +163,7 @@ export interface Step2Callbacks {
   readonly onSelectLegendItem?: (id: string | null) => void;
   readonly onAddStarterLegend?: () => void;
   readonly onOpenTeckenforklaring?: () => void;
+  readonly onOpenUnderlag?: () => void;
   readonly onLabelPositionsChanged?: (next: LabelPositionOverrides) => void;
 }
 
@@ -3706,6 +3707,15 @@ export function renderStep2Rita(
           defBtn.addEventListener('click', () => callbacks.onAddStarterLegend?.());
           quickRow.appendChild(defBtn);
         }
+        if (callbacks.onOpenUnderlag) {
+          const underlagBtn = document.createElement('button');
+          underlagBtn.type = 'button';
+          underlagBtn.className = 'pv-btn pv-btn-sm';
+          underlagBtn.setAttribute('data-testid', 'rita-open-underlag-btn');
+          underlagBtn.textContent = '+ Underlag / Grundkarta';
+          underlagBtn.addEventListener('click', () => callbacks.onOpenUnderlag?.());
+          quickRow.appendChild(underlagBtn);
+        }
         provCard.appendChild(quickRow);
       } else {
         const addGroup = (heading: string, items: readonly PlanLegendItem[]): void => {
@@ -3847,16 +3857,27 @@ export function renderStep2Rita(
           legendItems.filter((i) => i.targetLayer === 'administrativ_bestammelse'),
         );
 
-        if (callbacks.onOpenTeckenforklaring) {
+        if (callbacks.onOpenTeckenforklaring || callbacks.onOpenUnderlag) {
           const editRow = document.createElement('div');
           editRow.className = 'pv-btn-row pv-mt-md';
-          const editBtn = document.createElement('button');
-          editBtn.type = 'button';
-          editBtn.className = 'pv-btn pv-btn-sm';
-          editBtn.setAttribute('data-testid', 'rita-open-legend-btn');
-          editBtn.textContent = '+ Redigera teckenförklaring';
-          editBtn.addEventListener('click', () => callbacks.onOpenTeckenforklaring?.());
-          editRow.appendChild(editBtn);
+          if (callbacks.onOpenTeckenforklaring) {
+            const editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'pv-btn pv-btn-sm';
+            editBtn.setAttribute('data-testid', 'rita-open-legend-btn');
+            editBtn.textContent = '+ Redigera teckenförklaring';
+            editBtn.addEventListener('click', () => callbacks.onOpenTeckenforklaring?.());
+            editRow.appendChild(editBtn);
+          }
+          if (callbacks.onOpenUnderlag) {
+            const underlagBtn = document.createElement('button');
+            underlagBtn.type = 'button';
+            underlagBtn.className = 'pv-btn pv-btn-sm';
+            underlagBtn.setAttribute('data-testid', 'rita-open-underlag-btn');
+            underlagBtn.textContent = '+ Underlag / Grundkarta';
+            underlagBtn.addEventListener('click', () => callbacks.onOpenUnderlag?.());
+            editRow.appendChild(underlagBtn);
+          }
           provCard.appendChild(editRow);
         }
       }
@@ -4111,18 +4132,31 @@ export function renderStep2Rita(
         );
       };
       rerenderGk();
-      if (callbacks.onAddCadUnderlay) {
+      if (callbacks.onAddCadUnderlay || callbacks.onOpenUnderlag) {
         const addUnderlayRow = document.createElement('div');
         addUnderlayRow.className = 'pv-btn-row pv-mt-sm';
-        const addUnderlayBtn = document.createElement('button');
-        addUnderlayBtn.type = 'button';
-        addUnderlayBtn.className = 'pv-btn pv-btn-sm';
-        addUnderlayBtn.setAttribute('data-testid', 'step2-add-cad-underlay-btn');
-        addUnderlayBtn.textContent = '+ Lägg till CAD-underlag (A/L)';
-        addUnderlayBtn.addEventListener('click', () => {
-          void callbacks.onAddCadUnderlay?.();
-        });
-        addUnderlayRow.appendChild(addUnderlayBtn);
+        if (callbacks.onAddCadUnderlay) {
+          const addUnderlayBtn = document.createElement('button');
+          addUnderlayBtn.type = 'button';
+          addUnderlayBtn.className = 'pv-btn pv-btn-sm';
+          addUnderlayBtn.setAttribute('data-testid', 'step2-add-cad-underlay-btn');
+          addUnderlayBtn.textContent = '+ Lägg till CAD-underlag (A/L)';
+          addUnderlayBtn.addEventListener('click', () => {
+            void callbacks.onAddCadUnderlay?.();
+          });
+          addUnderlayRow.appendChild(addUnderlayBtn);
+        }
+        if (callbacks.onOpenUnderlag) {
+          const gotoUnderlagBtn = document.createElement('button');
+          gotoUnderlagBtn.type = 'button';
+          gotoUnderlagBtn.className = 'pv-btn pv-btn-sm';
+          gotoUnderlagBtn.setAttribute('data-testid', 'step2-goto-underlag-btn');
+          gotoUnderlagBtn.textContent = 'Öppna Underlag →';
+          gotoUnderlagBtn.addEventListener('click', () => {
+            callbacks.onOpenUnderlag?.();
+          });
+          addUnderlayRow.appendChild(gotoUnderlagBtn);
+        }
         gkPanelCard.appendChild(addUnderlayRow);
       }
       tabBody.appendChild(gkPanelCard);

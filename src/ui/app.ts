@@ -1664,6 +1664,7 @@ export class PlanverktygetApp {
     readonly crs: string;
     readonly profileId: string;
     readonly plannamn: string;
+    readonly startMode?: 'underlag' | 'rita';
   }): void {
     this.state.crs = choice.crs;
     this.state.sheetConfig = { ...this.state.sheetConfig, profileId: choice.profileId };
@@ -1695,11 +1696,15 @@ export class PlanverktygetApp {
     this.autosaveFileHandle = null;
     this.cadController = new DrawController(new PlanarGraph(), this.collectGrundkartaFeatures());
     this.state.pendingDraft = null;
-    this.state.activeStep = 2;
+    const startStep: StepId = choice.startMode === 'rita' ? 3 : 1;
+    this.state.activeStep = startStep;
     this.state.feedback = {
       kind: 'ok',
-      message: 'Ny tom detaljplan skapad. Välj bestämmelser till teckenförklaringen och klicka sedan «Rita på kartan».',
-      step: 2,
+      message:
+        startStep === 1
+          ? 'Ny tom detaljplan skapad. Lägg in grundkarta eller arkitektfiler här, eller gå vidare till Teckenförklaring / Rita plan.'
+          : 'Ny tom detaljplan skapad. Redo att skissa direkt — lägg till underlag eller bestämmelser när du vill.',
+      step: startStep,
     };
     this.scheduleDraftSave();
     this.render();
@@ -1711,6 +1716,7 @@ export class PlanverktygetApp {
     readonly crs: string;
     readonly profileId: string;
     readonly plannamn: string;
+    readonly startMode?: 'underlag' | 'rita';
   }): void {
     if (choice.templateId === 'tom') {
       this.createNewEmptyPlan(choice);
@@ -1777,12 +1783,16 @@ export class PlanverktygetApp {
     }
 
     this.state.pendingDraft = null;
-    this.state.activeStep = 3;
+    const startStep: StepId = choice.startMode === 'underlag' ? 1 : 3;
+    this.state.activeStep = startStep;
     const tplMeta = PLAN_TEMPLATES.find((t) => t.id === choice.templateId);
     this.state.feedback = {
       kind: 'ok',
-      message: `Planmall «${tplMeta?.label ?? choice.templateId}» skapad (${this.state.planLegend.length} bestämmelser). Redo att rita, granska eller exportera.`,
-      step: 3,
+      message:
+        startStep === 1
+          ? `Planmall «${tplMeta?.label ?? choice.templateId}» skapad. Lägg in grundkarta eller arkitektfiler här, eller gå vidare till Rita plan.`
+          : `Planmall «${tplMeta?.label ?? choice.templateId}» skapad (${this.state.planLegend.length} bestämmelser). Redo att rita, granska eller exportera.`,
+      step: startStep,
     };
     this.scheduleDraftSave();
     this.render();
@@ -2482,6 +2492,7 @@ export class PlanverktygetApp {
     let crsTouched = false;
     let nameInp: HTMLInputElement | null = null;
     let selectedTemplateId: PlanTemplateId = preselectedTemplateId ?? 'tom';
+    let selectedStartMode: 'underlag' | 'rita' = selectedTemplateId === 'tom' ? 'underlag' : 'rita';
     if (isNew) {
       nameInp = document.createElement('input');
       nameInp.type = 'text';
@@ -2521,6 +2532,16 @@ export class PlanverktygetApp {
       tplGrid.setAttribute('aria-label', I18N_SV.step1.templatesHeading);
       tplGrid.setAttribute('data-testid', 'new-plan-template-grid');
 
+      let startModeTouched = false;
+      const startModeButtons: Array<{ id: 'underlag' | 'rita'; btn: HTMLButtonElement }> = [];
+      const syncStartModeSelection = (): void => {
+        for (const entry of startModeButtons) {
+          const active = entry.id === selectedStartMode;
+          entry.btn.className = active ? 'pv-template-card is-selected' : 'pv-template-card';
+          entry.btn.setAttribute('aria-checked', String(active));
+        }
+      };
+
       const tplButtons: Array<{ id: PlanTemplateId; btn: HTMLButtonElement }> = [];
       const syncTemplateSelection = (): void => {
         for (const entry of tplButtons) {
@@ -2551,6 +2572,10 @@ export class PlanverktygetApp {
         cardBtn.addEventListener('click', () => {
           selectedTemplateId = tpl.id;
           syncTemplateSelection();
+          if (!startModeTouched) {
+            selectedStartMode = tpl.id === 'tom' ? 'underlag' : 'rita';
+            syncStartModeSelection();
+          }
         });
 
         tplButtons.push({ id: tpl.id, btn: cardBtn });
@@ -2559,6 +2584,65 @@ export class PlanverktygetApp {
 
       tplWrap.append(tplLbl, tplGrid);
       body.appendChild(tplWrap);
+
+      const startWrap = document.createElement('div');
+      startWrap.className = 'pv-field';
+      const startLbl = document.createElement('label');
+      startLbl.textContent = 'Hur vill du börja?';
+
+      const startGrid = document.createElement('div');
+      startGrid.className = 'pv-template-grid';
+      startGrid.setAttribute('role', 'radiogroup');
+      startGrid.setAttribute('aria-label', 'Hur vill du börja?');
+      startGrid.setAttribute('data-testid', 'new-plan-start-mode-grid');
+
+      const startChoices: ReadonlyArray<{
+        id: 'underlag' | 'rita';
+        title: string;
+        desc: string;
+      }> = [
+        {
+          id: 'underlag',
+          title: 'Lägg in underlagsfiler först',
+          desc: 'Öppna Underlag för att ladda grundkarta (DWG/DXF/GPKG) och arkitektfiler.',
+        },
+        {
+          id: 'rita',
+          title: 'Börja rita / skissa direkt',
+          desc: 'Öppna Rita plan direkt — du kan lägga till underlag och bestämmelser när som helst.',
+        },
+      ];
+
+      for (const sc of startChoices) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className =
+          sc.id === selectedStartMode ? 'pv-template-card is-selected' : 'pv-template-card';
+        btn.setAttribute('role', 'radio');
+        btn.setAttribute('aria-checked', String(sc.id === selectedStartMode));
+        btn.setAttribute('data-testid', `new-plan-start-${sc.id}`);
+
+        const titleEl = document.createElement('span');
+        titleEl.className = 'pv-template-card-title';
+        titleEl.textContent = sc.title;
+
+        const descEl = document.createElement('span');
+        descEl.className = 'pv-template-card-desc';
+        descEl.textContent = sc.desc;
+
+        btn.append(titleEl, descEl);
+        btn.addEventListener('click', () => {
+          startModeTouched = true;
+          selectedStartMode = sc.id;
+          syncStartModeSelection();
+        });
+
+        startModeButtons.push({ id: sc.id, btn });
+        startGrid.appendChild(btn);
+      }
+
+      startWrap.append(startLbl, startGrid);
+      body.appendChild(startWrap);
     }
 
     const profileSel = document.createElement('select');
@@ -2629,6 +2713,7 @@ export class PlanverktygetApp {
           crs: crsSel.value,
           profileId: profileSel.value,
           plannamn: nameInp?.value ?? '',
+          startMode: selectedStartMode,
         });
         return;
       }
@@ -3962,6 +4047,9 @@ export class PlanverktygetApp {
           },
           onOpenTeckenforklaring: () => {
             this.navigateToStep(2);
+          },
+          onOpenUnderlag: () => {
+            this.navigateToStep(1);
           },
           onLabelPositionsChanged: (next) => {
             this.state.labelPositions = { ...next };

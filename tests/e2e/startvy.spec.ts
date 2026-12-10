@@ -46,19 +46,24 @@ test.describe('Startvy E2E', () => {
     await expect(page.getByTestId('start-open-gpkg-btn')).toBeVisible();
     await expect(page.getByTestId('start-open-grundkarta-btn')).toBeVisible();
 
-    // Click "Ny plan" from start view -> opens kommun dialog -> confirm -> Step 2 Teckenförklaring active
+    // Click "Ny plan" from start view -> opens kommun dialog -> default "Tom plan" + "Lägg in underlagsfiler först" -> Step 1 Underlag
     await page.getByTestId('start-new-plan-btn').click();
     const kommunDialog = page.getByTestId('kommun-dialog');
     await expect(kommunDialog).toBeVisible();
+    await expect(page.getByTestId('new-plan-start-underlag')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('new-plan-start-rita')).toHaveAttribute('aria-checked', 'false');
     await page.getByTestId('kommun-select').selectOption('0180');
     await page.getByTestId('new-plan-crs-select').selectOption('EPSG:3011');
+    await page.screenshot({ path: 'test-results/startvy_new_plan_mode.png' });
     await page.getByTestId('kommun-confirm-btn').click();
     await expect(kommunDialog).toHaveCount(0);
-    await expect(page.getByTestId('legend-catalog-browser')).toBeVisible();
-
-    // Return to Step 1 Underlag and confirm start-view stays hidden
-    await page.locator('nav[aria-label="Arbetssteg"] button[data-step="1"]').click();
     await expect(page.getByTestId('plan-layers-table')).toBeVisible();
+    await expect(page.getByTestId('open-grundkarta-dxf-input')).toBeAttached();
+    await expect(startView).toHaveCount(0);
+
+    // Next step Teckenförklaring is also directly reachable
+    await page.locator('nav[aria-label="Arbetssteg"] button[data-step="2"]').click();
+    await expect(page.getByTestId('legend-catalog-browser')).toBeVisible();
     await expect(startView).toHaveCount(0);
 
     expect(failedRequests).toEqual([]);
@@ -149,15 +154,14 @@ test.describe('Startvy E2E', () => {
     await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
     await page.evaluate(() => document.fonts.ready);
 
-    // 1. Create an empty new plan (0180 / EPSG:3011)
+    // 1. Create an empty new plan (0180 / EPSG:3011) -> starts directly in Step 1 Underlag (no need to back up!)
     await page.getByTestId('start-new-plan-btn').click();
     await page.getByTestId('kommun-select').selectOption('0180');
     await page.getByTestId('new-plan-crs-select').selectOption('EPSG:3011');
     await page.getByTestId('kommun-confirm-btn').click();
-    await expect(page.getByTestId('legend-catalog-browser')).toBeVisible();
+    await expect(page.getByTestId('plan-layers-table')).toBeVisible();
 
-    // 2. Return to Step 1 and import fixtures/demo/test_stockholm.dxf
-    await page.locator('nav[aria-label="Arbetssteg"] button[data-step="1"]').click();
+    // 2. Import fixtures/demo/test_stockholm.dxf directly on Step 1
     await page.getByTestId('open-grundkarta-dxf-input').setInputFiles(FIXTURE_DXF_PATH);
     await expect(page.getByTestId('grundkarta-layers-table')).toBeVisible({ timeout: 20_000 });
     await page.waitForTimeout(400);
@@ -317,6 +321,38 @@ test.describe('Startvy E2E', () => {
       await page.getByTestId('kommun-cancel-btn').click();
       await expect(dialog).toHaveCount(0);
     }
+
+    expect(failedRequests).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('new empty plan allows choosing "Börja rita / skissa direkt" -> Step 3 Rita plan + Underlag shortcut', async ({
+    context,
+    page,
+  }) => {
+    expect(fs.existsSync(DIST_HTML_PATH), 'dist/plankan.html must exist').toBe(true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    const failedRequests: string[] = [];
+    const pageErrors: string[] = [];
+    await setupOfflineRouting(context, failedRequests);
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
+    await page.evaluate(() => document.fonts.ready);
+
+    await page.getByTestId('start-new-plan-btn').click();
+    await expect(page.getByTestId('new-plan-start-underlag')).toHaveAttribute('aria-checked', 'true');
+    await page.getByTestId('new-plan-start-rita').click();
+    await expect(page.getByTestId('new-plan-start-rita')).toHaveAttribute('aria-checked', 'true');
+
+    await page.getByTestId('kommun-select').selectOption('0180');
+    await page.getByTestId('kommun-confirm-btn').click();
+
+    await expect(page.getByTestId('map-canvas')).toBeVisible();
+    await expect(page.getByTestId('rita-open-underlag-btn')).toBeVisible();
+    await page.getByTestId('rita-open-underlag-btn').click();
+    await expect(page.getByTestId('plan-layers-table')).toBeVisible();
 
     expect(failedRequests).toEqual([]);
     expect(pageErrors).toEqual([]);
