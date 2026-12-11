@@ -79,6 +79,7 @@ export interface PhysicalModelZipInput {
   readonly cfg: PhysicalModelConfig;
   readonly meta?: PlanMetadata | null;
   readonly workspace?: Partial<ModelWorkspaceSpec> | ModelWorkspacePresetId;
+  readonly warnings?: readonly string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -1025,8 +1026,8 @@ export async function exportPavingCardboardPdf(
   const doc = await PDFDocument.create({ updateMetadata: false });
   const now = new Date();
   doc.setTitle(`Papp & Fräs 1:1 mall — Skala 1:${frame.scaleDenominator}`);
-  doc.setProducer('Planverktyget (pdf-lib)');
-  doc.setCreator('Planverktyget');
+  doc.setProducer('Plankan (pdf-lib)');
+  doc.setCreator('Plankan');
   doc.setSubject(`Fysisk modell 1:1 mm-mall. ${CATALOG_ATTRIBUTION}`);
   doc.setCreationDate(now);
   doc.setModificationDate(now);
@@ -1143,6 +1144,17 @@ export async function exportPavingCardboardPdf(
 // ---------------------------------------------------------------------------
 // 3. Assembly Key PDF (Numrerad översiktskarta + tabell)
 // ---------------------------------------------------------------------------
+
+function isBuildingAssumedHeight(b: PhysicalModelBuildingMesh): boolean {
+  return Boolean(b.isAssumedHeight || b.isDefaultHeight);
+}
+
+function formatAssemblyLabel(b: PhysicalModelBuildingMesh): string {
+  if (isBuildingAssumedHeight(b) && !b.label.endsWith('*')) {
+    return `${b.label}*`;
+  }
+  return b.label;
+}
 
 function formatRoofFormSv(form: SurroundingRoofForm): string {
   switch (form) {
@@ -1279,6 +1291,8 @@ function drawAssemblyTableRow(
     mm: x + w,
   };
   const physHeightMm = Math.max(0, b.ridgeZ - b.baseZ) * frame.mmPerM;
+  const isAssumed = isBuildingAssumedHeight(b);
+  const displayLabel = formatAssemblyLabel(b);
 
   p.save();
   if (striped) {
@@ -1289,10 +1303,10 @@ function drawAssemblyTableRow(
   }
 
   p.setFont(6.8, { bold: true, family: 'Arimo' });
-  p.drawText(b.label, cols.nr + 1.5, y + rowH * 0.5, {
+  p.drawText(displayLabel, cols.nr + 1.5, y + rowH * 0.5, {
     align: 'left',
     baseline: 'middle',
-    colorHex: b.kind === 'proposal' ? '#9A3412' : '#1E293B',
+    colorHex: b.kind === 'proposal' ? '#9A3412' : isAssumed ? '#B45309' : '#1E293B',
   });
 
   p.setFont(6.6, { bold: false, family: 'Arimo' });
@@ -1301,11 +1315,13 @@ function drawAssemblyTableRow(
     baseline: 'middle',
     colorHex: '#334155',
   });
-  p.drawText(b.heightM.toFixed(1), cols.hojd, y + rowH * 0.5, {
+  p.setFont(6.6, { bold: isAssumed, family: 'Arimo' });
+  p.drawText(`${b.heightM.toFixed(1)}${isAssumed ? '*' : ''}`, cols.hojd, y + rowH * 0.5, {
     align: 'right',
     baseline: 'middle',
-    colorHex: '#1E2429',
+    colorHex: isAssumed ? '#B45309' : '#1E2429',
   });
+  p.setFont(6.6, { bold: false, family: 'Arimo' });
   p.drawText(formatRoofFormSv(b.roofForm), cols.tak, y + rowH * 0.5, {
     align: 'left',
     baseline: 'middle',
@@ -1367,8 +1383,8 @@ export async function exportAssemblyKeyPdf(
   const doc = await PDFDocument.create({ updateMetadata: false });
   const now = new Date();
   doc.setTitle(`${planName} — Monteringskarta (Fysisk modell)`);
-  doc.setProducer('Planverktyget (pdf-lib)');
-  doc.setCreator('Planverktyget');
+  doc.setProducer('Plankan (pdf-lib)');
+  doc.setCreator('Plankan');
   doc.setSubject(`Monteringskarta fysisk modell 1:${cfg.scaleDenominator}. ${CATALOG_ATTRIBUTION}`);
   doc.setCreationDate(now);
   doc.setModificationDate(now);
@@ -1427,8 +1443,21 @@ export async function exportAssemblyKeyPdf(
   // Buildings & labels
   for (const b of buildings) {
     const isProp = b.kind === 'proposal';
-    p.setFill(isProp ? '#F59E0B' : '#CBD5E1', isProp ? 0.55 : 0.75);
-    p.setStroke(isProp ? '#9A3412' : '#475569', isProp ? 0.35 : 0.25, 1.0);
+    const isAssumed = isBuildingAssumedHeight(b);
+    const displayLabel = formatAssemblyLabel(b);
+    if (isProp) {
+      p.setFill('#F59E0B', 0.55);
+      p.setStroke('#9A3412', 0.35, 1.0);
+      p.setDash([]);
+    } else if (isAssumed) {
+      p.setFill('#FEF3C7', 0.85);
+      p.setStroke('#D97706', 0.4, 1.0);
+      p.setDash([1.6, 1.0]);
+    } else {
+      p.setFill('#CBD5E1', 0.75);
+      p.setStroke('#475569', 0.25, 1.0);
+      p.setDash([]);
+    }
     p.beginPath();
     for (const ring of b.footprintLocalM) {
       const open = stripClosingRing2D(ring);
@@ -1443,6 +1472,7 @@ export async function exportAssemblyKeyPdf(
     }
     p.fill('evenodd');
     p.stroke();
+    p.setDash([]);
 
     // Label at representative point
     const pcPoly = b.footprintLocalM.map((r) => r.map(([x, y]): [number, number] => [x, y]));
@@ -1450,10 +1480,10 @@ export async function exportAssemblyKeyPdf(
       const rep = representativePoint2D(pcPoly);
       const [lx, ly] = toMapXY(rep[0], rep[1]);
       p.setFont(6.5, { bold: true, family: 'Arimo' });
-      p.drawText(b.label, lx, ly, {
+      p.drawText(displayLabel, lx, ly, {
         align: 'center',
         baseline: 'middle',
-        colorHex: isProp ? '#7C2D12' : '#0F172A',
+        colorHex: isProp ? '#7C2D12' : isAssumed ? '#92400E' : '#0F172A',
       });
     }
   }
@@ -1514,9 +1544,10 @@ export async function exportAssemblyKeyPdf(
   });
 
   // Compact legend right of scale bar
-  const legX = mapX + mapW - 86;
+  const legX = mapX + 82;
   p.setFill('#F59E0B', 0.6);
   p.setStroke('#9A3412', 0.3, 1.0);
+  p.setDash([]);
   p.beginPath();
   p.rect(legX, sbY - 1.0, 4.5, 3.0);
   p.fill('nonzero');
@@ -1530,28 +1561,59 @@ export async function exportAssemblyKeyPdf(
   p.setFill('#CBD5E1', 0.8);
   p.setStroke('#475569', 0.25, 1.0);
   p.beginPath();
-  p.rect(legX + 38, sbY - 1.0, 4.5, 3.0);
+  p.rect(legX + 35, sbY - 1.0, 4.5, 3.0);
   p.fill('nonzero');
   p.stroke();
-  p.drawText('B1.. Omgivning', legX + 44, sbY + 0.5, {
+  p.drawText('B1.. Omgivning', legX + 41, sbY + 0.5, {
     align: 'left',
     baseline: 'middle',
     colorHex: '#1E2429',
   });
+
+  p.setFill('#FEF3C7', 0.9);
+  p.setStroke('#D97706', 0.35, 1.0);
+  p.setDash([1.2, 0.8]);
+  p.beginPath();
+  p.rect(legX + 74, sbY - 1.0, 4.5, 3.0);
+  p.fill('nonzero');
+  p.stroke();
+  p.setDash([]);
+  p.drawText('* Antagen höjd', legX + 80, sbY + 0.5, {
+    align: 'left',
+    baseline: 'middle',
+    colorHex: '#92400E',
+  });
   p.restore();
 
   // Table on Page 1
+  const assumedHeightCount = buildings.filter(isBuildingAssumedHeight).length;
+  const assumedNote =
+    assumedHeightCount > 0
+      ? `* Antagen höjd (ej angiven i grundkarta) · ${assumedHeightCount} av ${buildings.length} byggnader har antagen höjd.`
+      : `* Antagen höjd (ej angiven i grundkarta) · 0 av ${buildings.length} byggnader har antagen höjd.`;
+
   p.setFont(8.0, { bold: true, family: 'Arimo' });
-  p.drawText(`BYGGNADSFÖRTECKNING (${buildings.length} st)`, tblX, tblY, {
-    align: 'left',
-    baseline: 'top',
-    colorHex: '#1E2429',
-  });
+  p.drawText(
+    `BYGGNADSFÖRTECKNING (${buildings.length} st${assumedHeightCount > 0 ? `, varav ${assumedHeightCount} antagen höjd *` : ''})`,
+    tblX,
+    tblY,
+    {
+      align: 'left',
+      baseline: 'top',
+      colorHex: '#1E2429',
+    },
+  );
   let cy = drawAssemblyTableHeader(p, tblX, tblY + 5.0, tblW);
   const slice1 = buildings.slice(0, firstPageRows);
   for (let i = 0; i < slice1.length; i++) {
     cy = drawAssemblyTableRow(p, slice1[i], frame, tblX, cy, tblW, i % 2 === 1);
   }
+  p.setFont(6.4, { bold: assumedHeightCount > 0, family: 'Arimo' });
+  p.drawText(assumedNote, tblX, cy + 3.0, {
+    align: 'left',
+    baseline: 'top',
+    colorHex: assumedHeightCount > 0 ? '#92400E' : '#475569',
+  });
   p.flush();
 
   // Continuation pages if needed
@@ -1568,6 +1630,12 @@ export async function exportAssemblyKeyPdf(
     for (let i = 0; i < chunk.length; i++) {
       cyN = drawAssemblyTableRow(pN, chunk[i], frame, margin, cyN, contW, i % 2 === 1);
     }
+    pN.setFont(6.4, { bold: assumedHeightCount > 0, family: 'Arimo' });
+    pN.drawText(assumedNote, margin, cyN + 3.0, {
+      align: 'left',
+      baseline: 'top',
+      colorHex: assumedHeightCount > 0 ? '#92400E' : '#475569',
+    });
     pN.flush();
   }
 
@@ -1582,6 +1650,8 @@ function buildModelInfoText(
   input: PhysicalModelZipInput,
   sliceFiles: readonly string[],
   pavingFiles: readonly string[],
+  sliceSheetCount: number,
+  pavingSheetCount: number,
   workspaceWidthMm: number,
   workspaceHeightMm: number,
   warnings: readonly string[],
@@ -1589,25 +1659,30 @@ function buildModelInfoText(
   const { buildings, terrainSlices, terrainMesh, pavingCutout, frame, cfg, meta } = input;
   const propCount = buildings.filter((b) => b.kind === 'proposal').length;
   const surrCount = buildings.filter((b) => b.kind === 'surrounding').length;
+  const assumedCount = buildings.filter(isBuildingAssumedHeight).length;
+  const terrainSpanM = Math.max(0, terrainMesh.maxZ - terrainMesh.minZ);
+  const terrainModeSv =
+    terrainMesh.mode === 'smooth' ? 'Slät 3D-terräng' : 'Stegad skivterräng';
 
   const lines = [
     '========================================================================',
-    'FYSISK MODELL — EXPORTPAKET (PLANKAN)',
+    'FYSISK MODELL — EXPORTPAKET (Plankan)',
     '========================================================================',
     `Plannamn:         ${meta?.plannamn ?? 'Detaljplan'}`,
     `Kommun:           ${meta?.kommunnamn ?? '-'}`,
     `Koordinatsystem:  ${meta?.crs_plan ?? '-'} / ${meta?.crs_hojd ?? 'RH 2000'}`,
     `Skala:            1:${cfg.scaleDenominator} (1 m = ${frame.mmPerM.toFixed(3)} mm)`,
-    `Modellutsnitt:    ${frame.widthM.toFixed(1)} × ${frame.heightM.toFixed(1)} m (${frame.widthMm.toFixed(1)} × ${frame.heightMm.toFixed(1)} mm)`,
+    `Modellmått:       ${frame.widthMm.toFixed(1)} × ${frame.heightMm.toFixed(1)} mm (${frame.widthM.toFixed(1)} × ${frame.heightM.toFixed(1)} m)`,
     `Arbetsyta (skär): ${workspaceWidthMm.toFixed(0)} × ${workspaceHeightMm.toFixed(0)} mm`,
     `Rotation:         ${frame.rotationDeg.toFixed(1)}°`,
     `Ekvidistans:      ${cfg.contourStepM} m -> skivtjocklek ${frame.sliceThicknessMm.toFixed(2)} mm`,
-    `Terrängspann:     ${terrainMesh.minZ.toFixed(2)} .. ${terrainMesh.maxZ.toFixed(2)} m (bas ${terrainMesh.baseZ.toFixed(2)} m, läge: ${terrainMesh.mode})`,
-    `Frigolitskivor:   ${terrainSlices.length} nivåer`,
+    `Terrängspann:     ${terrainMesh.minZ.toFixed(2)}–${terrainMesh.maxZ.toFixed(2)} m (spänn ${terrainSpanM.toFixed(2)} m, bas ${terrainMesh.baseZ.toFixed(2)} m, läge: ${terrainModeSv})`,
+    `Frigolitskivor:   ${terrainSlices.length} skivor/nivåer (${sliceSheetCount} skärark)`,
     `Sockeldjup:       ${cfg.sockelDepthM.toFixed(1)} m`,
-    `STL-utläggning:   ${cfg.stlLayoutMode === 'flat_grid' ? 'Plattlagt på Z=0 med 4 mm mellanrum (utan stödmaterial)' : 'Verklig terränghöjd (terrain_coords)'}`,
-    `Byggnader:        ${propCount} förslag (P1..P${propCount}), ${surrCount} omgivande (B1..B${surrCount})`,
-    `Papp-utskärning:  ${pavingCutout.cutPolygonsMm.length} väg-/torgytor, ${pavingCutout.curbLinesMm.length} kantstenar, ${pavingCutout.detailLinesMm.length} detaljer`,
+    `STL-utläggning:   ${cfg.stlLayoutMode === 'flat_grid' ? 'Plattlagd på Z=0 med 4 mm mellanrum (utan stödmaterial)' : 'Verklig terränghöjd'}`,
+    `Byggnader:        ${propCount} förslag (P1–P${propCount}), ${surrCount} omgivande (B1–B${surrCount})`,
+    `Antagen höjd:     ${assumedCount} st (saknar höjduppgift i grundkarta, markerade med *)`,
+    `Papp-utskärning:  ${pavingCutout.cutPolygonsMm.length} väg-/torgytor, ${pavingCutout.curbLinesMm.length} kantstenar, ${pavingCutout.detailLinesMm.length} detaljer (${pavingSheetCount} skärark)`,
     '',
     'INNEHÅLL I PAKETET:',
     '- hus_forslag.stl               3D-utskrift föreslagna byggnader (mm, binär STL)',
@@ -1616,13 +1691,13 @@ function buildModelInfoText(
     ...sliceFiles.map(
       (f) => `- ${f.padEnd(28, ' ')}  Laserskärning frigolitskivor ($INSUNITS=4 mm: CUT, SCORE_NEXT, SCORE_HUS, LABEL)`,
     ),
-    '- mark_3d_terrang.stl           Vattentät 3D-terrängmesh för 3D-utskrift/CNC (mm)',
+    '- mark_3d_terrang.stl           Vattentät 3D-terrängmesh för 3D-utskrift/CNC (mm, botten Z=0)',
     ...pavingFiles.map(
       (f) => `- ${f.padEnd(28, ' ')}  Laserskärning/fräsning papp ($INSUNITS=4 mm: CUT, MILL_KANTSTEN, MILL_DETALJ, REF)`,
     ),
     '- vag_hordgjort_papp_1_1.pdf    1:1 mm skärmall för utskrift (100 % skala)',
-    '- hus_monteringskarta.pdf       Numrerad översiktskarta P1..Pn / B1..Bn + tabell',
-    '- 00_modellinfo.txt             Denna sammanfattning',
+    '- hus_monteringskarta.pdf       Numrerad översiktskarta P1–Pn / B1–Bn (* = antagen höjd) + tabell',
+    '- 00_modellinfo.txt             Denna sammanfattning (UTF-8)',
     ...(warnings.length > 0 ? ['', 'VARNINGAR:', ...warnings.map((w) => `- ${w}`)] : []),
     '',
     'FYSISK MODELL — EJ JURIDISKT BINDANDE',
@@ -1660,9 +1735,23 @@ export async function exportPhysicalModelZip(input: PhysicalModelZipInput): Prom
   ]);
 
   const ws = resolveModelWorkspace(workspace);
+  const assumedCount = buildings.filter(isBuildingAssumedHeight).length;
+  const derivedWarnings: string[] = [];
+  if (assumedCount > 0) {
+    derivedWarnings.push(
+      `${assumedCount} omgivande byggnad(er) saknar höjduppgift i grundkartan och använder antagen höjd (markerade med * i hus_monteringskarta.pdf).`,
+    );
+  }
+  if (terrainSlices.length === 0 && cfg.terrainMode === 'stepped') {
+    derivedWarnings.push(
+      'Inga frigolitskivor genererades (saknar terrängdata eller överskred maxgränsen för skivor).',
+    );
+  }
   const warnings = Array.from(
     new Set(
-      [slicesDxf.warning, pavingDxf.warning].filter((w): w is string => Boolean(w)),
+      [...(input.warnings ?? []), slicesDxf.warning, pavingDxf.warning, ...derivedWarnings].filter(
+        (w): w is string => Boolean(w && w.trim().length > 0),
+      ),
     ),
   );
   const sliceFileNames = [
@@ -1678,6 +1767,8 @@ export async function exportPhysicalModelZip(input: PhysicalModelZipInput): Prom
     input,
     sliceFileNames,
     pavingFileNames,
+    slicesDxf.sheets.length,
+    pavingDxf.sheets.length,
     ws.widthMm,
     ws.heightMm,
     warnings,

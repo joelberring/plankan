@@ -24,12 +24,20 @@ const MAX_LOCAL_SPAN_FOR_CLIPPER = 5_000_000; // keeps scaled coords well below 
 
 export type BBox2D = readonly [number, number, number, number];
 
+export type ExistingBuildingHeightSource =
+  | 'override'
+  | 'geometry_3d'
+  | 'attribute'
+  | 'floors'
+  | 'default';
+
 export interface ExistingBuildingSpec {
   readonly id: string;
   readonly label: string;
   readonly polygons: readonly PcPolygon[];
   readonly heightM: number;
   readonly isDefaultHeight: boolean;
+  readonly heightSource: ExistingBuildingHeightSource;
   readonly demolished: boolean;
 }
 
@@ -617,15 +625,151 @@ function resolveBuildingLabel(feat: EngineFeature, id: string, index: number): s
   return `Befintlig byggnad ${index + 1} (${id.slice(0, 8)})`;
 }
 
-function parseFeatureHeightM(feat: EngineFeature): number | null {
-  const p = feat.properties;
-  for (const key of ['hojd_m', 'height_m', 'height', 'hojd', 'byggnadshojd', 'max_height_m', 'extrusion_m']) {
-    const val = p[key];
-    if (val !== null && val !== undefined) {
-      const num = Number(val);
-      if (Number.isFinite(num) && num > 0) return num;
+function parsePositiveScalar(val: unknown): number | null {
+  if (typeof val === 'number') {
+    return Number.isFinite(val) && val > 0 ? val : null;
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim().replace(',', '.');
+    if (!trimmed) return null;
+    const match = trimmed.match(/^([+]?\d+(?:\.\d+)?)\s*(?:m|meter|vaningar|våningar|van|vån|floors?)?$/i);
+    if (!match) return null;
+    const num = Number(match[1]);
+    return Number.isFinite(num) && num > 0 ? num : null;
+  }
+  return null;
+}
+
+function collectZValuesFromCoords(
+  coords: readonly (readonly number[])[],
+  acc: { minZ: number; maxZ: number; count: number },
+): void {
+  for (const pt of coords) {
+    if (pt && pt.length >= 3 && Number.isFinite(pt[2])) {
+      const z = pt[2];
+      if (z < acc.minZ) acc.minZ = z;
+      if (z > acc.maxZ) acc.maxZ = z;
+      acc.count += 1;
     }
   }
+}
+
+function traverseGeometryZ(
+  geom: EngineGeometry | null | undefined,
+  acc: { minZ: number; maxZ: number; count: number },
+): void {
+  if (!geom) return;
+  if (geom.type === 'Point') {
+    collectZValuesFromCoords([geom.coordinates], acc);
+  } else if (geom.type === 'MultiPoint' || geom.type === 'LineString') {
+    collectZValuesFromCoords(geom.coordinates, acc);
+  } else if (geom.type === 'MultiLineString' || geom.type === 'Polygon') {
+    for (const ring of geom.coordinates) {
+      collectZValuesFromCoords(ring, acc);
+    }
+  } else if (geom.type === 'MultiPolygon' || geom.type === 'MultiPolygonZ') {
+    for (const poly of geom.coordinates) {
+      for (const ring of poly) {
+        collectZValuesFromCoords(ring, acc);
+      }
+    }
+  } else if (geom.type === 'GeometryCollection') {
+    for (const sub of geom.geometries) {
+      traverseGeometryZ(sub, acc);
+    }
+  }
+}
+
+function extractGeometryZSpanM(geom: EngineGeometry | null | undefined): number | null {
+  const acc = { minZ: Infinity, maxZ: -Infinity, count: 0 };
+  traverseGeometryZ(geom, acc);
+  if (acc.count < 2 || !Number.isFinite(acc.minZ) || !Number.isFinite(acc.maxZ)) {
+    return null;
+  }
+  const span = acc.maxZ - acc.minZ;
+  return span >= 1.5 ? span : null;
+}
+
+const EXPLICIT_HEIGHT_KEYS = [
+  'hojd_m',
+  'height_m',
+  'height',
+  'hojd',
+  'höjd_m',
+  'höjd',
+  'byggnadshojd',
+  'byggnadshöjd',
+  'nockhojd',
+  'nockhöjd',
+  'nock',
+  'takfot',
+  'takfots_hojd',
+  'takfotshojd',
+  'takfotshöjd',
+  'max_height_m',
+  'extrusion_m',
+] as const;
+
+const FLOOR_COUNT_KEYS = [
+  'vaningar',
+  'antal_vaningar',
+  'våningar',
+  'antal_våningar',
+  'floors',
+  'floor_count',
+  'num_floors',
+  'stories',
+] as const;
+
+function lookupPropertyCaseInsensitive(
+  props: EngineFeature['properties'],
+  keys: readonly string[],
+): unknown {
+  for (const k of keys) {
+    if (props[k] !== undefined && props[k] !== null) return props[k];
+  }
+  const lowerMap = new Map<string, unknown>();
+  for (const [pk, pv] of Object.entries(props)) {
+    if (pv !== undefined && pv !== null) {
+      const lk = pk.toLowerCase();
+      if (!lowerMap.has(lk)) lowerMap.set(lk, pv);
+    }
+  }
+  for (const k of keys) {
+    const val = lowerMap.get(k.toLowerCase());
+    if (val !== undefined) return val;
+  }
+  return undefined;
+}
+
+function resolveFeatureHeight(
+  feat: EngineFeature,
+): { readonly heightM: number; readonly source: 'geometry_3d' | 'attribute' | 'floors' } | null {
+  // 1. 3D geometry vertex Z span (>= 1.5 m)
+  const zSpan = extractGeometryZSpanM(feat.geometry);
+  if (zSpan !== null) {
+    return { heightM: zSpan, source: 'geometry_3d' };
+  }
+
+  // 2. Explicit height attributes
+  const p = feat.properties;
+  for (const key of EXPLICIT_HEIGHT_KEYS) {
+    const raw = lookupPropertyCaseInsensitive(p, [key]);
+    const num = parsePositiveScalar(raw);
+    if (num !== null) {
+      return { heightM: num, source: 'attribute' };
+    }
+  }
+
+  // 3. Floor count attributes (* 3.0 m)
+  for (const key of FLOOR_COUNT_KEYS) {
+    const raw = lookupPropertyCaseInsensitive(p, [key]);
+    const floors = parsePositiveScalar(raw);
+    if (floors !== null && floors <= 200) {
+      return { heightM: floors * 3.0, source: 'floors' };
+    }
+  }
+
   return null;
 }
 
@@ -648,17 +792,21 @@ export function extractExistingBuildings(
     const polys = sanitizeGeometryPolygons2D(feat.geometry);
     if (polys.length === 0) continue;
     const id = resolveBuildingId(feat, i);
-    const attrH = parseFeatureHeightM(feat);
+    const resolved = resolveFeatureHeight(feat);
     const overrideH = heightById[id];
     const hasOverride =
       overrideH !== undefined && Number.isFinite(overrideH) && overrideH > 0;
-    const heightM = hasOverride ? overrideH : (attrH ?? defaultH);
+    const heightM = hasOverride ? overrideH : (resolved ? resolved.heightM : defaultH);
+    const heightSource: ExistingBuildingHeightSource = hasOverride
+      ? 'override'
+      : (resolved ? resolved.source : 'default');
     out.push({
       id,
       label: resolveBuildingLabel(feat, id, i),
       polygons: polys,
       heightM,
-      isDefaultHeight: !hasOverride && attrH === null,
+      isDefaultHeight: heightSource === 'default',
+      heightSource,
       demolished: demolishedSet.has(id),
     });
   }

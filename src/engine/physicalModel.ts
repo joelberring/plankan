@@ -31,6 +31,7 @@ import {
   DEFAULT_EXISTING_BUILDING_HEIGHT_M,
   extractExistingBuildings,
   sanitizePolygon2D,
+  type ExistingBuildingHeightSource,
   type ExistingBuildingSpec,
   type ShadowOverrides,
 } from './shadows';
@@ -115,6 +116,9 @@ export interface PhysicalModelBuildingMesh {
   readonly eavesZ: number;
   readonly ridgeZ: number;
   readonly heightM: number;
+  readonly isDefaultHeight?: boolean;
+  readonly isAssumedHeight?: boolean;
+  readonly heightSource?: ExistingBuildingHeightSource;
   readonly roofForm: SurroundingRoofForm;
   readonly roofPitchDeg: number;
   readonly ridgeMode: RidgeMode;
@@ -130,6 +134,9 @@ export interface SurroundingBuildingSummary {
   readonly label: string;
   readonly defaultHeightM: number;
   readonly heightM: number;
+  readonly isDefaultHeight: boolean;
+  readonly isAssumedHeight: boolean;
+  readonly heightSource: ExistingBuildingHeightSource;
   readonly roofForm: SurroundingRoofForm;
   readonly roofPitchDeg: number;
   readonly ridgeMode: RidgeMode;
@@ -1753,10 +1760,14 @@ export function listSurroundingBuildingSummaries(
     const roofPitchDeg = roofForm === 'platt' ? 0 : Math.max(0, Math.min(45, rawPitch));
     const ridgeMode: RidgeMode = ov?.ridgeMode ?? 'auto';
     const ridgeAngleDeg = ov?.ridgeAngleDeg ?? 0;
+    const hasModelOverride =
+      ov?.heightM !== undefined && Number.isFinite(ov.heightM) && ov.heightM > 0;
     const heightM = Math.max(
       0.5,
-      ov?.heightM ?? spec.heightM ?? DEFAULT_EXISTING_BUILDING_HEIGHT_M,
+      hasModelOverride ? (ov?.heightM ?? spec.heightM) : (spec.heightM ?? DEFAULT_EXISTING_BUILDING_HEIGHT_M),
     );
+    const isDefaultHeight = hasModelOverride ? false : spec.isDefaultHeight;
+    const heightSource: ExistingBuildingHeightSource = hasModelOverride ? 'override' : spec.heightSource;
 
     let inFrame = false;
     for (const poly of spec.polygons) {
@@ -1771,6 +1782,9 @@ export function listSurroundingBuildingSummaries(
       label: `B${i + 1}`,
       defaultHeightM: spec.heightM,
       heightM,
+      isDefaultHeight,
+      isAssumedHeight: isDefaultHeight,
+      heightSource,
       roofForm,
       roofPitchDeg,
       ridgeMode,
@@ -1908,11 +1922,11 @@ export function buildPhysicalModelBuildings(
           : envTopZ;
 
       const baseZ = Math.min(envBaseZ, stats.minZ - sockelDepthM);
-      const ridgeZ = Math.max(stats.maxZ + 0.3, ridgeZRaw);
+      const ridgeZ = Math.max(baseZ + 0.5, ridgeZRaw);
       const eavesZ =
         roofForm === 'platt' || roofPitchDeg <= 0
           ? ridgeZ
-          : Math.min(ridgeZ, Math.max(stats.maxZ + 0.3, envTopZ));
+          : Math.max(baseZ + 0.5, Math.min(ridgeZ, envTopZ));
 
       const heightM = Math.max(0.5, ridgeZ - stats.meanZ);
       const wasClipped = clippedPolys.length > 1 || Math.abs(polygonArea2D(pcLocal) - polygonArea2D(grp.footprintWorld)) > 0.5;
@@ -1972,6 +1986,9 @@ export function buildPhysicalModelBuildings(
         eavesZ: roundTo(eavesZ, 3),
         ridgeZ: roundTo(ridgeZ, 3),
         heightM: roundTo(heightM, 3),
+        isDefaultHeight: false,
+        isAssumedHeight: false,
+        heightSource: 'attribute',
         roofForm,
         roofPitchDeg: roundTo(roofPitchDeg, 2),
         ridgeMode: 'auto',
@@ -2004,12 +2021,14 @@ export function buildPhysicalModelBuildings(
     const roofPitchDeg = roofForm === 'platt' ? 0 : Math.max(0, Math.min(45, rawPitch));
     const ridgeMode: RidgeMode = ov?.ridgeMode ?? 'auto';
     const ridgeAngleDeg = Number.isFinite(ov?.ridgeAngleDeg) ? (ov?.ridgeAngleDeg ?? 0) : 0;
+    const hasModelOverride =
+      ov?.heightM !== undefined && Number.isFinite(ov.heightM) && ov.heightM > 0;
     const heightM = Math.max(
       0.5,
-      ov?.heightM !== undefined && Number.isFinite(ov.heightM) && ov.heightM > 0
-        ? ov.heightM
-        : spec.heightM,
+      hasModelOverride ? (ov?.heightM ?? spec.heightM) : spec.heightM,
     );
+    const isDefaultHeight = hasModelOverride ? false : spec.isDefaultHeight;
+    const heightSource: ExistingBuildingHeightSource = hasModelOverride ? 'override' : spec.heightSource;
 
     const clippedPieces: PcPolygon[] = [];
     for (const polyWorld of spec.polygons) {
@@ -2029,9 +2048,10 @@ export function buildPhysicalModelBuildings(
       const meshId = clippedPieces.length === 1 ? spec.id : `${spec.id}#${pIdx + 1}`;
       const stats = sampleFootprintTerrainStats(pcLocal, terrainGrid, fallbackZ);
 
-      // Anchor plinth firmly below lowest terrain point under the footprint so no corner floats
+      // Anchor flat bottom firmly below lowest terrain point under the footprint,
+      // and measure building height cleanly from mean ground level without slope inflation.
       const baseZ = stats.minZ - sockelDepthM;
-      const eavesZ = Math.max(stats.maxZ + 0.3, stats.meanZ + heightM);
+      const eavesZ = stats.meanZ + heightM;
       const ridgeFrame = resolveRidgeFrame(pcLocal, ridgeMode, ridgeAngleDeg);
 
       let rise = 0;
@@ -2070,6 +2090,9 @@ export function buildPhysicalModelBuildings(
         eavesZ: roundTo(eavesZ, 3),
         ridgeZ: roundTo(ridgeZ, 3),
         heightM: roundTo(heightM, 3),
+        isDefaultHeight,
+        isAssumedHeight: isDefaultHeight,
+        heightSource,
         roofForm,
         roofPitchDeg: roundTo(roofPitchDeg, 2),
         ridgeMode,

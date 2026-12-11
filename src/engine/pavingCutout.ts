@@ -16,12 +16,13 @@ import {
   clipPolygonToModelFrame,
   clipPolylineToModelFrame,
   localMToSheetMm,
+  worldToModelLocal2D,
   type ModelFrame,
   type PhysicalModelBuildingMesh,
   type PhysicalModelConfig,
 } from './physicalModel';
 import { sanitizePolygon2D } from './shadows';
-import { nodeSegments, polygonizeGraph, type PlanarSegment } from './topology';
+import { ensureClosedRing, nodeSegments, polygonizeGraph, type PlanarSegment } from './topology';
 import type {
   Coord2D,
   EngineFeature,
@@ -77,18 +78,39 @@ function getFeatureLayerName(feat: EngineFeature): string {
   return String(raw).trim();
 }
 
+function isRoadLikeLayer(norm: string): boolean {
+  return (
+    /(?:vagutbredning|vagavgransning|vagkant|korbana|gangbana|cykelbana|gangvag|cykelvag|trottoar|refug|parkering|infart|hardgjord|asfalt|belaggning|plattor|paving|road|street|sidewalk|(?:^|[^a-z])(?:gata|torg|plaza)(?:$|[^a-z]))/.test(
+      norm,
+    ) && !/gatunamn|vagmitt|vaghinder|vagtrumma/.test(norm)
+  );
+}
+
+function isCurbLikeLayer(norm: string): boolean {
+  return /kantsten|kantstod|curb|kerb|kantlinje/.test(norm);
+}
+
 export function classifyCardboardSourceLayer(layerName: string): CardboardLayerCategory {
   const norm = normalizeLayerName(layerName);
   if (!norm || norm === '0') return 'ignore';
 
   if (
-    /kantsten|kantstod|curb|kerb|stodmur|kantlinje/.test(norm)
+    /hojdkurva|indexkurva|stodkurva|hjalpkurva|contour|\bkurva\b|byggnad|bostadsbyggnad|utbyggnad|hus|fasad|tak|etikett|rubrik|koordinat|ritram|\bram\b/.test(
+      norm,
+    )
   ) {
+    return 'ignore';
+  }
+
+  // Default-enabled ONLY: kantsten/curb, vagkant, gangbana/trottoar, torg/plaza.
+  // Everything else (fastighet, kvarter, stodmur, gangstrak, vagavgransning, vagutbredning, etc.)
+  // defaults to 'ignore' and can be manually enabled by the user.
+  if (/kantsten|kantstod|curb|kerb/.test(norm)) {
     return 'mill_curb';
   }
 
   if (
-    /hojdkurva|indexkurva|stodkurva|hjalpkurva|contour|\bkurva\b|byggnad|bostadsbyggnad|utbyggnad|hus|fasad|tak|etikett|rubrik|koordinat|ritram|\bram\b/.test(
+    /fastighetsgrans|kvartersgrans|fastighet|granslinje|stodmur|\bmur\b|gangstrak|cykelstrak|staket|\btrad\b|parkering|vagavgransning|vagutbredning|vagmitt|gatunamn|vaghinder|vagtrumma/.test(
       norm,
     ) ||
     /\s-\s*(glh|th)[a-z0-9]*$/.test(norm)
@@ -96,21 +118,8 @@ export function classifyCardboardSourceLayer(layerName: string): CardboardLayerC
     return 'ignore';
   }
 
-  if (
-    /vagutbredning|vagavgransning|vagkant|korbana|\bgata\b|\btorg\b|gangbana|cykelbana|gangvag|cykelvag|trottoar|refug|parkering|infart|hardgjord|asfalt|belaggning|plattor|paving|road|street|sidewalk/.test(
-      norm,
-    ) &&
-    !/gatunamn|vagmitt|vaghinder|vagtrumma/.test(norm)
-  ) {
+  if (/(?:vagkant|gangbana|trottoar|(?:^|[^a-z])(?:torg|plaza)(?:$|[^a-z]))/.test(norm)) {
     return 'cut_road';
-  }
-
-  if (
-    /vagmitt|gangstrak|cykelstrak|overgangsstalle|markering|trappa|\bmur\b|staket|plank|trad|park|gronyta|lekplats|fastighet|granslinje|kvarter|detalj|sten/.test(
-      norm,
-    )
-  ) {
-    return 'mill_detail';
   }
 
   return 'ignore';
@@ -236,7 +245,7 @@ function isPropertyBoundaryFeature(feat: EngineFeature): boolean {
 
 function isCenterlineLayer(layerName: string): boolean {
   const norm = normalizeLayerName(layerName);
-  return /vagmitt|gangstrak|cykelstrak/.test(norm);
+  return /vagmitt/.test(norm);
 }
 
 function roadHalfWidthForLayer(layerName: string): number {
@@ -318,11 +327,143 @@ function pointToLineDistSq(px: number, py: number, line: readonly Coord2D[]): nu
   return best;
 }
 
+export interface PolylineChainingResult {
+  readonly closedPolygons: PcPolygon[];
+  readonly openChains: Coord2D[][];
+}
+
+function dedupPolylinePts(pts: readonly Coord2D[], minStep = 1e-6): Coord2D[] {
+  const out: Coord2D[] = [];
+  for (const pt of pts) {
+    if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+    const prev = out[out.length - 1];
+    if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) > minStep) {
+      out.push([pt[0], pt[1]]);
+    }
+  }
+  return out;
+}
+
+function tryCloseLoop(pts: readonly Coord2D[], snapTolM: number): PcPolygon | null {
+  if (pts.length < 3) return null;
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  const gap = Math.hypot(last[0] - first[0], last[1] - first[1]);
+  if (gap > snapTolM) return null;
+
+  const snapped = pts.map(([x, y]): Coord2D => [x, y]);
+  if (gap > 1e-9 && snapped.length >= 4) {
+    snapped[snapped.length - 1] = [first[0], first[1]];
+  }
+  const closed = ensureClosedRing(snapped);
+  if (closed.length < 4) return null;
+  const pc = sanitizePolygon2D([closed]);
+  if (!pc || polygonArea2D(pc) < 0.1) return null;
+  return pc;
+}
+
+export function chainAndSnapOpenPolylines(
+  lines: readonly (readonly Coord2D[])[],
+  snapTolM = 0.25,
+): PolylineChainingResult {
+  const tol = Math.max(1e-4, snapTolM);
+  const closedPolygons: PcPolygon[] = [];
+  const chains: Coord2D[][] = [];
+
+  for (const raw of lines) {
+    const clean = dedupPolylinePts(raw);
+    if (clean.length < 2) continue;
+    const selfClosed = tryCloseLoop(clean, tol);
+    if (selfClosed) {
+      closedPolygons.push(selfClosed);
+    } else {
+      chains.push(clean);
+    }
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 0; i < chains.length; i++) {
+      const a = chains[i];
+      if (a.length < 2) continue;
+      const aHead = a[0];
+      const aTail = a[a.length - 1];
+
+      let bestJ = -1;
+      let bestMode: 0 | 1 | 2 | 3 = 0;
+      let bestDist = tol;
+
+      for (let j = i + 1; j < chains.length; j++) {
+        const b = chains[j];
+        if (b.length < 2) continue;
+        const bHead = b[0];
+        const bTail = b[b.length - 1];
+
+        const d0 = Math.hypot(aTail[0] - bHead[0], aTail[1] - bHead[1]);
+        if (d0 <= bestDist) {
+          bestDist = d0;
+          bestJ = j;
+          bestMode = 0;
+        }
+        const d1 = Math.hypot(aTail[0] - bTail[0], aTail[1] - bTail[1]);
+        if (d1 <= bestDist) {
+          bestDist = d1;
+          bestJ = j;
+          bestMode = 1;
+        }
+        const d2 = Math.hypot(aHead[0] - bTail[0], aHead[1] - bTail[1]);
+        if (d2 <= bestDist) {
+          bestDist = d2;
+          bestJ = j;
+          bestMode = 2;
+        }
+        const d3 = Math.hypot(aHead[0] - bHead[0], aHead[1] - bHead[1]);
+        if (d3 <= bestDist) {
+          bestDist = d3;
+          bestJ = j;
+          bestMode = 3;
+        }
+      }
+
+      if (bestJ >= 0) {
+        const b = chains[bestJ];
+        let merged: Coord2D[];
+        if (bestMode === 0) {
+          merged = [...a, ...b.slice(1)];
+        } else if (bestMode === 1) {
+          const rev = [...b].reverse();
+          merged = [...a, ...rev.slice(1)];
+        } else if (bestMode === 2) {
+          merged = [...b, ...a.slice(1)];
+        } else {
+          const rev = [...b].reverse();
+          merged = [...rev, ...a.slice(1)];
+        }
+        chains.splice(bestJ, 1);
+        const deduped = dedupPolylinePts(merged);
+        const loop = tryCloseLoop(deduped, tol);
+        if (loop) {
+          closedPolygons.push(loop);
+          chains.splice(i, 1);
+        } else {
+          chains[i] = deduped;
+        }
+        changed = true;
+        break;
+      }
+    }
+  }
+
+  return { closedPolygons, openChains: chains };
+}
+
 function polygonizeOpenRoadEdgesLocal(
   roadEdgeLinesLocal: readonly Coord2D[][],
   centerlinesLocal: readonly Coord2D[][],
   buildingPointsLocal: readonly Coord2D[],
   frame: ModelFrame,
+  snapTolM = 0.25,
 ): { readonly polygons: PcPolygon[]; readonly usedLineIndices: Set<number> } {
   if (roadEdgeLinesLocal.length === 0) {
     return { polygons: [], usedLineIndices: new Set() };
@@ -370,7 +511,7 @@ function polygonizeOpenRoadEdgesLocal(
     });
   }
 
-  const graph = nodeSegments(segs, 0.2);
+  const graph = nodeSegments(segs, snapTolM);
   const faces = polygonizeGraph(graph);
   const polygons: PcPolygon[] = [];
   const usedLineIndices = new Set<number>();
@@ -461,11 +602,14 @@ export function buildPavingCardboardCutout(
   }
 
   // 2. Collect Grundkarta polygons, road-edge lines, centerlines, curb lines, detail lines
+  const roadEdgeRawLocalByLayer = new Map<string, Coord2D[][]>();
   const roadEdgeLinesLocal: Array<{ pts: Coord2D[]; layer: string }> = [];
   const centerlinesLocal: Array<{ pts: Coord2D[]; layer: string }> = [];
   const curbLinesMm: LineString2D[] = [];
   const detailLinesMm: LineString2D[] = [];
   const addedDetailKeys = new Set<string>();
+  const [fMinX, fMinY, fMaxX, fMaxY] = frame.localBoundsM;
+  const nearFramePadM = 50;
 
   const pushClippedLinesTo = (
     worldLines: readonly (readonly Coord2D[])[],
@@ -490,10 +634,12 @@ export function buildPavingCardboardCutout(
 
   for (const feat of flatGk) {
     const layer = getFeatureLayerName(feat);
+    const norm = normalizeLayerName(layer);
     const cat = classifyCardboardSourceLayer(layer);
     const override = layer ? cfg.engraveLayers[layer] : undefined;
+    const isEnabled = override === true || (override === undefined && cat !== 'ignore');
 
-    if (cat === 'cut_road' && override !== false) {
+    if (isEnabled && (cat === 'cut_road' || isRoadLikeLayer(norm))) {
       for (const worldPoly of extractPolygons2D(feat.geometry)) {
         for (const clipped of clipPolygonToModelFrame(worldPoly, frame, 'world')) {
           const clean = sanitizePolygon2D(clipped);
@@ -502,16 +648,34 @@ export function buildPavingCardboardCutout(
       }
       if (!geomHasPolygons(feat.geometry)) {
         for (const wl of extractLinesFromGeometry(feat.geometry)) {
-          for (const clipped of clipPolylineToModelFrame(wl, frame, 'world')) {
-            if (clipped.length >= 2) {
-              roadEdgeLinesLocal.push({ pts: clipped, layer });
-            }
+          const localLine = wl.map(([e, n]): Coord2D => worldToModelLocal2D(e, n, frame));
+          if (localLine.length < 2) continue;
+          let lMinX = Infinity;
+          let lMinY = Infinity;
+          let lMaxX = -Infinity;
+          let lMaxY = -Infinity;
+          for (const [lx, ly] of localLine) {
+            if (lx < lMinX) lMinX = lx;
+            if (lx > lMaxX) lMaxX = lx;
+            if (ly < lMinY) lMinY = ly;
+            if (ly > lMaxY) lMaxY = ly;
           }
+          if (
+            lMaxX < fMinX - nearFramePadM ||
+            lMinX > fMaxX + nearFramePadM ||
+            lMaxY < fMinY - nearFramePadM ||
+            lMinY > fMaxY + nearFramePadM
+          ) {
+            continue;
+          }
+          const bucket = roadEdgeRawLocalByLayer.get(layer) ?? [];
+          bucket.push(localLine);
+          roadEdgeRawLocalByLayer.set(layer, bucket);
         }
       }
     }
 
-    if (isCenterlineLayer(layer) || normalizeLayerName(layer).includes('vagmitt')) {
+    if (isCenterlineLayer(layer) && override !== false) {
       for (const wl of extractLinesFromGeometry(feat.geometry)) {
         for (const clipped of clipPolylineToModelFrame(wl, frame, 'world')) {
           if (clipped.length >= 2) {
@@ -521,14 +685,15 @@ export function buildPavingCardboardCutout(
       }
     }
 
-    if (cat === 'mill_curb' && override !== false) {
+    if (isEnabled && (cat === 'mill_curb' || (!isRoadLikeLayer(norm) && isCurbLikeLayer(norm)))) {
       pushClippedLinesTo(extractLinesFromGeometry(feat.geometry), curbLinesMm);
     }
 
-    const wantDetail =
-      override === true ||
-      (override === undefined && cat === 'mill_detail');
-    if (wantDetail) {
+    if (
+      isEnabled &&
+      !(cat === 'cut_road' || isRoadLikeLayer(norm)) &&
+      !(cat === 'mill_curb' || isCurbLikeLayer(norm))
+    ) {
       pushClippedLinesTo(extractLinesFromGeometry(feat.geometry), detailLinesMm, addedDetailKeys);
     }
 
@@ -537,21 +702,49 @@ export function buildPavingCardboardCutout(
     }
   }
 
-  // 3. Smart polygonization / buffering for open road lines
-  if (roadEdgeLinesLocal.length > 0) {
-    const buildingPts: Coord2D[] = [];
-    for (const b of buildings) {
-      const pc = sanitizePolygon2D(b.footprintLocalM);
-      if (pc) {
-        const rep = representativePoint2D(pc);
-        buildingPts.push([rep[0], rep[1]]);
+  // 3. Chain & snap open boundary polylines into closed polygon loops before cutting/polygonizing
+  const buildingPts: Coord2D[] = [];
+  for (const b of buildings) {
+    const pc = sanitizePolygon2D(b.footprintLocalM);
+    if (pc) {
+      const rep = representativePoint2D(pc);
+      buildingPts.push([rep[0], rep[1]]);
+    }
+  }
+
+  const SNAP_TOL_M = 0.25;
+  for (const [layer, rawLines] of roadEdgeRawLocalByLayer.entries()) {
+    const norm = normalizeLayerName(layer);
+    const isPlazaOrWalkway = /torg|plaza|gangbana|trottoar/.test(norm);
+    const { closedPolygons, openChains } = chainAndSnapOpenPolylines(rawLines, SNAP_TOL_M);
+    for (const closedPoly of closedPolygons) {
+      const containsBuilding =
+        !isPlazaOrWalkway &&
+        buildingPts.some((bp) => pointInPolygon2D(bp[0], bp[1], closedPoly));
+      if (!containsBuilding) {
+        for (const clipped of clipPolygonToModelFrame(closedPoly, frame, 'local')) {
+          const clean = sanitizePolygon2D(clipped);
+          if (clean) roadPolysLocal.push(clean);
+        }
       }
     }
+    for (const chain of openChains) {
+      for (const clipped of clipPolylineToModelFrame(chain, frame, 'local')) {
+        if (clipped.length >= 2) {
+          roadEdgeLinesLocal.push({ pts: clipped, layer });
+        }
+      }
+    }
+  }
+
+  // 3b. Smart polygonization / buffering for remaining open road lines
+  if (roadEdgeLinesLocal.length > 0) {
     const { polygons: cyclePolys, usedLineIndices } = polygonizeOpenRoadEdgesLocal(
       roadEdgeLinesLocal.map((l) => l.pts),
       centerlinesLocal.map((c) => c.pts),
       buildingPts,
       frame,
+      SNAP_TOL_M,
     );
     roadPolysLocal.push(...cyclePolys);
 

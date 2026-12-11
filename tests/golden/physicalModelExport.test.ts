@@ -16,6 +16,7 @@ import {
   sampleTerrainZ,
 } from '../../src/engine/terrainSlices';
 import type { EngineFeature, PlanLayersMap, PlanMetadata, Polygon2D, Ring2D } from '../../src/engine/types';
+import { buildSyntheticPhysicalModelFixture } from '../fixtures/syntheticPhysicalModel';
 import {
   exportAssemblyKeyPdf,
   exportPavingCardboardDxf,
@@ -356,7 +357,12 @@ describe('physicalModelExport (Spår B del 2)', () => {
     const smoothStats = assertValidBinaryStl(smoothStl, { expectPositiveSignedVolume: true });
     expect(steppedStats.maxMm[0] - steppedStats.minMm[0]).toBeCloseTo(frame.widthMm, 1);
     expect(smoothStats.maxMm[0] - smoothStats.minMm[0]).toBeCloseTo(frame.widthMm, 1);
-    expect(smoothStats.minMm[2]).toBeCloseTo(smoothMesh.baseZ * frame.mmPerM, 2);
+    expect(steppedStats.minMm[0]).toBeCloseTo(0, 3);
+    expect(steppedStats.minMm[1]).toBeCloseTo(0, 3);
+    expect(steppedStats.minMm[2]).toBeCloseTo(0, 3);
+    expect(smoothStats.minMm[0]).toBeCloseTo(0, 3);
+    expect(smoothStats.minMm[1]).toBeCloseTo(0, 3);
+    expect(smoothStats.minMm[2]).toBeCloseTo(0, 3);
 
     for (const [label, stlBytes] of [
       ['stepped terrain', steppedStl],
@@ -645,5 +651,88 @@ describe('physicalModelExport (Spår B del 2)', () => {
     expect(emptySvg).toContain('<svg');
     const emptyAsmPdf = await exportAssemblyKeyPdf([], frame, cfg, null);
     expect(strFromU8(emptyAsmPdf.slice(0, 5))).toBe('%PDF-');
+  });
+
+  it('exports watertight STLs (B4), origin-shifted terrain STL (B5), closed road cutouts (B6), and UTF-8 Plankan/assumed-height package outputs for the synthetic fixture (B7, B11, B12)', async () => {
+    const fx = buildSyntheticPhysicalModelFixture({ contourStepM: 2 });
+    const frame = computeModelFrame(fx.planLayers, fx.cfg, fx.gkBuildings);
+    const grid = buildTerrainDemGrid(fx.planLayers, fx.gkContours, fx.gkPoints, frame, 4);
+    const buildings = buildPhysicalModelBuildings(fx.planLayers, fx.gkBuildings, grid, fx.cfg);
+    const slices = extractTerrainSlices(grid, fx.cfg, buildings);
+    const steppedMesh = buildTerrainMesh3d(grid, fx.cfg, 'stepped');
+    const smoothMesh = buildTerrainMesh3d(grid, fx.cfg, 'smooth');
+    const cutout = buildPavingCardboardCutout(
+      fx.planLayers,
+      fx.gkRoadAndPaving,
+      buildings,
+      frame,
+      fx.cfg,
+    );
+
+    // B4 & B5: Terrain STL (stepped & smooth) watertightness and (0, 0, 0) min corner
+    const steppedStl = exportTerrainMeshToBinaryStl(steppedMesh, fx.cfg);
+    const smoothStl = exportTerrainMeshToBinaryStl(smoothMesh, fx.cfg);
+    const steppedStats = assertValidBinaryStl(steppedStl, { expectPositiveSignedVolume: true });
+    const smoothStats = assertValidBinaryStl(smoothStl, { expectPositiveSignedVolume: true });
+    for (const stats of [steppedStats, smoothStats]) {
+      expect(stats.minMm[0]).toBeCloseTo(0, 3);
+      expect(stats.minMm[1]).toBeCloseTo(0, 3);
+      expect(stats.minMm[2]).toBeCloseTo(0, 3);
+    }
+
+    const zipBytes = await exportPhysicalModelZip({
+      buildings,
+      terrainSlices: slices,
+      terrainMesh: steppedMesh,
+      pavingCutout: cutout,
+      frame,
+      cfg: fx.cfg,
+      meta: fx.meta,
+      workspace: '900x600',
+    });
+    const unzipped = unzipSync(zipBytes);
+
+    for (const [label, bytes] of [
+      ['synthetic proposal STL', unzipped['hus_forslag.stl']],
+      ['synthetic surrounding STL', unzipped['hus_omgivning.stl']],
+      ['synthetic stepped terrain STL', unzipped['mark_3d_terrang.stl']],
+      ['synthetic smooth terrain STL', smoothStl],
+    ] as const) {
+      assertValidBinaryStl(bytes, { expectPositiveSignedVolume: true });
+      const wt = validateBinaryStlWatertight(bytes);
+      expect(wt.openEdges, `${label} openEdges`).toBe(0);
+      expect(wt.nonManifoldEdges, `${label} nonManifoldEdges`).toBe(0);
+      expect(wt.degenerateTriangles, `${label} degenerateTriangles`).toBe(0);
+      expect(wt.isWatertight, `${label} isWatertight`).toBe(true);
+    }
+
+    // B5 inside ZIP terrain STL
+    const zipTerrainStats = inspectBinaryStl(unzipped['mark_3d_terrang.stl']);
+    expect(zipTerrainStats.minMm[0]).toBeCloseTo(0, 3);
+    expect(zipTerrainStats.minMm[1]).toBeCloseTo(0, 3);
+    expect(zipTerrainStats.minMm[2]).toBeCloseTo(0, 3);
+
+    // B6: Closed Vägkant polygon in paving DXF/SVG
+    expect(cutout.cutPolygonsMm.length).toBeGreaterThanOrEqual(2);
+    expect(strFromU8(unzipped['vag_hordgjort_papp_ark_01.dxf'])).toContain('\nCUT\n');
+    expect(strFromU8(unzipped['vag_hordgjort_papp_ark_01.svg'])).toContain('id="CUT"');
+
+    // B7 & B11: Assembly key PDF & UTF-8 00_modellinfo.txt with "Plankan" + å, ä, ö (zero PLANVERKTYGET)
+    expect(buildings.some((b) => b.isDefaultHeight === true)).toBe(true);
+    const infoText = new TextDecoder('utf-8', { fatal: true }).decode(unzipped['00_modellinfo.txt']);
+    expect(infoText).toContain('Plankan');
+    expect(infoText).not.toMatch(/planverktyget/i);
+    expect(infoText).toMatch(/[åäöÅÄÖ]/);
+    expect(infoText).toContain('Antagen höjd:');
+    expect(infoText).toContain('markerade med *');
+    expect(infoText).toContain(CATALOG_ATTRIBUTION);
+
+    const asmPdfBytes = unzipped['hus_monteringskarta.pdf'];
+    expect(strFromU8(asmPdfBytes.slice(0, 5))).toBe('%PDF-');
+    const loadedAsm = await PDFDocument.load(asmPdfBytes);
+    expect(loadedAsm.getPageCount()).toBeGreaterThanOrEqual(1);
+    expect(loadedAsm.getSubject()).toContain(CATALOG_ATTRIBUTION);
+    expect(loadedAsm.getCreator()).toBe('Plankan');
+    expect(loadedAsm.getProducer() ?? '').not.toMatch(/planverktyget/i);
   });
 });
