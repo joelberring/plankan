@@ -42,8 +42,28 @@ export interface PhysicalObjExportResult {
   readonly materialCount: number;
 }
 
+export interface MeshWatertightReport {
+  readonly triangleCount: number;
+  readonly openEdges: number;
+  readonly nonManifoldEdges: number;
+  readonly windingMismatchEdges: number;
+  readonly degenerateTriangles: number;
+  readonly isWatertight: boolean;
+}
+
 const FLAT_GRID_GAP_MM = 4.0;
 const DEGENERATE_EPS = 1e-12;
+export const STL_QUANTIZE_MM_SCALE = 1e4;
+
+export function quantizeStlCoordMm(v: number): number {
+  if (!Number.isFinite(v)) return 0;
+  const q = Math.round(v * STL_QUANTIZE_MM_SCALE) / STL_QUANTIZE_MM_SCALE;
+  return Math.fround(Object.is(q, -0) ? 0 : q);
+}
+
+function quantizePointMm(p: Coord3D): Coord3D {
+  return [quantizeStlCoordMm(p[0]), quantizeStlCoordMm(p[1]), quantizeStlCoordMm(p[2])];
+}
 
 function resolveMmPerM(cfg: Pick<PhysicalModelConfig, 'scaleDenominator'>): number {
   const denom =
@@ -238,21 +258,21 @@ function translateAndScaleTriangle(
   scale: number,
   offsetMm: Coord3D,
 ): StlTriangle | null {
-  const a: Coord3D = [
+  const a = quantizePointMm([
     tri.a[0] * scale + offsetMm[0],
     tri.a[1] * scale + offsetMm[1],
     tri.a[2] * scale + offsetMm[2],
-  ];
-  const b: Coord3D = [
+  ]);
+  const b = quantizePointMm([
     tri.b[0] * scale + offsetMm[0],
     tri.b[1] * scale + offsetMm[1],
     tri.b[2] * scale + offsetMm[2],
-  ];
-  const c: Coord3D = [
+  ]);
+  const c = quantizePointMm([
     tri.c[0] * scale + offsetMm[0],
     tri.c[1] * scale + offsetMm[1],
     tri.c[2] * scale + offsetMm[2],
-  ];
+  ]);
   return makeTriangle(a, b, c);
 }
 
@@ -262,9 +282,18 @@ function translateAndScaleTriangle(
  */
 export function encodeBinaryStl(
   triangles: readonly StlTriangle[],
-  headerText = 'Planverktyget Binary STL (mm) - Boverket Planbestammelsekatalogen',
+  headerText = 'Plankan Binary STL (mm) - Boverket Planbestammelsekatalogen',
 ): Uint8Array {
-  const triCount = triangles.length;
+  const cleanTris: StlTriangle[] = [];
+  for (const raw of triangles) {
+    const qa = quantizePointMm(raw.a);
+    const qb = quantizePointMm(raw.b);
+    const qc = quantizePointMm(raw.c);
+    const checked = makeTriangle(qa, qb, qc);
+    if (checked) cleanTris.push(checked);
+  }
+
+  const triCount = cleanTris.length;
   const totalBytes = 84 + 50 * triCount;
   const buffer = new ArrayBuffer(totalBytes);
   const bytes = new Uint8Array(buffer);
@@ -282,7 +311,7 @@ export function encodeBinaryStl(
 
   let offset = 84;
   for (let i = 0; i < triCount; i++) {
-    const t = triangles[i];
+    const t = cleanTris[i];
     view.setFloat32(offset, t.normal[0], true);
     view.setFloat32(offset + 4, t.normal[1], true);
     view.setFloat32(offset + 8, t.normal[2], true);
@@ -304,6 +333,143 @@ export function encodeBinaryStl(
   }
 
   return bytes;
+}
+
+function analyzeTriangleSetWatertight(
+  triangles: Iterable<readonly [Coord3D, Coord3D, Coord3D]>,
+): MeshWatertightReport {
+  const directed = new Map<string, number>();
+  const undirected = new Set<string>();
+  let triangleCount = 0;
+  let degenerateTriangles = 0;
+
+  const fmtKey = (p: Coord3D): string => {
+    const x = Object.is(p[0], -0) ? 0 : p[0];
+    const y = Object.is(p[1], -0) ? 0 : p[1];
+    const z = Object.is(p[2], -0) ? 0 : p[2];
+    return `${x}|${y}|${z}`;
+  };
+
+  for (const [a, b, c] of triangles) {
+    triangleCount += 1;
+    const ka = fmtKey(a);
+    const kb = fmtKey(b);
+    const kc = fmtKey(c);
+    if (ka === kb || kb === kc || kc === ka || !norm3(cross3(sub3(b, a), sub3(c, a)))) {
+      degenerateTriangles += 1;
+    }
+    const edges: ReadonlyArray<readonly [string, string]> = [
+      [ka, kb],
+      [kb, kc],
+      [kc, ka],
+    ];
+    for (const [u, v] of edges) {
+      const dk = `${u}->${v}`;
+      directed.set(dk, (directed.get(dk) ?? 0) + 1);
+      undirected.add(u < v ? `${u}||${v}` : `${v}||${u}`);
+    }
+  }
+
+  let openEdges = 0;
+  let nonManifoldEdges = 0;
+  let windingMismatchEdges = 0;
+
+  for (const uk of undirected) {
+    const sep = uk.indexOf('||');
+    const u = uk.slice(0, sep);
+    const v = uk.slice(sep + 2);
+    const fwd = directed.get(`${u}->${v}`) ?? 0;
+    const rev = directed.get(`${v}->${u}`) ?? 0;
+    const total = fwd + rev;
+    if (total === 1) {
+      openEdges += 1;
+    } else if (total > 2) {
+      nonManifoldEdges += 1;
+    } else if (fwd !== 1 || rev !== 1) {
+      windingMismatchEdges += 1;
+      openEdges += 1;
+    }
+  }
+
+  return {
+    triangleCount,
+    openEdges,
+    nonManifoldEdges,
+    windingMismatchEdges,
+    degenerateTriangles,
+    isWatertight:
+      triangleCount > 0 &&
+      openEdges === 0 &&
+      nonManifoldEdges === 0 &&
+      degenerateTriangles === 0,
+  };
+}
+
+export function validateMeshWatertight(
+  mesh:
+    | TerrainMesh3D
+    | readonly StlTriangle[]
+    | { readonly positionsM: ArrayLike<number>; readonly triangleCount?: number },
+): MeshWatertightReport {
+  if (Array.isArray(mesh)) {
+    const tris: Array<readonly [Coord3D, Coord3D, Coord3D]> = (mesh as readonly StlTriangle[]).map(
+      (t) => [t.a, t.b, t.c],
+    );
+    return analyzeTriangleSetWatertight(tris);
+  }
+  const posMesh = mesh as { readonly positionsM: ArrayLike<number>; readonly triangleCount?: number };
+  const pos = posMesh.positionsM;
+  const maxTris =
+    posMesh.triangleCount !== undefined
+      ? Math.min(posMesh.triangleCount, Math.floor(pos.length / 9))
+      : Math.floor(pos.length / 9);
+  const tris: Array<readonly [Coord3D, Coord3D, Coord3D]> = [];
+  for (let i = 0; i < maxTris; i++) {
+    const b = i * 9;
+    tris.push([
+      [pos[b], pos[b + 1], pos[b + 2]],
+      [pos[b + 3], pos[b + 4], pos[b + 5]],
+      [pos[b + 6], pos[b + 7], pos[b + 8]],
+    ]);
+  }
+  return analyzeTriangleSetWatertight(tris);
+}
+
+export function validateBinaryStlWatertight(stlBytes: Uint8Array): MeshWatertightReport {
+  if (stlBytes.byteLength < 84) {
+    return {
+      triangleCount: 0,
+      openEdges: 0,
+      nonManifoldEdges: 0,
+      windingMismatchEdges: 0,
+      degenerateTriangles: 0,
+      isWatertight: false,
+    };
+  }
+  const view = new DataView(stlBytes.buffer, stlBytes.byteOffset, stlBytes.byteLength);
+  const triangleCount = view.getUint32(80, true);
+  const maxReadable = Math.min(triangleCount, Math.floor((stlBytes.byteLength - 84) / 50));
+  const tris: Array<readonly [Coord3D, Coord3D, Coord3D]> = [];
+  for (let i = 0; i < maxReadable; i++) {
+    const base = 84 + i * 50;
+    const a: Coord3D = [
+      view.getFloat32(base + 12, true),
+      view.getFloat32(base + 16, true),
+      view.getFloat32(base + 20, true),
+    ];
+    const b: Coord3D = [
+      view.getFloat32(base + 24, true),
+      view.getFloat32(base + 28, true),
+      view.getFloat32(base + 32, true),
+    ];
+    const c: Coord3D = [
+      view.getFloat32(base + 36, true),
+      view.getFloat32(base + 40, true),
+      view.getFloat32(base + 44, true),
+    ];
+    tris.push([a, b, c]);
+  }
+  return analyzeTriangleSetWatertight(tris);
 }
 
 export function inspectBinaryStl(stlBytes: Uint8Array): StlStats {
@@ -438,12 +604,14 @@ function prepareBuildingTriangles(
     const dy = cursorY - item.minMm[1];
     const dz = -item.minMm[2];
 
-    const shiftedTris: StlTriangle[] = item.trisMm.map((t) => ({
-      normal: t.normal,
-      a: [t.a[0] + dx, t.a[1] + dy, t.a[2] + dz],
-      b: [t.b[0] + dx, t.b[1] + dy, t.b[2] + dz],
-      c: [t.c[0] + dx, t.c[1] + dy, t.c[2] + dz],
-    }));
+    const shiftedTris: StlTriangle[] = [];
+    for (const t of item.trisMm) {
+      const qa = quantizePointMm([t.a[0] + dx, t.a[1] + dy, t.a[2] + dz]);
+      const qb = quantizePointMm([t.b[0] + dx, t.b[1] + dy, t.b[2] + dz]);
+      const qc = quantizePointMm([t.c[0] + dx, t.c[1] + dy, t.c[2] + dz]);
+      const st = makeTriangle(qa, qb, qc);
+      if (st) shiftedTris.push(st);
+    }
 
     placed.push({ building: item.building, trisMm: shiftedTris });
     cursorX += w + FLAT_GRID_GAP_MM;
@@ -467,7 +635,7 @@ export function exportPhysicalBuildingsToBinaryStl(
   for (const item of placed) {
     allTris.push(...item.trisMm);
   }
-  const hdr = `Planverktyget Buildings (${kindFilter}, ${cfg.stlLayoutMode}, 1:${cfg.scaleDenominator}, mm)`;
+  const hdr = `Plankan Buildings (${kindFilter}, ${cfg.stlLayoutMode}, 1:${cfg.scaleDenominator}, mm)`;
   return encodeBinaryStl(allTris, hdr);
 }
 
@@ -486,22 +654,22 @@ export function exportTerrainMeshToBinaryStl(
 
   for (let i = 0; i < maxTris; i++) {
     const base = i * 9;
-    const a: Coord3D = [pos[base] * mmPerM, pos[base + 1] * mmPerM, pos[base + 2] * mmPerM];
-    const b: Coord3D = [
+    const a = quantizePointMm([pos[base] * mmPerM, pos[base + 1] * mmPerM, pos[base + 2] * mmPerM]);
+    const b = quantizePointMm([
       pos[base + 3] * mmPerM,
       pos[base + 4] * mmPerM,
       pos[base + 5] * mmPerM,
-    ];
-    const c: Coord3D = [
+    ]);
+    const c = quantizePointMm([
       pos[base + 6] * mmPerM,
       pos[base + 7] * mmPerM,
       pos[base + 8] * mmPerM,
-    ];
+    ]);
     const tri = makeTriangle(a, b, c);
     if (tri) tris.push(tri);
   }
 
-  const hdr = `Planverktyget Terrain (${terrainMesh.mode}, 1:${cfg.scaleDenominator}, mm)`;
+  const hdr = `Plankan Terrain (${terrainMesh.mode}, 1:${cfg.scaleDenominator}, mm)`;
   return encodeBinaryStl(tris, hdr);
 }
 
