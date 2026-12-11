@@ -13,7 +13,6 @@ import { I18N_SV } from '../../i18n-sv';
 import { assertLegalOnlyNgpCollection, buildPurePlanGpkgDoc } from './cryptoAndNgp';
 import { buildDeliveryZipBytes } from './deliveryZip';
 import {
-  sanitizeBaseName,
   type DeliveryAttachmentSelection,
   type MakeActionBtnFn,
   type PlanbeskrivningUiState,
@@ -28,6 +27,7 @@ export function buildGroupData(params: {
   readonly metadata: PlanMetadata | null;
   readonly report: ValidationReport;
   readonly baseName: string;
+  readonly hasPlanGeometry: boolean;
   readonly hasAnyLegalFeature: boolean;
   readonly currentAttachments: {
     sections: boolean;
@@ -50,6 +50,7 @@ export function buildGroupData(params: {
     metadata,
     report,
     baseName,
+    hasPlanGeometry,
     hasAnyLegalFeature,
     currentAttachments,
     getCurrentPbState,
@@ -67,7 +68,7 @@ export function buildGroupData(params: {
   const descData = document.createElement('p');
   descData.className = 'pv-muted';
   descData.textContent =
-    'Detaljplan (.gpkg) och NGP v4.1 GeoJSON exkluderar strikt illustration_*, byggratt_3d och gk_*.';
+    'Endast juridiska planlager ingår (inga illustrationer, 3D-volymer eller grundkartelager).';
   const actionsData = document.createElement('div');
   actionsData.className = 'pv-export-group';
 
@@ -87,24 +88,6 @@ export function buildGroupData(params: {
     },
     true,
   );
-
-  const exportGkBtn = makeActionBtn(
-    'Spara grundkarta (.gpkg)',
-    'export-grundkarta-gpkg-btn',
-    false,
-    Database,
-    async () => {
-      if (!state.grundkartaDoc) {
-        throw new Error('Ingen grundkarta är inläst.');
-      }
-      const bytes = await exportGpkg(state.grundkartaDoc);
-      const fname = sanitizeBaseName(state.grundkartaFileName, 'grundkarta') + '.gpkg';
-      const saved = await saveBinaryFile(bytes, fname, 'GeoPackage (.gpkg)', '.gpkg');
-      return saved ? withDownloadNote(`Grundkarta sparad: ${fname}`) : 'Sparande avbröts.';
-    },
-    true,
-  );
-  if (!state.grundkartaDoc) exportGkBtn.disabled = true;
 
   const exportNgpBtn = makeActionBtn(
     'Exportera NGP v4.1 (.geojson)',
@@ -184,7 +167,36 @@ export function buildGroupData(params: {
   );
   exportZipBtn.classList.add('pv-btn-full');
 
-  actionsData.append(exportPlanBtn, exportNgpBtn, exportDxfBtn, exportGkBtn);
+  const getZipBlockedReason = (): string | null => {
+    if (!state.planDoc) {
+      return 'Leveranspaketet kan inte skapas förrän en detaljplan har skapats eller öppnats.';
+    }
+    if (!hasPlanGeometry) {
+      return 'Leveranspaketet kan inte skapas förrän planen har ett ritat planområde och användningsområden i Rita plan.';
+    }
+    if (report.error_count > 0) {
+      return `Leveranspaketet är spärrat eftersom planen har ${report.error_count} granskningsfel${!report.summary.is_1to1_consistent ? ' och avvikelse mellan karta och bestämmelsetabell' : ''}. Åtgärda felen i Granska först.`;
+    }
+    if (!report.summary.is_1to1_consistent) {
+      return 'Leveranspaketet är spärrat eftersom kartan och bestämmelsetabellen inte stämmer överens. Kör «Auto-laga topologi» i Granska först.';
+    }
+    return null;
+  };
+
+  const zipBlockedReason = getZipBlockedReason();
+  let zipReasonEl: HTMLParagraphElement | null = null;
+  if (zipBlockedReason) {
+    exportZipBtn.disabled = true;
+    exportZipBtn.setAttribute('aria-describedby', 'pv-zip-disabled-reason');
+    zipReasonEl = document.createElement('p');
+    zipReasonEl.id = 'pv-zip-disabled-reason';
+    zipReasonEl.className = 'pv-zip-disabled-reason';
+    zipReasonEl.setAttribute('data-testid', 'delivery-zip-disabled-reason');
+    zipReasonEl.setAttribute('role', 'status');
+    zipReasonEl.textContent = zipBlockedReason;
+  }
+
+  actionsData.append(exportPlanBtn, exportNgpBtn, exportDxfBtn);
 
   // Selectable ZIP attachments checklist (unchecked by default)
   const attachHeading = document.createElement('h4');
@@ -234,7 +246,11 @@ export function buildGroupData(params: {
     attachList.appendChild(lbl);
   }
 
-  groupData.append(exportZipBtn, attachHeading, attachList, titleData, descData, actionsData);
+  if (zipReasonEl) {
+    groupData.append(exportZipBtn, zipReasonEl, attachHeading, attachList, titleData, descData, actionsData);
+  } else {
+    groupData.append(exportZipBtn, attachHeading, attachList, titleData, descData, actionsData);
+  }
   return groupData;
 }
 

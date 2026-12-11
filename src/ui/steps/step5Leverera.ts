@@ -1,4 +1,4 @@
-import { createElement } from 'lucide';
+import { Archive, createElement } from 'lucide';
 import {
   BoverketCatalog,
   extractActivePlanProvisions,
@@ -112,7 +112,24 @@ export function renderStep5Leverera(
         navigateToStep(3, callbacks.onGoToRita),
       ),
     );
-    leftCard.append(title, msg, emptyActions);
+    const emptyZipBtn = document.createElement('button');
+    emptyZipBtn.type = 'button';
+    emptyZipBtn.className = 'pv-btn pv-btn-primary pv-btn-full pv-mt-sm';
+    emptyZipBtn.setAttribute('data-testid', 'export-delivery-zip-btn');
+    emptyZipBtn.disabled = true;
+    emptyZipBtn.setAttribute('aria-describedby', 'pv-zip-disabled-reason');
+    emptyZipBtn.append(
+      makeLevereraIcon(Archive),
+      document.createTextNode('Skapa leveranspaket (.zip)'),
+    );
+    const emptyZipReason = document.createElement('p');
+    emptyZipReason.id = 'pv-zip-disabled-reason';
+    emptyZipReason.className = 'pv-zip-disabled-reason';
+    emptyZipReason.setAttribute('data-testid', 'delivery-zip-disabled-reason');
+    emptyZipReason.setAttribute('role', 'status');
+    emptyZipReason.textContent =
+      'Leveranspaketet kan inte skapas förrän en detaljplan har skapats eller öppnats.';
+    leftCard.append(title, msg, emptyActions, emptyZipBtn, emptyZipReason);
 
     const pbEmpty = document.createElement('section');
     pbEmpty.className = 'pv-glass-card pv-pb-panel';
@@ -321,6 +338,7 @@ export function renderStep5Leverera(
     metadata,
     report,
     baseName,
+    hasPlanGeometry,
     hasAnyLegalFeature,
     currentAttachments,
     getCurrentPbState: () => currentPbState,

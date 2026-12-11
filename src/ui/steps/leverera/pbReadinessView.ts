@@ -33,7 +33,7 @@ export function buildPbReadinessCard(params: {
   const isReady = readiness?.status === 'NGP_READY';
   statusBadge.className = isReady ? 'pv-pb-badge is-ready' : 'pv-pb-badge is-incomplete';
   statusBadge.setAttribute('data-testid', 'pb-readiness-status');
-  statusBadge.textContent = readiness ? readiness.status : pbSv.statusIncomplete;
+  statusBadge.textContent = isReady ? 'Klar för leverans' : 'Ej klar för leverans';
   readyTop.append(readyHead, statusBadge);
   readyBox.appendChild(readyTop);
 
@@ -50,7 +50,7 @@ export function buildPbReadinessCard(params: {
   metaLine.className = 'pv-muted';
   metaLine.textContent =
     `Avsnitt: ${pb.sections.length} · 1-till-1-täckning: ${covPct} % · ` +
-    `Plankarta: ${readiness.plankartaValid ? 'Godkänd (0 fel)' : `${readiness.plankartaErrorCount} fel`} · ${CATALOG_ATTRIBUTION}`;
+    `Plankarta: ${readiness.plankartaValid ? 'Godkänd' : `${readiness.plankartaErrorCount} granskningsfel`} · ${CATALOG_ATTRIBUTION}`;
   readyBox.appendChild(metaLine);
 
   if (!readiness.plankartaValid) {

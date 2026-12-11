@@ -1,6 +1,5 @@
 import { CheckCircle2, TriangleAlert } from 'lucide';
 import type { ValidationReport } from '../../../engine';
-import { I18N_SV } from '../../i18n-sv';
 import {
   makeLevereraIcon,
   makeShortcutBtn,
@@ -36,16 +35,21 @@ export function buildReadinessCard(params: {
   zipTag.textContent = 'leveranspaket.zip';
   headerTitleGroup.append(headerTitle, zipTag);
 
+  const isPlanReady =
+    report.error_count === 0 && report.summary.is_1to1_consistent && hasPlanGeometry;
   const statusPill = document.createElement('div');
-  statusPill.className =
-    report.error_count === 0 ? 'pv-pill pv-pill-ok' : 'pv-pill pv-pill-err';
+  statusPill.className = isPlanReady ? 'pv-pill pv-pill-ok' : 'pv-pill pv-pill-err';
   statusPill.setAttribute('data-testid', 'step5-readiness-badge');
   statusPill.append(
-    makeLevereraIcon(report.error_count === 0 ? CheckCircle2 : TriangleAlert),
+    makeLevereraIcon(isPlanReady ? CheckCircle2 : TriangleAlert),
     document.createTextNode(
-      report.error_count === 0
-        ? I18N_SV.step5.readyOk
-        : `${I18N_SV.step5.readyBlockedPrefix}${report.error_count} fel`,
+      isPlanReady
+        ? 'Redo för leverans'
+        : report.error_count > 0
+          ? `Ej klar för leverans: ${report.error_count} granskningsfel`
+          : !hasPlanGeometry
+            ? 'Ej klar för leverans: planområde saknas'
+            : 'Ej klar för leverans: tabellavvikelse',
     ),
   );
 
@@ -79,7 +83,11 @@ export function buildReadinessCard(params: {
 
   addCheckRow(
     'PBL & NGP v4.1-granskning',
-    `${report.error_count} fel · ${report.warning_count} varningar`,
+    report.error_count === 0
+      ? report.warning_count === 0
+        ? 'Godkänd (inga fel eller varningar)'
+        : `Godkänd (${report.warning_count} varningar)`
+      : `${report.error_count} granskningsfel · ${report.warning_count} varningar`,
     report.error_count === 0,
   );
   addCheckRow(
@@ -88,15 +96,17 @@ export function buildReadinessCard(params: {
     report.summary.is_1to1_consistent,
   );
   addCheckRow(
-    'Planlager (11 kanoniska)',
-    `${pureTableCount}/11 tabeller · ${gkInPlanCount} gk_* i plan`,
+    'Planlager',
+    gkInPlanCount === 0
+      ? `${pureTableCount} planlager (endast juridiska lager)`
+      : `${pureTableCount} planlager · ${gkInPlanCount} grundkartelager i planfilen`,
     gkInPlanCount === 0,
   );
   addCheckRow(
-    'Separat grundkarta',
+    'Grundkartelager',
     state.grundkartaDoc
       ? `${state.grundkartaFileName ?? 'grundkarta.gpkg'} (${state.grundkartaLayers.length} lager)`
-      : 'Ingen grundkarta inläst (valfritt)',
+      : 'Ingen separat grundkarta inläst (valfritt)',
     true,
   );
   if (!hasPlanGeometry) {
