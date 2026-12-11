@@ -39,20 +39,29 @@ import {
   buildPhysicalModelBuildings,
   buildTerrainDemGrid,
   buildTerrainMesh3d,
+  checkCutoutFitsWorkspace,
   clipPolylineToModelFrame,
+  computeEstimatedSliceCount,
   computeModelFrame,
   createDefaultPhysicalModelConfig,
   extractGkBuildingFeatures,
   extractPolygons2D,
-  extractTerrainSlices,
+  extractTerrainSlicesWithStatus,
   formatera,
   listSurroundingBuildingSummaries,
   localMToSheetMm,
+  MAX_RECOMMENDED_SLICES,
+  MODEL_WORKSPACE_PRESETS,
+  paginateTerrainSlicesToSheets,
+  resolveModelWorkspace,
   type CardboardLayerCategory,
   type Coord2D,
   type Coord3D,
+  type CutoutWorkspaceCheckResult,
   type EngineFeature,
   type ModelFrame,
+  type ModelWorkspacePresetId,
+  type ModelWorkspaceSpec,
   type PavingCardboardCutout,
   type PhysicalModelBuildingMesh,
   type PhysicalModelConfig,
@@ -62,12 +71,14 @@ import {
   type Polygon3D,
   type RidgeMode,
   type ShadowOverrides,
+  type SliceLimitExceededInfo,
   type SurroundingBuildingOverride,
   type SurroundingBuildingSummary,
   type SurroundingRoofForm,
   type TerrainDemGrid,
   type TerrainMesh3D,
   type TerrainSliceLevel,
+  type WorkspacePaginationResult,
 } from '../../engine';
 import type { SolstudieOverridesRecord } from '../../io/draftStore';
 import { saveBinaryFile } from '../../io/files';
@@ -168,10 +179,63 @@ interface ComputedModelData {
   readonly terrainGrid: TerrainDemGrid;
   readonly terrainMesh: TerrainMesh3D;
   readonly slices: readonly TerrainSliceLevel[];
+  readonly sliceLimitExceeded: SliceLimitExceededInfo | null;
+  readonly slicePagination: WorkspacePaginationResult;
+  readonly pavingFit: CutoutWorkspaceCheckResult;
+  readonly oversizedParts: readonly string[];
   readonly buildings: readonly PhysicalModelBuildingMesh[];
   readonly summaries: readonly SurroundingBuildingSummary[];
   readonly cutout: PavingCardboardCutout;
   readonly gkBuildingFeatures: readonly EngineFeature[];
+}
+
+const WORKSPACE_STORAGE_PREFIX = 'plankan_pm_workspace_v1_';
+const workspaceMemoryStore = new Map<string, ModelWorkspaceSpec>();
+
+function getWorkspaceStorageKey(planKey: string): string {
+  return `${WORKSPACE_STORAGE_PREFIX}${planKey || 'default'}`;
+}
+
+function normalizeWorkspaceSpec(
+  raw: Partial<ModelWorkspaceSpec> | ModelWorkspacePresetId | undefined | null,
+): ModelWorkspaceSpec {
+  const resolved = resolveModelWorkspace(raw ?? undefined);
+  return {
+    presetId: resolved.presetId,
+    widthMm: resolved.widthMm,
+    heightMm: resolved.heightMm,
+  };
+}
+
+function loadPersistedWorkspace(planKey: string): ModelWorkspaceSpec {
+  const mem = workspaceMemoryStore.get(planKey);
+  if (mem) return normalizeWorkspaceSpec(mem);
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(getWorkspaceStorageKey(planKey));
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<ModelWorkspaceSpec>;
+        const norm = normalizeWorkspaceSpec(parsed);
+        workspaceMemoryStore.set(planKey, norm);
+        return norm;
+      }
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  }
+  return normalizeWorkspaceSpec('900x600');
+}
+
+function savePersistedWorkspace(planKey: string, spec: ModelWorkspaceSpec): void {
+  const norm = normalizeWorkspaceSpec(spec);
+  workspaceMemoryStore.set(planKey, norm);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(getWorkspaceStorageKey(planKey), JSON.stringify(norm));
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  }
 }
 
 function makeIcon(iconNode: Parameters<typeof createElement>[0]): SVGElement {
@@ -355,22 +419,43 @@ function collectContourAndPointFeatures(gkItems: readonly GrundkartaLayerRenderI
 
   for (const item of gkItems) {
     if (!item.visible || item.opacity <= 0) continue;
+    const tableLower = item.tableName.trim().toLowerCase();
+    const isExplicitElevTable =
+      tableLower === 'gk_hojdkurvor' ||
+      tableLower === 'gk_hojd' ||
+      tableLower === 'gk_hojd_punkt' ||
+      tableLower === 'gk_markhojd';
+
     for (const f of item.features) {
       allVisibleFeatures.push(f);
-      const layer = String(f.properties.dxf_layer ?? f.properties.layer ?? '').toLowerCase();
-      if (
-        item.tableName === 'gk_hojdkurvor' ||
-        /hojdkurv|höjdkurv|indexkurv|stodkurv|hjalpkurv|contour|\bkurva\b/.test(layer)
-      ) {
-        contourFeatures.push(f);
+      const feat: EngineFeature =
+        f.properties.table_name !== undefined
+          ? f
+          : { ...f, properties: { ...f.properties, table_name: item.tableName } };
+      const layer = String(feat.properties.dxf_layer ?? feat.properties.layer ?? '').toLowerCase();
+      const sym = String(feat.properties.symbol_typ ?? '').trim().toLowerCase();
+      const isPointGeom = feat.geometry?.type === 'Point' || feat.geometry?.type === 'MultiPoint';
+
+      const isContourLayer =
+        tableLower === 'gk_hojdkurvor' ||
+        isExplicitElevTable ||
+        (!isPointGeom &&
+          /hojdkurv|höjdkurv|indexkurv|stodkurv|hjalpkurv|contour|\bkurva\b/.test(layer));
+      const isExplicitPointElevLayer =
+        isExplicitElevTable ||
+        sym === 'hojd_rh2000' ||
+        sym === 'hojdpunkt' ||
+        sym === 'plus_hojd' ||
+        /hojdkurv|höjdkurv|markhojd|markhöjd|hojdpunkt|höjdpunkt|hojdangivelse|höjdangivelse|rh2000|\bhojd\b|\bhöjd\b/.test(
+          layer,
+        );
+
+      if (isContourLayer) {
+        contourFeatures.push(feat);
       }
-      if (
-        item.tableName === 'gk_hojdkurvor' ||
-        item.tableName === 'gk_ovrigt' ||
-        f.geometry?.type === 'Point' ||
-        f.geometry?.type === 'MultiPoint'
-      ) {
-        pointFeatures.push(f);
+      // Never supply gk_ovrigt or unclassified non-elevation free-text attributes as elevation spot points
+      if (isExplicitPointElevLayer) {
+        pointFeatures.push(feat);
       }
     }
   }
@@ -382,6 +467,7 @@ function computeAllModelData(
   gkItems: readonly GrundkartaLayerRenderItem[],
   cfg: PhysicalModelConfig,
   solOverrides: SolstudieOverridesRecord,
+  workspace: ModelWorkspaceSpec,
 ): ComputedModelData {
   const { contourFeatures, pointFeatures, allVisibleFeatures } =
     collectContourAndPointFeatures(gkItems);
@@ -405,7 +491,22 @@ function computeAllModelData(
     cfg,
     shadowOv,
   );
-  const slices = extractTerrainSlices(terrainGrid, cfg, buildings);
+
+  let slices: readonly TerrainSliceLevel[] = [];
+  let sliceLimitExceeded: SliceLimitExceededInfo | null = null;
+  if (cfg.terrainMode === 'stepped') {
+    const sliceRes = extractTerrainSlicesWithStatus(terrainGrid, cfg, buildings);
+    slices = sliceRes.slices;
+    sliceLimitExceeded = sliceRes.sliceLimitExceeded;
+  } else {
+    const est = computeEstimatedSliceCount(terrainGrid.minZ, terrainGrid.maxZ, cfg.contourStepM);
+    if (est <= MAX_RECOMMENDED_SLICES) {
+      slices = extractTerrainSlicesWithStatus(terrainGrid, cfg, buildings).slices;
+    }
+  }
+
+  const slicePagination = paginateTerrainSlicesToSheets(slices, frame, workspace);
+
   const summaries = listSurroundingBuildingSummaries(
     gkBuildingFeatures,
     frame,
@@ -419,11 +520,22 @@ function computeAllModelData(
     frame,
     cfg,
   );
+  const pavingFit = checkCutoutFitsWorkspace(
+    'Papp & fräs',
+    cutout.frameWidthMm,
+    cutout.frameHeightMm,
+    workspace,
+  );
+  const oversizedParts = [...slicePagination.oversizedParts, ...pavingFit.oversizedParts];
   return {
     frame,
     terrainGrid,
     terrainMesh,
     slices,
+    sliceLimitExceeded,
+    slicePagination,
+    pavingFit,
+    oversizedParts,
     buildings,
     summaries,
     cutout,
@@ -635,7 +747,8 @@ function drawSlicesCanvas(
     lx += ctx.measureText(label).width + 18;
   }
 
-  const thickLabel = `Skala 1:${cfg.scaleDenominator} · Skivtjocklek: ${formatera(frame.sliceThicknessMm, 1)} mm · ${slices.length} skivor`;
+  const sheetCnt = slices.length > 0 ? data.slicePagination.sheets.length : 0;
+  const thickLabel = `Skala 1:${cfg.scaleDenominator} · Skivtjocklek: ${formatera(frame.sliceThicknessMm, 1)} mm · ${slices.length} skivor · ${sheetCnt} ark`;
   ctx.font = '11px "IBM Plex Mono", monospace';
   ctx.fillStyle = '#525C65';
   ctx.textAlign = 'right';
@@ -645,12 +758,15 @@ function drawSlicesCanvas(
   const bodyH = Math.max(100, rectH - bodyY - 8);
 
   if (slices.length === 0) {
-    ctx.fillStyle = '#525C65';
+    ctx.fillStyle = data.sliceLimitExceeded ? '#92400E' : '#525C65';
     ctx.font = '13px "Public Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    const emptyMsg = data.sliceLimitExceeded
+      ? `Skivgenerering stoppad (${data.sliceLimitExceeded.count} skivor > max ${data.sliceLimitExceeded.max}). Välj större ekvidistans eller mindre utsnitt i panelen.`
+      : 'Inga terrängskivor genererade (läs in grundkarta med höjdkurvor).';
     ctx.fillText(
-      'Inga terrängskivor genererade (läs in grundkarta med höjdkurvor).',
+      emptyMsg,
       rectW * 0.5,
       bodyY + bodyH * 0.5,
     );
@@ -1545,6 +1661,8 @@ function mountPhysical3dScene(
 
 export function renderPhysicalModelView(ctx: PhysicalModelViewContext): PhysicalModelViewHandle {
   const sv = I18N_SV.step4.physicalModel;
+  const workspacePlanKey = ctx.metadata?.plan_uuid || ctx.baseName || 'default';
+  let workspace: ModelWorkspaceSpec = loadPersistedWorkspace(workspacePlanKey);
   let cfg: PhysicalModelConfig = createDefaultPhysicalModelConfig(ctx.config);
   let solOverrides: SolstudieOverridesRecord = {
     defaultExistingHeightM: ctx.solOverrides.defaultExistingHeightM,
@@ -1558,7 +1676,7 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
   let selectedBuildingId: string | null = null;
   let disposed = false;
 
-  let data = computeAllModelData(ctx.project, ctx.gkItems, cfg, solOverrides);
+  let data = computeAllModelData(ctx.project, ctx.gkItems, cfg, solOverrides, workspace);
   let scene3dCtl: WebGl3dController | null = null;
   let slicesCanvasEl: HTMLCanvasElement | null = null;
   let pavingCanvasEl: HTMLCanvasElement | null = null;
@@ -1759,7 +1877,8 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
       b.className = pId === camPreset ? 'pv-btn pv-btn-sm is-active' : 'pv-btn pv-btn-sm';
     }
 
-    sliceThickBadge.textContent = `Skivtjocklek: ${formatera(data.frame.sliceThicknessMm, 1)} mm`;
+    const sliceSheetsCnt = data.slices.length > 0 ? data.slicePagination.sheets.length : 0;
+    sliceThickBadge.textContent = `Skivtjocklek: ${formatera(data.frame.sliceThicknessMm, 1)} mm · ${sliceSheetsCnt} ark`;
     pavingMetaBadge.textContent = `${data.cutout.cutPolygonsMm.length} skär · ${data.cutout.curbLinesMm.length} kantsten · ${data.cutout.detailLinesMm.length} detalj`;
     frameSummaryBadge.textContent = `1:${cfg.scaleDenominator} · ${Math.round(data.frame.widthMm)} × ${Math.round(data.frame.heightMm)} mm · ${formatera(data.frame.sliceThicknessMm, 1)} mm/skiva`;
   };
@@ -1867,7 +1986,22 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
   ): void => {
     cfg = createDefaultPhysicalModelConfig(next);
     ctx.onConfigChanged(cfg);
-    data = computeAllModelData(ctx.project, ctx.gkItems, cfg, solOverrides);
+    data = computeAllModelData(ctx.project, ctx.gkItems, cfg, solOverrides, workspace);
+    redrawActiveSubViewInPlace();
+    if (opts.resyncPanel !== false) {
+      renderRightPanel();
+    } else {
+      updatePanelDimensionReadouts();
+    }
+  };
+
+  const updateWorkspace = (
+    nextWs: ModelWorkspaceSpec,
+    opts: { readonly resyncPanel?: boolean } = {},
+  ): void => {
+    workspace = normalizeWorkspaceSpec(nextWs);
+    savePersistedWorkspace(workspacePlanKey, workspace);
+    data = computeAllModelData(ctx.project, ctx.gkItems, cfg, solOverrides, workspace);
     redrawActiveSubViewInPlace();
     if (opts.resyncPanel !== false) {
       renderRightPanel();
@@ -1910,7 +2044,7 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
       ctx.onSolOverridesChanged(solOverrides);
     }
 
-    data = computeAllModelData(ctx.project, ctx.gkItems, cfg, solOverrides);
+    data = computeAllModelData(ctx.project, ctx.gkItems, cfg, solOverrides, workspace);
     redrawActiveSubViewInPlace();
     if (opts.resyncPanel !== false) {
       renderRightPanel();
@@ -1918,15 +2052,106 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
   };
 
   let dimsReadoutEl: HTMLElement | null = null;
+  let terrainSpanEl: HTMLElement | null = null;
+  let terrainWarnSlotEl: HTMLElement | null = null;
+  let sliceLimitWarnSlotEl: HTMLElement | null = null;
+  let sheetCountEl: HTMLElement | null = null;
+  let oversizedWarnSlotEl: HTMLElement | null = null;
+
   const updatePanelDimensionReadouts = (): void => {
-    if (!dimsReadoutEl) return;
-    const planW = data.frame.planBoundsLocalM
-      ? data.frame.planBoundsLocalM[2] - data.frame.planBoundsLocalM[0]
-      : 0;
-    const planH = data.frame.planBoundsLocalM
-      ? data.frame.planBoundsLocalM[3] - data.frame.planBoundsLocalM[1]
-      : 0;
-    dimsReadoutEl.textContent = `Modellram: ${formatera(data.frame.widthM, 0)} × ${formatera(data.frame.heightM, 0)} m (${Math.round(data.frame.widthMm)} × ${Math.round(data.frame.heightMm)} mm · skiva ${formatera(data.frame.sliceThicknessMm, 1)} mm)${planW > 0 ? ` · Plan: ${formatera(planW, 0)} × ${formatera(planH, 0)} m` : ''}`;
+    if (dimsReadoutEl) {
+      const planW = data.frame.planBoundsLocalM
+        ? data.frame.planBoundsLocalM[2] - data.frame.planBoundsLocalM[0]
+        : 0;
+      const planH = data.frame.planBoundsLocalM
+        ? data.frame.planBoundsLocalM[3] - data.frame.planBoundsLocalM[1]
+        : 0;
+      dimsReadoutEl.textContent = `Modellram: ${formatera(data.frame.widthM, 0)} × ${formatera(data.frame.heightM, 0)} m (${Math.round(data.frame.widthMm)} × ${Math.round(data.frame.heightMm)} mm · skiva ${formatera(data.frame.sliceThicknessMm, 1)} mm)${planW > 0 ? ` · Plan: ${formatera(planW, 0)} × ${formatera(planH, 0)} m` : ''}`;
+    }
+
+    if (terrainSpanEl) {
+      const tg = data.terrainGrid;
+      terrainSpanEl.textContent = tg.hasTerrainData
+        ? `Min–max höjd: ${formatera(tg.minZ, 1)}–${formatera(tg.maxZ, 1)} m (spänn ${formatera(tg.spanM, 1)} m)`
+        : 'Min–max höjd: 0,0–0,0 m (spänn 0,0 m) · inga höjddata';
+    }
+
+    if (terrainWarnSlotEl) {
+      terrainWarnSlotEl.replaceChildren();
+      const tg = data.terrainGrid;
+      if (tg.unreasonableSpanWarning || tg.rejectedOutliersCount > 0) {
+        const warnBox = document.createElement('div');
+        warnBox.className = 'pv-pm-warning-banner';
+        warnBox.setAttribute('data-testid', 'pm-terrain-warning');
+        const parts: string[] = [];
+        if (tg.unreasonableSpanWarning) {
+          parts.push(tg.unreasonableSpanWarning);
+        }
+        if (tg.rejectedOutliersCount > 0) {
+          parts.push(
+            `${tg.rejectedOutliersCount} avvikande höjdpunkt${tg.rejectedOutliersCount === 1 ? '' : 'er'} filtrerades bort automatiskt.`,
+          );
+        }
+        warnBox.textContent = parts.join(' ');
+        terrainWarnSlotEl.appendChild(warnBox);
+      }
+    }
+
+    if (sliceLimitWarnSlotEl) {
+      sliceLimitWarnSlotEl.replaceChildren();
+      const info = data.sliceLimitExceeded;
+      if (info) {
+        const box = document.createElement('div');
+        box.className = 'pv-pm-warning-banner';
+        box.setAttribute('data-testid', 'pm-slice-limit-warning');
+
+        const msg = document.createElement('div');
+        msg.textContent = `Antalet frigolitskivor (${info.count} st) överskrider gränsen ${info.max} st. Automatisk skivgenerering har stoppats. Välj större ekvidistans eller ett mindre utsnitt, eller byt till Slät 3D-terräng.`;
+
+        const actions = document.createElement('div');
+        actions.className = 'pv-pm-warning-actions';
+
+        const applyStepBtn = document.createElement('button');
+        applyStepBtn.type = 'button';
+        applyStepBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
+        applyStepBtn.setAttribute('data-testid', 'pm-apply-suggested-step-btn');
+        applyStepBtn.textContent = `Använd ${formatera(info.suggestedStepM, 1)} m ekvidistans`;
+        applyStepBtn.addEventListener('click', () => {
+          updateConfig({ ...cfg, contourStepM: info.suggestedStepM });
+        });
+
+        const smoothBtn = document.createElement('button');
+        smoothBtn.type = 'button';
+        smoothBtn.className = 'pv-btn pv-btn-sm';
+        smoothBtn.setAttribute('data-testid', 'pm-switch-smooth-terrain-btn');
+        smoothBtn.textContent = 'Slät 3D-terräng';
+        smoothBtn.addEventListener('click', () => {
+          updateConfig({ ...cfg, terrainMode: 'smooth' });
+        });
+
+        actions.append(applyStepBtn, smoothBtn);
+        box.append(msg, actions);
+        sliceLimitWarnSlotEl.appendChild(box);
+      }
+    }
+
+    if (sheetCountEl) {
+      const sliceSheetsCount = data.slices.length > 0 ? data.slicePagination.sheets.length : 0;
+      const wsW = Math.round(data.slicePagination.workspaceWidthMm);
+      const wsH = Math.round(data.slicePagination.workspaceHeightMm);
+      sheetCountEl.textContent = `Skärark: ${sliceSheetsCount} frigolitark + 1 pappark (arbetsyta ${wsW} × ${wsH} mm)`;
+    }
+
+    if (oversizedWarnSlotEl) {
+      oversizedWarnSlotEl.replaceChildren();
+      if (data.oversizedParts.length > 0) {
+        const box = document.createElement('div');
+        box.className = 'pv-pm-warning-banner';
+        box.setAttribute('data-testid', 'pm-oversized-warning');
+        box.textContent = `${data.oversizedParts.join(' · ')}. Välj en mindre skala eller en delad modell.`;
+        oversizedWarnSlotEl.appendChild(box);
+      }
+    }
   };
 
   function renderRightPanel(): void {
@@ -1954,7 +2179,8 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
       const opt = document.createElement('option');
       opt.value = String(denom);
       const thick = (1000 * cfg.contourStepM) / denom;
-      opt.textContent = `1:${denom} (${formatera(thick, 1)} mm / 1 m)`;
+      const stepTxt = cfg.contourStepM === 1 ? '1 m' : `${formatera(cfg.contourStepM, 1)} m`;
+      opt.textContent = `1:${denom} (${formatera(thick, 1)} mm / ${stepTxt})`;
       opt.selected = cfg.scaleDenominator === denom;
       scaleSel.appendChild(opt);
     }
@@ -1989,6 +2215,7 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
       inp.value = String(value);
       inp.setAttribute('data-testid', testId);
       inp.addEventListener('change', () => {
+        if (disposed || !inp.isConnected) return;
         const num = Number(inp.value);
         if (Number.isFinite(num)) {
           onApply(Math.max(min, Math.min(max, num)));
@@ -2001,6 +2228,9 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
     frameGrid.append(
       makeNumInput(sv.marginLabel, 'pm-margin-input', cfg.marginM, 5, 500, 5, (v) =>
         updateConfig({ ...cfg, marginM: v }, { resyncPanel: false }),
+      ),
+      makeNumInput('Ekvidistans (m)', 'pm-contour-step-input', cfg.contourStepM, 0.2, 50, 0.5, (v) =>
+        updateConfig({ ...cfg, contourStepM: v }),
       ),
       makeNumInput(sv.rotationLabel, 'pm-rotation-input', cfg.rotationDeg, -180, 180, 1, (v) =>
         updateConfig({ ...cfg, rotationDeg: v }, { resyncPanel: false }),
@@ -2018,8 +2248,80 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
     dimsEl.className = 'pv-pm-dims-readout';
     dimsEl.setAttribute('data-testid', 'pm-physical-dims');
     dimsReadoutEl = dimsEl;
+
+    const spanEl = document.createElement('div');
+    spanEl.className = 'pv-pm-dims-readout';
+    spanEl.setAttribute('data-testid', 'pm-terrain-span');
+    terrainSpanEl = spanEl;
+
+    terrainWarnSlotEl = document.createElement('div');
+    sliceLimitWarnSlotEl = document.createElement('div');
+
+    // Workspace size selector (B3)
+    const wsField = document.createElement('div');
+    wsField.className = 'pv-field';
+    const wsLbl = document.createElement('label');
+    wsLbl.htmlFor = 'pv-pm-workspace-preset';
+    wsLbl.textContent = 'Arbetsyta skärare / laser (mm)';
+    const wsSel = document.createElement('select');
+    wsSel.id = 'pv-pm-workspace-preset';
+    wsSel.className = 'pv-select';
+    wsSel.setAttribute('data-testid', 'pm-workspace-preset');
+    const activePresetId: ModelWorkspacePresetId = workspace.presetId ?? '900x600';
+    for (const preset of [
+      MODEL_WORKSPACE_PRESETS['600x300'],
+      MODEL_WORKSPACE_PRESETS['900x600'],
+      MODEL_WORKSPACE_PRESETS['1200x900'],
+      { id: 'custom' as const, label: 'Anpassad (mm)' },
+    ]) {
+      const opt = document.createElement('option');
+      opt.value = preset.id;
+      opt.textContent = preset.label;
+      opt.selected = activePresetId === preset.id;
+      wsSel.appendChild(opt);
+    }
+    wsSel.addEventListener('change', () => {
+      const val = wsSel.value as ModelWorkspacePresetId;
+      if (val === 'custom') {
+        updateWorkspace({
+          presetId: 'custom',
+          widthMm: workspace.widthMm || 900,
+          heightMm: workspace.heightMm || 600,
+        });
+      } else {
+        const p = MODEL_WORKSPACE_PRESETS[val];
+        updateWorkspace({ presetId: val, widthMm: p.widthMm, heightMm: p.heightMm });
+      }
+    });
+    wsField.append(wsLbl, wsSel);
+
+    const sheetEl = document.createElement('div');
+    sheetEl.className = 'pv-pm-dims-readout';
+    sheetEl.setAttribute('data-testid', 'pm-sheet-count');
+    sheetCountEl = sheetEl;
+
+    oversizedWarnSlotEl = document.createElement('div');
+
+    secScale.append(dimsEl, spanEl, terrainWarnSlotEl, sliceLimitWarnSlotEl, wsField);
+
+    if (activePresetId === 'custom') {
+      const customGrid = document.createElement('div');
+      customGrid.className = 'pv-pm-grid-2';
+      customGrid.append(
+        makeNumInput('Bredd (mm)', 'pm-workspace-width-input', workspace.widthMm, 50, 5000, 10, (v) => {
+          if (workspace.presetId !== 'custom') return;
+          updateWorkspace({ presetId: 'custom', widthMm: v, heightMm: workspace.heightMm }, { resyncPanel: false });
+        }),
+        makeNumInput('Höjd (mm)', 'pm-workspace-height-input', workspace.heightMm, 50, 5000, 10, (v) => {
+          if (workspace.presetId !== 'custom') return;
+          updateWorkspace({ presetId: 'custom', widthMm: workspace.widthMm, heightMm: v }, { resyncPanel: false });
+        }),
+      );
+      secScale.appendChild(customGrid);
+    }
+
+    secScale.append(sheetEl, oversizedWarnSlotEl);
     updatePanelDimensionReadouts();
-    secScale.appendChild(dimsEl);
 
     const resetBtn = document.createElement('button');
     resetBtn.type = 'button';
@@ -2401,6 +2703,7 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
           frame: data.frame,
           cfg,
           meta: ctx.metadata,
+          workspace,
         });
         const fname = `${ctx.baseName}_fysisk_modell_1_${cfg.scaleDenominator}.zip`;
         await saveBinaryFile(bytes, fname, 'ZIP-arkiv', '.zip');
@@ -2601,6 +2904,11 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
       slicesCanvasEl = null;
       pavingCanvasEl = null;
       dimsReadoutEl = null;
+      terrainSpanEl = null;
+      terrainWarnSlotEl = null;
+      sliceLimitWarnSlotEl = null;
+      sheetCountEl = null;
+      oversizedWarnSlotEl = null;
     },
   };
 }

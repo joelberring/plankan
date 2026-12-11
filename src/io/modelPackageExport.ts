@@ -20,7 +20,18 @@ import type {
   PhysicalModelConfig,
   SurroundingRoofForm,
 } from '../engine/physicalModel';
-import type { TerrainMesh3D, TerrainSliceLevel } from '../engine/terrainSlices';
+import type {
+  ModelWorkspacePresetId,
+  ModelWorkspaceSpec,
+  PaginatedSliceSheet,
+  TerrainMesh3D,
+  TerrainSliceLevel,
+} from '../engine/terrainSlices';
+import {
+  checkCutoutFitsWorkspace,
+  paginateTerrainSlicesToSheets,
+  resolveModelWorkspace,
+} from '../engine/terrainSlices';
 import type { Coord2D, LineString2D, PlanMetadata, Polygon2D, Ring2D } from '../engine/types';
 import { embedArimoFontSet, PdfBackend, PT_PER_MM } from '../render/pdfBackend';
 import {
@@ -42,6 +53,21 @@ export interface TerrainSlicesExportOptions {
   readonly levelIndex?: number;
   readonly gapMm?: number;
   readonly columns?: number;
+  readonly workspace?: Partial<ModelWorkspaceSpec> | ModelWorkspacePresetId;
+}
+
+export interface PaginatedSheetFile {
+  readonly sheetNumber: number;
+  readonly filename: string;
+  readonly content: string;
+}
+
+export interface PaginatedExportResult {
+  readonly sheets: readonly PaginatedSheetFile[];
+  readonly workspaceWidthMm: number;
+  readonly workspaceHeightMm: number;
+  readonly oversizedParts: readonly string[];
+  readonly warning: string | null;
 }
 
 export interface PhysicalModelZipInput {
@@ -52,6 +78,7 @@ export interface PhysicalModelZipInput {
   readonly frame: ModelFrame;
   readonly cfg: PhysicalModelConfig;
   readonly meta?: PlanMetadata | null;
+  readonly workspace?: Partial<ModelWorkspaceSpec> | ModelWorkspacePresetId;
 }
 
 // ---------------------------------------------------------------------------
@@ -506,16 +533,11 @@ function computeSliceLayout(
   return { placements, totalWidthMm, totalHeightMm };
 }
 
-/**
- * Exports 1 m terrain foam-board contour slices as R2000 DXF (`$INSUNITS = 4`, mm).
- * Layers: `CUT` (ACI 1 red), `SCORE_NEXT` (ACI 5 blue), `SCORE_HUS` (ACI 4 cyan), `LABEL` (ACI 3 green).
- */
-export function exportTerrainSlicesDxf(
-  slices: readonly TerrainSliceLevel[],
+function renderSlicesSheetDxf(
+  placements: readonly SlicePlacement[],
   frame: ModelFrame,
-  options: TerrainSlicesExportOptions = {},
+  extraComments: readonly string[] = [],
 ): string {
-  const { placements } = computeSliceLayout(slices, frame, options);
   const w = new MmDxfWriter();
   w.pair(0, 'SECTION');
   w.pair(2, 'ENTITIES');
@@ -588,9 +610,53 @@ export function exportTerrainSlicesDxf(
     ],
     [
       `Fysisk modell - Frigolitskivor (${frame.contourStepM} m ekvidistans, skala 1:${frame.scaleDenominator}, mm)`,
+      ...extraComments,
       CATALOG_ATTRIBUTION,
     ],
   );
+}
+
+/**
+ * Exports 1 m terrain foam-board contour slices as R2000 DXF (`$INSUNITS = 4`, mm).
+ * Layers: `CUT` (ACI 1 red), `SCORE_NEXT` (ACI 5 blue), `SCORE_HUS` (ACI 4 cyan), `LABEL` (ACI 3 green).
+ */
+export function exportTerrainSlicesDxf(
+  slices: readonly TerrainSliceLevel[],
+  frame: ModelFrame,
+  options: TerrainSlicesExportOptions = {},
+): string {
+  const { placements } = computeSliceLayout(slices, frame, options);
+  return renderSlicesSheetDxf(placements, frame);
+}
+
+function formatSheetNumber(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+export function exportTerrainSlicesPaginatedDxf(
+  slices: readonly TerrainSliceLevel[],
+  frame: ModelFrame,
+  options: {
+    readonly workspace?: Partial<ModelWorkspaceSpec> | ModelWorkspacePresetId;
+    readonly baseFilename?: string;
+  } = {},
+): PaginatedExportResult {
+  const base = options.baseFilename ?? 'mark_frigolit_1m';
+  const pagination = paginateTerrainSlicesToSheets(slices, frame, options.workspace);
+  const sheets: PaginatedSheetFile[] = pagination.sheets.map((sheet: PaginatedSliceSheet) => ({
+    sheetNumber: sheet.sheetNumber,
+    filename: `${base}_ark_${formatSheetNumber(sheet.sheetNumber)}.dxf`,
+    content: renderSlicesSheetDxf(sheet.placements, frame, [
+      `Ark ${sheet.sheetNumber}/${pagination.sheets.length} (arbetsyta ${sheet.widthMm.toFixed(0)} x ${sheet.heightMm.toFixed(0)} mm)`,
+    ]),
+  }));
+  return {
+    sheets,
+    workspaceWidthMm: pagination.workspaceWidthMm,
+    workspaceHeightMm: pagination.workspaceHeightMm,
+    oversizedParts: pagination.oversizedParts,
+    warning: pagination.warning,
+  };
 }
 
 function polygonToSvgPathD(
@@ -629,15 +695,13 @@ function polylineToSvgPathD(
   return parts.join(' ');
 }
 
-/**
- * Exports 1 m terrain foam-board slices as pure vector SVG in exact millimeters (`viewBox` in mm).
- */
-export function exportTerrainSlicesSvg(
-  slices: readonly TerrainSliceLevel[],
+function renderSlicesSheetSvg(
+  placements: readonly SlicePlacement[],
+  totalWidthMm: number,
+  totalHeightMm: number,
   frame: ModelFrame,
-  options: TerrainSlicesExportOptions = {},
+  sheetTitleSuffix = '',
 ): string {
-  const { placements, totalWidthMm, totalHeightMm } = computeSliceLayout(slices, frame, options);
   const wStr = fmtNum(totalWidthMm);
   const hStr = fmtNum(totalHeightMm);
 
@@ -699,7 +763,7 @@ export function exportTerrainSlicesSvg(
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     `<svg xmlns="http://www.w3.org/2000/svg" width="${wStr}mm" height="${hStr}mm" viewBox="0 0 ${wStr} ${hStr}">`,
-    `  <title>Frigolitskivor (${frame.contourStepM} m) 1:${frame.scaleDenominator}</title>`,
+    `  <title>Frigolitskivor (${frame.contourStepM} m) 1:${frame.scaleDenominator}${sheetTitleSuffix}</title>`,
     `  <g id="${MODEL_DXF_LAYER_CUT}">${cutPaths.join('')}</g>`,
     `  <g id="${MODEL_DXF_LAYER_SCORE_NEXT}">${scoreNextPaths.join('')}</g>`,
     `  <g id="${MODEL_DXF_LAYER_SCORE_HUS}">${scoreHusPaths.join('')}</g>`,
@@ -707,6 +771,48 @@ export function exportTerrainSlicesSvg(
     '</svg>',
     '',
   ].join('\n');
+}
+
+/**
+ * Exports 1 m terrain foam-board slices as pure vector SVG in exact millimeters (`viewBox` in mm).
+ */
+export function exportTerrainSlicesSvg(
+  slices: readonly TerrainSliceLevel[],
+  frame: ModelFrame,
+  options: TerrainSlicesExportOptions = {},
+): string {
+  const { placements, totalWidthMm, totalHeightMm } = computeSliceLayout(slices, frame, options);
+  return renderSlicesSheetSvg(placements, totalWidthMm, totalHeightMm, frame);
+}
+
+export function exportTerrainSlicesPaginatedSvg(
+  slices: readonly TerrainSliceLevel[],
+  frame: ModelFrame,
+  options: {
+    readonly workspace?: Partial<ModelWorkspaceSpec> | ModelWorkspacePresetId;
+    readonly baseFilename?: string;
+  } = {},
+): PaginatedExportResult {
+  const base = options.baseFilename ?? 'mark_frigolit_1m';
+  const pagination = paginateTerrainSlicesToSheets(slices, frame, options.workspace);
+  const sheets: PaginatedSheetFile[] = pagination.sheets.map((sheet: PaginatedSliceSheet) => ({
+    sheetNumber: sheet.sheetNumber,
+    filename: `${base}_ark_${formatSheetNumber(sheet.sheetNumber)}.svg`,
+    content: renderSlicesSheetSvg(
+      sheet.placements,
+      sheet.widthMm,
+      sheet.heightMm,
+      frame,
+      ` — Ark ${sheet.sheetNumber}/${pagination.sheets.length}`,
+    ),
+  }));
+  return {
+    sheets,
+    workspaceWidthMm: pagination.workspaceWidthMm,
+    workspaceHeightMm: pagination.workspaceHeightMm,
+    oversizedParts: pagination.oversizedParts,
+    warning: pagination.warning,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -822,6 +928,66 @@ export function exportPavingCardboardSvg(
     '</svg>',
     '',
   ].join('\n');
+}
+
+export function exportPavingCardboardPaginatedDxf(
+  cutout: PavingCardboardCutout,
+  frame: ModelFrame,
+  options: {
+    readonly workspace?: Partial<ModelWorkspaceSpec> | ModelWorkspacePresetId;
+    readonly baseFilename?: string;
+  } = {},
+): PaginatedExportResult {
+  const base = options.baseFilename ?? 'vag_hordgjort_papp';
+  const fit = checkCutoutFitsWorkspace(
+    'Papp & fräs',
+    cutout.frameWidthMm,
+    cutout.frameHeightMm,
+    options.workspace,
+  );
+  return {
+    sheets: [
+      {
+        sheetNumber: 1,
+        filename: `${base}_ark_01.dxf`,
+        content: exportPavingCardboardDxf(cutout, frame),
+      },
+    ],
+    workspaceWidthMm: fit.workspaceWidthMm,
+    workspaceHeightMm: fit.workspaceHeightMm,
+    oversizedParts: fit.oversizedParts,
+    warning: fit.warning,
+  };
+}
+
+export function exportPavingCardboardPaginatedSvg(
+  cutout: PavingCardboardCutout,
+  frame: ModelFrame,
+  options: {
+    readonly workspace?: Partial<ModelWorkspaceSpec> | ModelWorkspacePresetId;
+    readonly baseFilename?: string;
+  } = {},
+): PaginatedExportResult {
+  const base = options.baseFilename ?? 'vag_hordgjort_papp';
+  const fit = checkCutoutFitsWorkspace(
+    'Papp & fräs',
+    cutout.frameWidthMm,
+    cutout.frameHeightMm,
+    options.workspace,
+  );
+  return {
+    sheets: [
+      {
+        sheetNumber: 1,
+        filename: `${base}_ark_01.svg`,
+        content: exportPavingCardboardSvg(cutout, frame),
+      },
+    ],
+    workspaceWidthMm: fit.workspaceWidthMm,
+    workspaceHeightMm: fit.workspaceHeightMm,
+    oversizedParts: fit.oversizedParts,
+    warning: fit.warning,
+  };
 }
 
 function tracePolygonInPainter(
@@ -1412,41 +1578,52 @@ export async function exportAssemblyKeyPdf(
 // 4. Complete Physical Model .zip Package
 // ---------------------------------------------------------------------------
 
-function buildModelInfoText(input: PhysicalModelZipInput): string {
+function buildModelInfoText(
+  input: PhysicalModelZipInput,
+  sliceFiles: readonly string[],
+  pavingFiles: readonly string[],
+  workspaceWidthMm: number,
+  workspaceHeightMm: number,
+  warnings: readonly string[],
+): string {
   const { buildings, terrainSlices, terrainMesh, pavingCutout, frame, cfg, meta } = input;
   const propCount = buildings.filter((b) => b.kind === 'proposal').length;
   const surrCount = buildings.filter((b) => b.kind === 'surrounding').length;
 
   const lines = [
     '========================================================================',
-    'FYSISK MODELL — EXPORTPAKET (PLANVERKTYGET)',
+    'FYSISK MODELL — EXPORTPAKET (PLANKAN)',
     '========================================================================',
     `Plannamn:         ${meta?.plannamn ?? 'Detaljplan'}`,
     `Kommun:           ${meta?.kommunnamn ?? '-'}`,
     `Koordinatsystem:  ${meta?.crs_plan ?? '-'} / ${meta?.crs_hojd ?? 'RH 2000'}`,
     `Skala:            1:${cfg.scaleDenominator} (1 m = ${frame.mmPerM.toFixed(3)} mm)`,
-    `Modellutsnitt:    ${frame.widthM.toFixed(1)} x ${frame.heightM.toFixed(1)} m (${frame.widthMm.toFixed(1)} x ${frame.heightMm.toFixed(1)} mm)`,
-    `Rotation:         ${frame.rotationDeg.toFixed(1)} grader`,
+    `Modellutsnitt:    ${frame.widthM.toFixed(1)} × ${frame.heightM.toFixed(1)} m (${frame.widthMm.toFixed(1)} × ${frame.heightMm.toFixed(1)} mm)`,
+    `Arbetsyta (skär): ${workspaceWidthMm.toFixed(0)} × ${workspaceHeightMm.toFixed(0)} mm`,
+    `Rotation:         ${frame.rotationDeg.toFixed(1)}°`,
     `Ekvidistans:      ${cfg.contourStepM} m -> skivtjocklek ${frame.sliceThicknessMm.toFixed(2)} mm`,
-    `Terrangspann:     ${terrainMesh.minZ.toFixed(2)} .. ${terrainMesh.maxZ.toFixed(2)} m (bas ${terrainMesh.baseZ.toFixed(2)} m, lage: ${terrainMesh.mode})`,
-    `Frigolitskivor:   ${terrainSlices.length} nivaer`,
+    `Terrängspann:     ${terrainMesh.minZ.toFixed(2)} .. ${terrainMesh.maxZ.toFixed(2)} m (bas ${terrainMesh.baseZ.toFixed(2)} m, läge: ${terrainMesh.mode})`,
+    `Frigolitskivor:   ${terrainSlices.length} nivåer`,
     `Sockeldjup:       ${cfg.sockelDepthM.toFixed(1)} m`,
-    `STL-utlaggning:   ${cfg.stlLayoutMode === 'flat_grid' ? 'Plattlagt pa Z=0 med 4 mm mellanrum (utan stodmaterial)' : 'Verklig terranghojd (terrain_coords)'}`,
-    `Byggnader:        ${propCount} forslag (P1..P${propCount}), ${surrCount} omgivande (B1..B${surrCount})`,
-    `Papp-utskarning:  ${pavingCutout.cutPolygonsMm.length} vag-/torgytor, ${pavingCutout.curbLinesMm.length} kantstenar, ${pavingCutout.detailLinesMm.length} detaljer`,
+    `STL-utläggning:   ${cfg.stlLayoutMode === 'flat_grid' ? 'Plattlagt på Z=0 med 4 mm mellanrum (utan stödmaterial)' : 'Verklig terränghöjd (terrain_coords)'}`,
+    `Byggnader:        ${propCount} förslag (P1..P${propCount}), ${surrCount} omgivande (B1..B${surrCount})`,
+    `Papp-utskärning:  ${pavingCutout.cutPolygonsMm.length} väg-/torgytor, ${pavingCutout.curbLinesMm.length} kantstenar, ${pavingCutout.detailLinesMm.length} detaljer`,
     '',
-    'INNEHALL I PAKETET:',
-    '- hus_forslag.stl             3D-utskrift forslagna byggnader (mm, binär STL)',
-    '- hus_omgivning.stl           3D-utskrift omgivande byggnader (mm, binär STL)',
-    '- hus_alla.obj (+ .mtl)       Alla byggnader med materialgrupper (mm)',
-    '- mark_frigolit_1m.dxf        Laserskarning frigolitskivor ($INSUNITS=4 mm: CUT, SCORE_NEXT, SCORE_HUS, LABEL)',
-    '- mark_frigolit_1m.svg        Vektor-SVG frigolitskivor i exakta mm',
-    '- mark_3d_terrang.stl         Vattentat 3D-terrangmesh for 3D-utskrift/CNC (mm)',
-    '- vag_hordgjort_papp.dxf      Laserskarning/frasning papp ($INSUNITS=4 mm: CUT, MILL_KANTSTEN, MILL_DETALJ, REF)',
-    '- vag_hordgjort_papp.svg      Vektor-SVG papp & fras i exakta mm',
-    '- vag_hordgjort_papp_1_1.pdf  1:1 mm skarmall for utskrift (100 % skala)',
-    '- hus_monteringskarta.pdf     Numrerad oversiktskarta P1..Pn / B1..Bn + tabell',
-    '- 00_modellinfo.txt           Denna sammanfattning',
+    'INNEHÅLL I PAKETET:',
+    '- hus_forslag.stl               3D-utskrift föreslagna byggnader (mm, binär STL)',
+    '- hus_omgivning.stl             3D-utskrift omgivande byggnader (mm, binär STL)',
+    '- hus_alla.obj (+ .mtl)         Alla byggnader med materialgrupper (mm)',
+    ...sliceFiles.map(
+      (f) => `- ${f.padEnd(28, ' ')}  Laserskärning frigolitskivor ($INSUNITS=4 mm: CUT, SCORE_NEXT, SCORE_HUS, LABEL)`,
+    ),
+    '- mark_3d_terrang.stl           Vattentät 3D-terrängmesh för 3D-utskrift/CNC (mm)',
+    ...pavingFiles.map(
+      (f) => `- ${f.padEnd(28, ' ')}  Laserskärning/fräsning papp ($INSUNITS=4 mm: CUT, MILL_KANTSTEN, MILL_DETALJ, REF)`,
+    ),
+    '- vag_hordgjort_papp_1_1.pdf    1:1 mm skärmall för utskrift (100 % skala)',
+    '- hus_monteringskarta.pdf       Numrerad översiktskarta P1..Pn / B1..Bn + tabell',
+    '- 00_modellinfo.txt             Denna sammanfattning',
+    ...(warnings.length > 0 ? ['', 'VARNINGAR:', ...warnings.map((w) => `- ${w}`)] : []),
     '',
     'FYSISK MODELL — EJ JURIDISKT BINDANDE',
     CATALOG_ATTRIBUTION,
@@ -1456,11 +1633,11 @@ function buildModelInfoText(input: PhysicalModelZipInput): string {
 }
 
 /**
- * Packages all physical model deliverables (binary STLs, OBJ+MTL, foam-board DXF/SVG,
- * cardboard DXF/SVG/1:1 PDF, assembly key PDF, and README) into a single `.zip` buffer.
+ * Packages all physical model deliverables (binary STLs, OBJ+MTL, foam-board DXF/SVG sheets,
+ * cardboard DXF/SVG sheets & 1:1 PDF, assembly key PDF, and README) into a single `.zip` buffer.
  */
 export async function exportPhysicalModelZip(input: PhysicalModelZipInput): Promise<Uint8Array> {
-  const { buildings, terrainSlices, terrainMesh, pavingCutout, frame, cfg, meta } = input;
+  const { buildings, terrainSlices, terrainMesh, pavingCutout, frame, cfg, meta, workspace } = input;
 
   const proposalStl = exportPhysicalBuildingsToBinaryStl(buildings, cfg, 'proposal');
   const surroundingStl = exportPhysicalBuildingsToBinaryStl(buildings, cfg, 'surrounding');
@@ -1471,34 +1648,64 @@ export async function exportPhysicalModelZip(input: PhysicalModelZipInput): Prom
     mtlFilename: 'hus_alla.mtl',
   });
 
-  const slicesDxf = exportTerrainSlicesDxf(terrainSlices, frame, { layout: 'sheets' });
-  const slicesSvg = exportTerrainSlicesSvg(terrainSlices, frame, { layout: 'sheets' });
+  const slicesDxf = exportTerrainSlicesPaginatedDxf(terrainSlices, frame, { workspace });
+  const slicesSvg = exportTerrainSlicesPaginatedSvg(terrainSlices, frame, { workspace });
 
-  const pavingDxf = exportPavingCardboardDxf(pavingCutout, frame);
-  const pavingSvg = exportPavingCardboardSvg(pavingCutout, frame);
+  const pavingDxf = exportPavingCardboardPaginatedDxf(pavingCutout, frame, { workspace });
+  const pavingSvg = exportPavingCardboardPaginatedSvg(pavingCutout, frame, { workspace });
 
   const [pavingPdf, assemblyPdf] = await Promise.all([
     exportPavingCardboardPdf(pavingCutout, frame),
     exportAssemblyKeyPdf(buildings, frame, cfg, meta),
   ]);
 
-  const infoTxt = buildModelInfoText(input);
-
-  return zipSync(
-    {
-      '00_modellinfo.txt': strToU8(infoTxt),
-      'hus_forslag.stl': proposalStl,
-      'hus_omgivning.stl': surroundingStl,
-      'hus_alla.obj': strToU8(objRes.obj),
-      'hus_alla.mtl': strToU8(objRes.mtl),
-      'mark_frigolit_1m.dxf': strToU8(slicesDxf),
-      'mark_frigolit_1m.svg': strToU8(slicesSvg),
-      'mark_3d_terrang.stl': terrainStl,
-      'vag_hordgjort_papp.dxf': strToU8(pavingDxf),
-      'vag_hordgjort_papp.svg': strToU8(pavingSvg),
-      'vag_hordgjort_papp_1_1.pdf': pavingPdf,
-      'hus_monteringskarta.pdf': assemblyPdf,
-    },
-    { level: 6 },
+  const ws = resolveModelWorkspace(workspace);
+  const warnings = Array.from(
+    new Set(
+      [slicesDxf.warning, pavingDxf.warning].filter((w): w is string => Boolean(w)),
+    ),
   );
+  const sliceFileNames = [
+    ...slicesDxf.sheets.map((s) => s.filename),
+    ...slicesSvg.sheets.map((s) => s.filename),
+  ];
+  const pavingFileNames = [
+    ...pavingDxf.sheets.map((s) => s.filename),
+    ...pavingSvg.sheets.map((s) => s.filename),
+  ];
+
+  const infoTxt = buildModelInfoText(
+    input,
+    sliceFileNames,
+    pavingFileNames,
+    ws.widthMm,
+    ws.heightMm,
+    warnings,
+  );
+
+  const entries: Record<string, Uint8Array> = {
+    '00_modellinfo.txt': strToU8(infoTxt),
+    'hus_forslag.stl': proposalStl,
+    'hus_omgivning.stl': surroundingStl,
+    'hus_alla.obj': strToU8(objRes.obj),
+    'hus_alla.mtl': strToU8(objRes.mtl),
+    'mark_3d_terrang.stl': terrainStl,
+    'vag_hordgjort_papp_1_1.pdf': pavingPdf,
+    'hus_monteringskarta.pdf': assemblyPdf,
+  };
+
+  for (const s of slicesDxf.sheets) {
+    entries[s.filename] = strToU8(s.content);
+  }
+  for (const s of slicesSvg.sheets) {
+    entries[s.filename] = strToU8(s.content);
+  }
+  for (const s of pavingDxf.sheets) {
+    entries[s.filename] = strToU8(s.content);
+  }
+  for (const s of pavingSvg.sheets) {
+    entries[s.filename] = strToU8(s.content);
+  }
+
+  return zipSync(entries, { level: 6 });
 }
