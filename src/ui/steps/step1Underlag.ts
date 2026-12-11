@@ -1648,13 +1648,7 @@ export function renderStep1Underlag(
 
     footer.append(taraBtn, aboutBtn);
 
-    const credit = document.createElement('p');
-    credit.className = 'pv-start-kredit';
-    credit.setAttribute('data-testid', 'start-painting-credit');
-    credit.textContent = I18N_SV.step1.startPaintingCredit;
-    credit.hidden = true;
-
-    card.append(logoRow, tag, actions, divider, secondary, note, footer, credit);
+    card.append(logoRow, tag, actions, divider, secondary, note, footer);
     start.append(backdrop, card);
     stageEl.appendChild(start);
   }

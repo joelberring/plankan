@@ -43,7 +43,6 @@ export const I18N_SV = {
     title: 'Underlag och projekt',
     intro:
       'Skapa en ny detaljplan, öppna ett befintligt planprojekt (.gpkg) eller läs in en grundkarta (.gpkg, .dxf eller .dwg).',
-    startPaintingCredit: '',
     openPlanBtn: 'Öppna planprojekt (.gpkg)',
     savePlanBtn: 'Spara .gpkg',
     openGrundkartaBtn: 'Öppna grundkarta (.gpkg / .dxf / .dwg)',

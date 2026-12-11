@@ -98,18 +98,11 @@ const cssBytes = styleTotalBytes - uiFontDataUriBytes;
 
 // Parse <script> blocks
 let scriptTotalBytes = 0;
-let startImageBytes = 0;
-let startImageDecodedBytes = 0;
 const gzItems = [];
 
 for (const scriptMatch of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) {
   const scriptContent = scriptMatch[1];
   scriptTotalBytes += Buffer.byteLength(scriptMatch[0], 'utf8');
-
-  for (const imgMatch of scriptContent.matchAll(/data:image\/webp;base64,([A-Za-z0-9+/=]+)/g)) {
-    startImageBytes += Buffer.byteLength(imgMatch[0], 'utf8');
-    startImageDecodedBytes += Buffer.from(imgMatch[1], 'base64').length;
-  }
 
   for (const gzMatch of scriptContent.matchAll(/H4sI[A-Za-z0-9+/=]+/g)) {
     const b64 = gzMatch[0];
@@ -125,7 +118,7 @@ for (const scriptMatch of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) {
 }
 
 const gzInlinedSum = gzItems.reduce((acc, item) => acc + item.inlinedBytes, 0);
-const jsBytes = scriptTotalBytes - gzInlinedSum - startImageBytes;
+const jsBytes = scriptTotalBytes - gzInlinedSum;
 const htmlWrapperBytes = totalBytes - styleTotalBytes - scriptTotalBytes;
 
 const arimoItems = gzItems.filter((i) => i.group === 'arimo');
@@ -179,11 +172,6 @@ const rows = [
     name: 'catalog.slim.json.gz',
     inlined: catalog?.inlinedBytes ?? 0,
     detail: catalog ? `gz ${formatBytes(catalog.gzBytes)} B / raw ${formatBytes(catalog.rawBytes)} B` : '-',
-  },
-  {
-    name: 'Start image (plankan-start.webp)',
-    inlined: startImageBytes,
-    detail: `decoded ${formatBytes(startImageDecodedBytes)} B`,
   },
   {
     name: 'JS (app + libs + JSON)',

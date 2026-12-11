@@ -1489,10 +1489,6 @@ textarea:focus {
   background: #cfe0d4;
 }
 
-.pv-start-kredit[hidden] {
-  display: none;
-}
-
 /* ---------- View 1: Steg 1 Underlag & Full-Bleed Map Viewport ---------- */
 .pv-map-card {
   position: relative;
