@@ -176,7 +176,7 @@ describe('Block 1 & Block 7: Grundkarta bounds, CAD text scaling, sublayers, bit
     expect(texts.filter((t) => t === '12.5')).toHaveLength(1);
 
     const contourCall = painter500.textCalls.find((c) => c.text === '12.5')!;
-    expect(contourCall.opts?.colorHex).toBe('#00B85C');
+    expect(contourCall.opts?.colorHex).toBe('#8C7F72');
     expect(contourCall.fontPt).toBeCloseTo(5.0 / (25.4 / 72), 4);
 
     const fallbackCall = painter500.textCalls.find((c) => c.text === 'Gata')!;

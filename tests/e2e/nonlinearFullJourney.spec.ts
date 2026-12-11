@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { createNewPlan } from './helpers/newPlan';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -205,7 +204,7 @@ test.describe('Icke-linjärt fullflöde & Blad tom-plan-skydd (1440x900 & 1280x8
     await expect(page.getByTestId('step5-readiness-badge')).toContainText('Redo för leverans');
     await page.getByTestId('pb-create-draft-btn').click();
     await page.getByTestId('pb-offline-tag-btn').click();
-    await expect(page.getByTestId('pb-readiness-status')).toContainText('NGP_READY');
+    await expect(page.getByTestId('pb-readiness-status')).toContainText('Klar för leverans');
 
     // 6. HOPPA BAKÅT till Underlag (Steg 1) -> ändra Plannamn & Diarienummer
     await page.locator('nav[aria-label="Arbetssteg"] button[data-step="1"]').click();
@@ -314,7 +313,7 @@ test.describe('Icke-linjärt fullflöde & Blad tom-plan-skydd (1440x900 & 1280x8
     // Regenerera & tagga planbeskrivningen mot uppdaterad plan -> 100 % täckning & 0 avvikelser
     await page.getByTestId('pb-create-draft-btn').click();
     await page.getByTestId('pb-offline-tag-btn').click();
-    await expect(page.getByTestId('pb-readiness-status')).toContainText('NGP_READY');
+    await expect(page.getByTestId('pb-readiness-status')).toContainText('Klar för leverans');
     await expect(pbReadinessCard).toContainText('100 %');
     await expect(pbReadinessCard).not.toContainText('Metadataavvikelser');
     await expect(pbReadinessCard).not.toContainText('Bestämmelser utan motiv');
@@ -344,7 +343,13 @@ test.describe('Icke-linjärt fullflöde & Blad tom-plan-skydd (1440x900 & 1280x8
     await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
     await settleFrames(page);
 
-    await createNewPlan(page, { goToRita: false });
+    await page.getByTestId('start-new-plan-btn').click();
+    const dialog = page.getByTestId('kommun-dialog');
+    await expect(dialog).toBeVisible();
+    await page.getByTestId('kommun-select').selectOption('0180');
+    await page.getByTestId('new-plan-crs-select').selectOption('EPSG:3011');
+    await page.getByTestId('kommun-confirm-btn').click();
+    await expect(dialog).toHaveCount(0);
     await page.locator('nav[aria-label="Arbetssteg"] button[data-step="5"]').click();
 
     const tabs = [

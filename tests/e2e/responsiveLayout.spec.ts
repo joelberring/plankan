@@ -69,7 +69,8 @@ test('Responsive layout regression: zero collisions at 1100x800 & 850x700 across
     page.getByTestId('start-open-gpkg-btn').click(),
   ]);
   await fileChooser.setFiles(DEMO_GPKG_PATH);
-  await expect(page.getByTestId('plan-layers-table')).toBeVisible();
+  await expect(page.getByTestId('start-view')).toHaveCount(0);
+  await expect(page.getByTestId('underlag-detail-drawer')).toBeVisible();
 
   for (const step of [1, 2, 3, 4, 5, 6] as const) {
     await page.setViewportSize({ width: 1440, height: 900 });

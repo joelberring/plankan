@@ -394,7 +394,7 @@ test.describe('Block 1-7 (Fas 1-4) Full End-to-End Workflow', () => {
       await page.getByTestId('pb-create-draft-btn').click();
       await expect(page.getByTestId('pb-section-list')).toBeVisible();
       await page.getByTestId('pb-offline-tag-btn').click();
-      await expect(page.getByTestId('pb-readiness-status')).toContainText('NGP_READY');
+      await expect(page.getByTestId('pb-readiness-status')).toContainText('Klar för leverans');
 
       // Enter dummy API key & offline endpoint -> verify consent gating, deterministic fallback and zero key leakage
       const DUMMY_API_KEY = 'sk-dummy-secret-block17-never-leak-987654';
@@ -406,7 +406,7 @@ test.describe('Block 1-7 (Fas 1-4) Full End-to-End Workflow', () => {
       await expect(page.getByTestId('pb-ai-tag-btn')).toBeEnabled();
       await page.getByTestId('pb-ai-tag-btn').click();
       await expect(page.getByTestId('step5-feedback')).toContainText('offline-autotaggning');
-      await expect(page.getByTestId('pb-readiness-status')).toContainText('NGP_READY');
+      await expect(page.getByTestId('pb-readiness-status')).toContainText('Klar för leverans');
 
       // Verify dummy API key is NOT in localStorage, sessionStorage, IndexedDB, or visible DOM text
       const storageLeakCheck = await page.evaluate(async (secret) => {
@@ -645,6 +645,10 @@ test.describe('Block 1-7 (Fas 1-4) Full End-to-End Workflow', () => {
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
 
+      const detailToggle = page.getByTestId('underlag-detail-toggle');
+      if ((await detailToggle.getAttribute('aria-expanded')) !== 'true') {
+        await detailToggle.click();
+      }
       await expect(page.getByTestId('plan-layers-table')).toBeVisible();
       await expect(page.getByTestId('provisions-sections-table')).toBeVisible();
       await expect(page.getByTestId('plan-layers-table')).toContainText('anvandningsomrade');

@@ -214,7 +214,11 @@ test('F4 offline Edge E2E: new plan -> draw plangräns -> Fyll yta B & GATA -> h
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
+  await expect(page.getByTestId('start-view')).toHaveCount(0);
   const planTable = page.locator('[data-testid="plan-layers-table"]');
+  if (!(await planTable.isVisible())) {
+    await page.getByTestId('underlag-detail-toggle').click();
+  }
   await expect(planTable).toBeVisible();
   await expect(planTable.locator('tr[data-layer="planomrade"] td').nth(3)).toHaveText('1');
   await expect(planTable.locator('tr[data-layer="anvandningsomrade"] td').nth(3)).toHaveText('2');

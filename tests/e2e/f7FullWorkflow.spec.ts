@@ -176,7 +176,7 @@ test.describe('F7 Offline Edge E2E', () => {
       await page.locator('nav[aria-label="Arbetssteg"] button[data-step="6"]').click();
       await expect(page.getByTestId('step5-readiness-card')).toBeVisible();
       await expect(page.getByTestId('step5-readiness-badge')).toContainText('Redo för leverans');
-      await expect(page.getByTestId('step5-readiness-card')).toContainText('0 fel');
+      await expect(page.getByTestId('step5-readiness-card')).toContainText('Godkänd (inga fel eller varningar)');
 
       // Help modal (?) opens & closes cleanly
       await page.getByTestId('help-btn').click();
@@ -486,7 +486,12 @@ test.describe('F7 Offline Edge E2E', () => {
           page2.getByTestId('start-open-grundkarta-btn').click(),
         ]);
         await fc2.setFiles(dxfCopy);
-        await expect(page2.getByTestId('grundkarta-layers-table')).toBeVisible({ timeout: 20_000 });
+        await expect(page2.getByTestId('start-view')).toHaveCount(0, { timeout: 20_000 });
+        const gkTable2 = page2.getByTestId('grundkarta-layers-table');
+        if (!(await gkTable2.isVisible())) {
+          await page2.getByTestId('underlag-detail-toggle').click();
+        }
+        await expect(gkTable2).toBeVisible({ timeout: 20_000 });
 
         const gkCenter = await page2.evaluate(() => {
           const c = document.querySelector<HTMLCanvasElement>('[data-testid="map-canvas"]');

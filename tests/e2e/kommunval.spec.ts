@@ -36,7 +36,11 @@ test('Ny plan kräver att användaren väljer kommun och koordinatsystem', async
   await expect(ok).toBeEnabled();
   await ok.click();
   await expect(page.locator('[data-testid="kommun-dialog"]')).toHaveCount(0);
-  await expect(page.locator('[data-testid="plan-layers-table"]')).toBeVisible();
+  const planTable = page.locator('[data-testid="plan-layers-table"]');
+  if (!(await planTable.isVisible())) {
+    await page.locator('[data-testid="underlag-detail-toggle"]').click();
+  }
+  await expect(planTable).toBeVisible();
 
   await page.getByRole('button', { name: /Blad/ }).first().click();
   await expect(page.locator('[data-testid="sheet-profile-select"]')).toHaveValue('boverket_standard');

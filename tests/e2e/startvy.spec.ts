@@ -57,9 +57,13 @@ test.describe('Startvy E2E', () => {
     await page.screenshot({ path: 'test-results/startvy_new_plan_mode.png' });
     await page.getByTestId('kommun-confirm-btn').click();
     await expect(kommunDialog).toHaveCount(0);
-    await expect(page.getByTestId('plan-layers-table')).toBeVisible();
-    await expect(page.getByTestId('open-grundkarta-dxf-input')).toBeAttached();
     await expect(startView).toHaveCount(0);
+    const detailToggle = page.getByTestId('underlag-detail-toggle');
+    await expect(detailToggle).toHaveAttribute('aria-expanded', 'false');
+    await detailToggle.click();
+    await expect(page.getByTestId('plan-layers-table')).toBeVisible();
+    await expect(page.getByTestId('open-grundkarta-btn')).toBeVisible();
+    await expect(page.getByTestId('open-grundkarta-input')).toBeAttached();
 
     // Next step Teckenförklaring is also directly reachable
     await page.locator('nav[aria-label="Arbetssteg"] button[data-step="2"]').click();
@@ -95,8 +99,9 @@ test.describe('Startvy E2E', () => {
     ]);
     await fileChooser.setFiles(DEMO_PLAN_GPKG);
 
-    await expect(page.getByTestId('plan-layers-table')).toBeVisible();
     await expect(startView).toHaveCount(0);
+    await page.getByTestId('underlag-detail-toggle').click();
+    await expect(page.getByTestId('plan-layers-table')).toBeVisible();
 
     expect(failedRequests).toEqual([]);
     expect(pageErrors).toEqual([]);
@@ -129,8 +134,9 @@ test.describe('Startvy E2E', () => {
     ]);
     await fileChooser.setFiles(FIXTURE_DXF_PATH);
 
+    await expect(startView).toHaveCount(0, { timeout: 20_000 });
+    await page.getByTestId('underlag-detail-toggle').click();
     await expect(page.getByTestId('grundkarta-layers-table')).toBeVisible({ timeout: 20_000 });
-    await expect(startView).toHaveCount(0);
 
     expect(failedRequests).toEqual([]);
     expect(pageErrors).toEqual([]);
@@ -159,10 +165,16 @@ test.describe('Startvy E2E', () => {
     await page.getByTestId('kommun-select').selectOption('0180');
     await page.getByTestId('new-plan-crs-select').selectOption('EPSG:3011');
     await page.getByTestId('kommun-confirm-btn').click();
+    await expect(page.getByTestId('start-view')).toHaveCount(0);
+    await page.getByTestId('underlag-detail-toggle').click();
     await expect(page.getByTestId('plan-layers-table')).toBeVisible();
 
-    // 2. Import fixtures/demo/test_stockholm.dxf directly on Step 1
-    await page.getByTestId('open-grundkarta-dxf-input').setInputFiles(FIXTURE_DXF_PATH);
+    // 2. Import fixtures/demo/test_stockholm.dxf directly on Step 1 via unified open-grundkarta-btn
+    const [dxfChooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      page.getByTestId('open-grundkarta-btn').click(),
+    ]);
+    await dxfChooser.setFiles(FIXTURE_DXF_PATH);
     await expect(page.getByTestId('grundkarta-layers-table')).toBeVisible({ timeout: 20_000 });
     await page.waitForTimeout(400);
 
@@ -212,7 +224,7 @@ test.describe('Startvy E2E', () => {
       page.getByTestId('start-open-gpkg-btn').click(),
     ]);
     await fileChooser.setFiles(DEMO_PLAN_GPKG);
-    await expect(page.getByTestId('plan-layers-table')).toBeVisible();
+    await expect(page.getByTestId('start-view')).toHaveCount(0);
 
     const canvas = page.getByTestId('map-canvas');
     const panel = page.locator('.pv-panel');
@@ -223,7 +235,13 @@ test.describe('Startvy E2E', () => {
 
     await expect(panelToggle).toBeVisible();
     await expect(panel).toBeVisible();
+    // Detail drawer starts collapsed by default; expand it to inspect contents & toggle round-trip
+    await expect(detailToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(detail).toBeHidden();
+    await detailToggle.click();
+    await expect(detailToggle).toHaveAttribute('aria-expanded', 'true');
     await expect(detail).toBeVisible();
+    await expect(page.getByTestId('plan-layers-table')).toBeVisible();
 
     // Collapse and re-expand an individual card section
     await expect(page.getByTestId('new-plan-btn')).toBeVisible();
@@ -352,6 +370,7 @@ test.describe('Startvy E2E', () => {
     await expect(page.getByTestId('map-canvas')).toBeVisible();
     await expect(page.getByTestId('rita-open-underlag-btn')).toBeVisible();
     await page.getByTestId('rita-open-underlag-btn').click();
+    await page.getByTestId('underlag-detail-toggle').click();
     await expect(page.getByTestId('plan-layers-table')).toBeVisible();
 
     expect(failedRequests).toEqual([]);

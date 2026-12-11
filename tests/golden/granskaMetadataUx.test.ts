@@ -193,10 +193,17 @@ describe('Granska metadata UX (META_*)', () => {
     );
     expect(issueCard).not.toBeNull();
     expect(issueCard!.textContent).toContain('Planmetadata (ej ritfel)');
+    expect(issueCard!.textContent).toContain('Diarienummer saknas i planuppgifterna.');
     expect(issueCard!.textContent).not.toContain('Plangräns / planområde');
     expect(issueCard!.textContent).not.toMatch(/N\s+\d+.*\/\s*E\s+\d+/);
     expect(issueCard!.textContent).not.toContain('Visa');
     expect(issueCard!.textContent).not.toContain('Rita plan');
+    const techDetails = issueCard!.querySelector<HTMLDetailsElement>(
+      'details[data-testid="issue-tech-details"]',
+    );
+    expect(techDetails).not.toBeNull();
+    expect(techDetails!.open).toBe(false);
+    expect(techDetails!.textContent).toContain('META_REQUIRED_FIELD');
 
     const teckenBtn = issueCard!.querySelector<HTMLButtonElement>(
       '[data-testid="granska-meta-teckenforklaring-btn"]',

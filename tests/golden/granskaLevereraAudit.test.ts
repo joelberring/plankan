@@ -244,6 +244,28 @@ describe('Granska & Leverera Audit Regressions', () => {
     const selectedItems = stageEl.querySelectorAll('[data-testid="validation-issue-item"].is-selected');
     expect(selectedItems.length).toBe(1);
     expect(selectedItems[0].getAttribute('data-code')).toBe('META_MISSING_PLANOMRADE');
+    expect(selectedItems[0].textContent).toContain(
+      'Planen saknar planområde. Rita plangränsen i Rita plan.',
+    );
+
+    // Technical code is tucked inside a collapsed <details> ("Tekniska detaljer")
+    const techDetails = selectedItems[0].querySelector<HTMLDetailsElement>(
+      'details[data-testid="issue-tech-details"]',
+    );
+    expect(techDetails).not.toBeNull();
+    expect(techDetails!.open).toBe(false);
+    expect(techDetails!.querySelector('summary')?.textContent).toBe('Tekniska detaljer');
+    expect(techDetails!.textContent).toContain('META_MISSING_PLANOMRADE');
+
+    // Only one "Gå till Blad" and one "Kör om kontroll" inside Granska
+    expect(stageEl.querySelectorAll('[data-testid="granska-revalidate-btn"]').length).toBe(1);
+    expect(stageEl.querySelectorAll('[data-testid="granska-go-to-blad-btn"]').length).toBe(1);
+
+    // e-tal card has plain-Swedish explanation and tooltip
+    const etalCard = stageEl.querySelector<HTMLElement>('[data-testid="kf-etal-card"]');
+    expect(etalCard).not.toBeNull();
+    expect(etalCard!.textContent).toContain('Bruttoarea (BTA)');
+    expect(etalCard!.getAttribute('data-tooltip-desc')).toContain('byggnadsarea');
 
     // META_MISSING_PLANOMRADE gets direct Rita plan shortcut
     const ritaShortcut = stageEl.querySelector<HTMLButtonElement>(
@@ -353,9 +375,20 @@ describe('Granska & Leverera Audit Regressions', () => {
       },
     );
 
-    // Cross-validation status must immediately flip from NGP_READY to INCOMPLETE
+    // Cross-validation status must immediately flip from Klar för leverans to Ej klar för leverans
     const statusBadge = stageEl.querySelector('[data-testid="pb-readiness-status"]');
-    expect(statusBadge?.textContent).toBe('INCOMPLETE');
+    expect(statusBadge?.textContent).toBe('Ej klar för leverans');
+
+    // Plain-Swedish UI labels without developer jargon and only one .gpkg button
+    const readinessCardEl = stageEl.querySelector('[data-testid="step5-readiness-card"]');
+    expect(readinessCardEl?.textContent).toContain('Planlager');
+    expect(readinessCardEl?.textContent).toContain('Grundkartelager');
+    expect(readinessCardEl?.textContent).not.toContain('11 kanoniska');
+    expect(readinessCardEl?.textContent).not.toContain('gk_*');
+    expect(readinessCardEl?.textContent).not.toContain('0 fel');
+    expect(stageEl.textContent).not.toContain('exkluderar strikt');
+    expect(stageEl.querySelectorAll('[data-testid="export-plan-gpkg-btn"]').length).toBe(1);
+    expect(stageEl.querySelector('[data-testid="export-grundkarta-gpkg-btn"]')).toBeNull();
 
     const pbCard = stageEl.querySelector('[data-testid="pb-readiness-card"]');
     expect(pbCard?.textContent).toContain('Bestämmelser utan motiv');
@@ -404,11 +437,17 @@ describe('Granska & Leverera Audit Regressions', () => {
       },
     );
 
+    // Delivery ZIP button must be disabled with inline plain-Swedish explanation on empty plan
+    const zipBtn = stageEl.querySelector<HTMLButtonElement>('[data-testid="export-delivery-zip-btn"]');
+    expect(zipBtn).not.toBeNull();
+    expect(zipBtn!.disabled).toBe(true);
+    const zipReason = stageEl.querySelector('[data-testid="delivery-zip-disabled-reason"]');
+    expect(zipReason?.textContent).toContain('Leveranspaketet kan inte skapas');
+
     const exportBtnIds = [
       'export-ngp-btn',
       'export-dxf-btn',
       'export-samradsvy-btn',
-      'export-delivery-zip-btn',
       'export-plankarta-pdf-btn',
       'export-sections-pdf-btn',
       'export-volume-obj-btn',
@@ -496,5 +535,99 @@ describe('Granska & Leverera Audit Regressions', () => {
     expect(ngpInZip.toLowerCase()).not.toContain('byggratt_3d');
     expect(ngpInZip.toLowerCase()).not.toContain('ill-yta-noise');
     expect(ngpInZip.toLowerCase()).not.toContain('byggratt-noise');
+  });
+
+  it('Step 5 Leverera disables delivery ZIP with inline reason for missing plan or blocking validation errors, and enables it when ready', () => {
+    const railEl = document.createElement('div');
+    const stageEl = document.createElement('div');
+    const panelEl = document.createElement('div');
+    document.body.replaceChildren(railEl, stageEl, panelEl);
+
+    // 1. Missing plan (planDoc: null)
+    const cleanupNull = renderStep5Leverera(
+      railEl,
+      stageEl,
+      panelEl,
+      {
+        planDoc: null,
+        planFileName: null,
+        crs: 'EPSG:3011',
+        grundkartaDoc: null,
+        grundkartaFileName: null,
+        grundkartaLayers: [],
+        ...defaultSheetState(),
+        feedback: null,
+      },
+      { onGoToGranska: vi.fn(), onFeedback: vi.fn() },
+    );
+    const nullZipBtn = stageEl.querySelector<HTMLButtonElement>('[data-testid="export-delivery-zip-btn"]');
+    expect(nullZipBtn?.disabled).toBe(true);
+    expect(
+      stageEl.querySelector('[data-testid="delivery-zip-disabled-reason"]')?.textContent,
+    ).toContain('Leveranspaketet kan inte skapas');
+    cleanupNull();
+
+    // 2. Plan with geometry but blocking validation error (missing diarienummer)
+    const catalog = BoverketCatalog.load();
+    const { layers } = makeReadyPlan(catalog);
+    const badLayers: PlanLayersMap = {
+      ...layers,
+      planomrade: layers.planomrade.map((f) => ({
+        ...f,
+        properties: { ...f.properties, diarienummer: null },
+      })),
+    };
+    const badDoc = syncEngineLayersToGpkgDoc(null, badLayers, 'EPSG:3011');
+    const cleanupErr = renderStep5Leverera(
+      railEl,
+      stageEl,
+      panelEl,
+      {
+        planDoc: badDoc,
+        planFileName: 'bad.gpkg',
+        crs: 'EPSG:3011',
+        grundkartaDoc: null,
+        grundkartaFileName: null,
+        grundkartaLayers: [],
+        ...defaultSheetState(),
+        feedback: null,
+      },
+      { onGoToGranska: vi.fn(), onFeedback: vi.fn() },
+    );
+    const errZipBtn = stageEl.querySelector<HTMLButtonElement>('[data-testid="export-delivery-zip-btn"]');
+    expect(errZipBtn?.disabled).toBe(true);
+    expect(
+      stageEl.querySelector('[data-testid="delivery-zip-disabled-reason"]')?.textContent,
+    ).toContain('granskningsfel');
+    cleanupErr();
+
+    // 3. Valid ready plan -> ZIP enabled, no disabled reason, plain-Swedish readiness card
+    const { doc: readyDoc } = makeReadyPlan(catalog);
+    const cleanupOk = renderStep5Leverera(
+      railEl,
+      stageEl,
+      panelEl,
+      {
+        planDoc: readyDoc,
+        planFileName: 'ready.gpkg',
+        crs: 'EPSG:3011',
+        grundkartaDoc: null,
+        grundkartaFileName: null,
+        grundkartaLayers: [],
+        ...defaultSheetState(),
+        feedback: null,
+      },
+      { onGoToGranska: vi.fn(), onFeedback: vi.fn() },
+    );
+    const okZipBtn = stageEl.querySelector<HTMLButtonElement>('[data-testid="export-delivery-zip-btn"]');
+    expect(okZipBtn?.disabled).toBe(false);
+    expect(stageEl.querySelector('[data-testid="delivery-zip-disabled-reason"]')).toBeNull();
+    expect(stageEl.querySelector('[data-testid="step5-readiness-badge"]')?.textContent).toBe(
+      'Redo för leverans',
+    );
+    expect(stageEl.querySelector('[data-testid="step5-readiness-card"]')?.textContent).toContain(
+      'Godkänd (inga fel eller varningar)',
+    );
+    cleanupOk();
   });
 });

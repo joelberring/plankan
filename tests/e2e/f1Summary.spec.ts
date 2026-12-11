@@ -40,7 +40,11 @@ test('F1 offline Edge E2E: engine summary card shows 671 provisions, Stockholm p
   ]);
   await fileChooser.setFiles(DEMO_GPKG_PATH);
 
+  await expect(page.getByTestId('start-view')).toHaveCount(0);
   const engineCard = page.getByTestId('engine-summary-card');
+  if (!(await engineCard.isVisible())) {
+    await page.getByTestId('underlag-detail-toggle').click();
+  }
   await expect(engineCard).toBeVisible();
   await expect(engineCard).toContainText('671 aktiva bestämmelser');
   await expect(engineCard).toContainText('Källa: Boverket, Planbestämmelsekatalogen');

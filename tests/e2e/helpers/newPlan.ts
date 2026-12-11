@@ -21,7 +21,8 @@ export async function createNewPlan(
   await page.locator('[data-testid="new-plan-crs-select"]').selectOption(opts.crs ?? 'EPSG:3011');
   await page.locator('[data-testid="kommun-confirm-btn"]').click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator('[data-testid="plan-layers-table"]')).toBeVisible();
+  await expect(page.locator('[data-testid="map-canvas"]')).toBeVisible();
+  await expect(page.locator('[data-testid="open-grundkarta-btn"]')).toBeVisible();
   await page.locator('nav[aria-label="Arbetssteg"] button[data-step="2"]').click();
   await expect(page.locator('[data-testid="legend-catalog-browser"]')).toBeVisible();
   if (opts.goToRita !== false) {
