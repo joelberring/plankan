@@ -89,6 +89,58 @@ import { I18N_SV } from '../i18n-sv';
 
 export type PhysicalModelSubViewId = '3d' | 'slices' | 'paving';
 
+export interface SheetFitResult {
+  readonly cssPxPerMm: number;
+  readonly cssW: number;
+  readonly cssH: number;
+}
+
+export function fitSheetCanvasToViewport(
+  canvas: HTMLElement,
+  viewport: HTMLElement,
+  pageWMm: number,
+  pageHMm: number,
+  padPx = 0,
+): SheetFitResult {
+  const safeW = Math.max(1, pageWMm);
+  const safeH = Math.max(1, pageHMm);
+
+  let padLeft = 0;
+  let padRight = 0;
+  let padTop = 0;
+  let padBottom = 0;
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const cs = window.getComputedStyle(viewport);
+    padLeft = parseFloat(cs.paddingLeft) || 0;
+    padRight = parseFloat(cs.paddingRight) || 0;
+    padTop = parseFloat(cs.paddingTop) || 0;
+    padBottom = parseFloat(cs.paddingBottom) || 0;
+  }
+
+  const extraPad = Math.max(0, padPx);
+  const clientW = viewport.clientWidth;
+  const clientH = viewport.clientHeight;
+  const availW =
+    clientW > 0
+      ? Math.max(40, clientW - padLeft - padRight - extraPad * 2)
+      : Math.max(120, 860 - extraPad * 2);
+  const availH =
+    clientH > 0
+      ? Math.max(40, clientH - padTop - padBottom - extraPad * 2)
+      : Math.max(120, 560 - extraPad * 2);
+
+  const cssPxPerMm = Math.min(availW / safeW, availH / safeH);
+  const cssW = Math.max(1, Math.floor(safeW * cssPxPerMm));
+  const cssH = Math.max(1, Math.floor(safeH * cssPxPerMm));
+
+  canvas.style.aspectRatio = `${safeW} / ${safeH}`;
+  canvas.style.width = `${cssW}px`;
+  canvas.style.height = `${cssH}px`;
+  canvas.style.objectFit = 'contain';
+
+  return { cssPxPerMm, cssW, cssH };
+}
+
 export interface PhysicalModelViewContext {
   readonly stageEl: HTMLElement;
   readonly railEl: HTMLElement;
@@ -405,13 +457,20 @@ function drawSlicesCanvas(
   selectedLevel: number | 'all',
   cfg: PhysicalModelConfig,
 ): void {
-  const rectW = Math.max(320, canvas.parentElement?.clientWidth || 860);
-  const rectH = Math.max(240, canvas.parentElement?.clientHeight || 560);
+  const parent = canvas.parentElement;
+  const rectW = Math.max(120, Math.floor(parent?.clientWidth || 860));
+  const rectH = Math.max(120, Math.floor(parent?.clientHeight || 560));
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   canvas.width = Math.round(rectW * dpr);
   canvas.height = Math.round(rectH * dpr);
-  canvas.style.width = `${rectW}px`;
-  canvas.style.height = `${rectH}px`;
+  if (parent) {
+    fitSheetCanvasToViewport(canvas, parent, rectW, rectH, 0);
+  } else {
+    canvas.style.aspectRatio = `${rectW} / ${rectH}`;
+    canvas.style.width = `${rectW}px`;
+    canvas.style.height = `${rectH}px`;
+    canvas.style.objectFit = 'contain';
+  }
 
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -629,13 +688,20 @@ function drawPavingCanvas(
   data: ComputedModelData,
   cfg: PhysicalModelConfig,
 ): void {
-  const rectW = Math.max(320, canvas.parentElement?.clientWidth || 860);
-  const rectH = Math.max(240, canvas.parentElement?.clientHeight || 560);
+  const parent = canvas.parentElement;
+  const rectW = Math.max(120, Math.floor(parent?.clientWidth || 860));
+  const rectH = Math.max(120, Math.floor(parent?.clientHeight || 560));
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   canvas.width = Math.round(rectW * dpr);
   canvas.height = Math.round(rectH * dpr);
-  canvas.style.width = `${rectW}px`;
-  canvas.style.height = `${rectH}px`;
+  if (parent) {
+    fitSheetCanvasToViewport(canvas, parent, rectW, rectH, 0);
+  } else {
+    canvas.style.aspectRatio = `${rectW} / ${rectH}`;
+    canvas.style.width = `${rectW}px`;
+    canvas.style.height = `${rectH}px`;
+    canvas.style.objectFit = 'contain';
+  }
 
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -1498,6 +1564,31 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
   let pavingCanvasEl: HTMLCanvasElement | null = null;
   let rafId: number | null = null;
   let resizeListener: (() => void) | null = null;
+  let subViewResizeObserver: ResizeObserver | null = null;
+
+  const disconnectSubViewObserver = (): void => {
+    if (subViewResizeObserver) {
+      subViewResizeObserver.disconnect();
+      subViewResizeObserver = null;
+    }
+  };
+
+  const observeSubViewContainer = (el: HTMLElement, onResize: () => void): void => {
+    disconnectSubViewObserver();
+    if (typeof ResizeObserver === 'undefined') return;
+    let prevW = el.clientWidth;
+    let prevH = el.clientHeight;
+    subViewResizeObserver = new ResizeObserver(() => {
+      if (disposed) return;
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w === prevW && h === prevH) return;
+      prevW = w;
+      prevH = h;
+      onResize();
+    });
+    subViewResizeObserver.observe(el);
+  };
 
   ctx.railEl.replaceChildren();
 
@@ -1674,6 +1765,7 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
   };
 
   const renderSubViewStage = (): void => {
+    disconnectSubViewObserver();
     if (scene3dCtl) {
       scene3dCtl.dispose();
       scene3dCtl = null;
@@ -1687,6 +1779,10 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
       vp3d.className = 'pv-3d-viewport pv-pm-3d-viewport';
       vp3d.setAttribute('data-testid', 'pm-3d-viewport');
       stageBody.replaceChildren(vp3d);
+
+      observeSubViewContainer(vp3d, () => {
+        if (!disposed && subView === '3d') scene3dCtl?.resize();
+      });
 
       if (rafId !== null) cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(() => {
@@ -1716,6 +1812,12 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
       stageBody.replaceChildren(wrap);
       slicesCanvasEl = canvas;
 
+      observeSubViewContainer(wrap, () => {
+        if (!disposed && subView === 'slices' && slicesCanvasEl) {
+          drawSlicesCanvas(slicesCanvasEl, data, selectedSliceLevel, cfg);
+        }
+      });
+
       if (rafId !== null) cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(() => {
         rafId = null;
@@ -1731,6 +1833,12 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
       wrap.appendChild(canvas);
       stageBody.replaceChildren(wrap);
       pavingCanvasEl = canvas;
+
+      observeSubViewContainer(wrap, () => {
+        if (!disposed && subView === 'paving' && pavingCanvasEl) {
+          drawPavingCanvas(pavingCanvasEl, data, cfg);
+        }
+      });
 
       if (rafId !== null) cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(() => {
@@ -2477,6 +2585,7 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
   return {
     dispose(): void {
       disposed = true;
+      disconnectSubViewObserver();
       if (rafId !== null) {
         cancelAnimationFrame(rafId);
         rafId = null;

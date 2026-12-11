@@ -51,6 +51,7 @@ import {
   listStudioStylePresets,
   listVolumeStyles,
   NON_BINDING_BANNER,
+  pageDimensionsMm,
   parseStudioDocument,
   resolveFillColor,
   resolveStudioTheme,
@@ -146,9 +147,13 @@ import type { GrundkartaLayerState } from '../panels/layerPanel';
 import { renderTitleblockPanel } from '../panels/titleblockPanel';
 import { classifyWheelNav } from '../tools/wheelNav';
 import {
+  fitSheetCanvasToViewport,
   renderPhysicalModelView,
   type PhysicalModelViewHandle,
+  type SheetFitResult,
 } from './physicalModelView';
+
+export { fitSheetCanvasToViewport, type SheetFitResult };
 
 export type Step4TabId =
   | 'plankarta'
@@ -287,8 +292,10 @@ function attachSheetPreviewZoom(
 
   const applyZoom = (): void => {
     if (baseCssW <= 0 || baseCssH <= 0) return;
-    const w = Math.max(100, Math.round(baseCssW * zoom));
-    const h = Math.max(80, Math.round(baseCssH * zoom));
+    const minScale = Math.max(100 / baseCssW, 80 / baseCssH);
+    const effScale = Math.max(zoom, Math.min(1, minScale));
+    const w = Math.max(1, Math.round(baseCssW * effScale));
+    const h = Math.max(1, Math.round(baseCssH * effScale));
     canvas.style.width = `${w}px`;
     canvas.style.height = `${h}px`;
     if (zoom > 1.001) {
@@ -342,6 +349,27 @@ function attachSheetPreviewZoom(
       applyZoom();
     },
   };
+}
+
+function observeViewportResize(
+  viewport: HTMLElement,
+  signal: AbortSignal,
+  onResize: () => void,
+): void {
+  if (typeof ResizeObserver === 'undefined') return;
+  let prevW = viewport.clientWidth;
+  let prevH = viewport.clientHeight;
+  const ro = new ResizeObserver(() => {
+    if (signal.aborted) return;
+    const w = viewport.clientWidth;
+    const h = viewport.clientHeight;
+    if (w === prevW && h === prevH) return;
+    prevW = w;
+    prevH = h;
+    onResize();
+  });
+  ro.observe(viewport);
+  signal.addEventListener('abort', () => ro.disconnect(), { once: true });
 }
 
 function buildTabStrip(
@@ -1911,6 +1939,8 @@ export function renderStep4Blad(
       viewport.className = 'pv-sheet-viewport';
       viewport.appendChild(previewCanvas);
       const previewZoomCtl = attachSheetPreviewZoom(viewport, previewCanvas, signal);
+      let lastPageW = 0;
+      let lastPageH = 0;
 
       const buildPlankartaExtras = (
         latestProject: PlanProject,
@@ -1945,19 +1975,20 @@ export function renderStep4Blad(
         );
         const model = createSbkSheetModel(latest.project, currentConfig, effDisplay);
         const [pageW, pageH] = model.pageMm;
+        lastPageW = pageW;
+        lastPageH = pageH;
         const orientLabel =
           currentConfig.orientation === 'portrait'
             ? I18N_SV.step4.portrait
             : I18N_SV.step4.landscape;
         metaEl.textContent = `${model.pageFormatLabel} ${orientLabel} · Skala 1:${model.effectiveScale} · ${model.nCols} ${model.nCols === 1 ? 'spalt' : 'spalter'} · ${Math.round(pageW)} × ${Math.round(pageH)} mm`;
 
-        const cssPxPerMm = Math.min(2.2, Math.max(0.75, 960 / Math.max(pageW, pageH)));
+        const fit = fitSheetCanvasToViewport(previewCanvas, viewport, pageW, pageH);
+        const renderPxPerMm = Math.min(2.2, Math.max(1.2, fit.cssPxPerMm));
         const dpr = Math.min(2, window.devicePixelRatio || 1);
-        const cssW = Math.max(200, Math.round(pageW * cssPxPerMm));
-        const cssH = Math.max(150, Math.round(pageH * cssPxPerMm));
-        previewCanvas.width = Math.round(cssW * dpr);
-        previewCanvas.height = Math.round(cssH * dpr);
-        previewZoomCtl.setBaseSize(cssW, cssH);
+        previewCanvas.width = Math.max(1, Math.round(pageW * renderPxPerMm * dpr));
+        previewCanvas.height = Math.max(1, Math.round(pageH * renderPxPerMm * dpr));
+        previewZoomCtl.setBaseSize(fit.cssW, fit.cssH);
 
         const extras = buildPlankartaExtras(latest.project, redrawPreview);
         previewCanvas.dataset.showSectionLines = String(Boolean(extras.showSectionLines));
@@ -1969,7 +2000,7 @@ export function renderStep4Blad(
           model,
           latest.project,
           gkItems,
-          cssPxPerMm * dpr,
+          renderPxPerMm * dpr,
           {
             labelPositions: state.labelPositions,
           },
@@ -2088,6 +2119,11 @@ export function renderStep4Blad(
         },
       );
       bindCardClearance(card);
+      observeViewportResize(viewport, signal, () => {
+        if (disposed || activeTab !== 'plankarta' || lastPageW <= 0 || lastPageH <= 0) return;
+        const fit = fitSheetCanvasToViewport(previewCanvas, viewport, lastPageW, lastPageH);
+        previewZoomCtl.setBaseSize(fit.cssW, fit.cssH);
+      });
 
       rafId = requestAnimationFrame(() => {
         rafId = null;
@@ -2117,6 +2153,9 @@ export function renderStep4Blad(
       viewport.className = 'pv-sheet-viewport pv-ill-viewport';
       viewport.appendChild(canvasWrap);
       const illZoomCtl = attachSheetPreviewZoom(viewport, illCanvas, signal);
+      let lastIllPageW = 0;
+      let lastIllPageH = 0;
+      let lastIllRenderPxPerMm = 0;
 
       let draftPoints: Coord2D[] = [];
       let hoverWorld: Coord2D | null = null;
@@ -2280,13 +2319,11 @@ export function renderStep4Blad(
           currentConfig,
           currentStudio,
         );
-        const availW = Math.max(240, (viewport.clientWidth || 920) - 28);
-        const availH = Math.max(180, (viewport.clientHeight || 560) - 16);
-        const fitCssPxPerMm = Math.min(
-          2.4,
-          Math.min(availW / Math.max(1, vpInfo.pageW), availH / Math.max(1, vpInfo.pageH)),
-        );
-        const renderPxPerMm = Math.max(2.0, fitCssPxPerMm);
+        const fit = fitSheetCanvasToViewport(illCanvas, viewport, vpInfo.pageW, vpInfo.pageH);
+        const renderPxPerMm = Math.min(2.4, Math.max(2.0, fit.cssPxPerMm));
+        lastIllPageW = vpInfo.pageW;
+        lastIllPageH = vpInfo.pageH;
+        lastIllRenderPxPerMm = renderPxPerMm;
         const dpr = Math.min(2, window.devicePixelRatio || 1);
         renderIllustrationsplanSheetToCanvas(
           illCanvas,
@@ -2299,10 +2336,7 @@ export function renderStep4Blad(
           currentStudio,
           buildInteractiveOverlay(),
         );
-        illZoomCtl.setBaseSize(
-          Math.max(120, Math.floor(vpInfo.pageW * fitCssPxPerMm)),
-          Math.max(90, Math.floor(vpInfo.pageH * fitCssPxPerMm)),
-        );
+        illZoomCtl.setBaseSize(fit.cssW, fit.cssH);
         syncToolbarUi();
         if (resyncPanel) syncPanel();
       };
@@ -3005,16 +3039,22 @@ export function renderStep4Blad(
       stageNodes.push(card);
       stageEl.replaceChildren(...stageNodes);
       syncPanel();
-      bindCardClearance(card, () => {
-        if (!disposed && activeTab === 'illustrationsplan') {
+      const refitIllustration = (): void => {
+        if (disposed || activeTab !== 'illustrationsplan' || lastIllPageW <= 0 || lastIllPageH <= 0) {
+          return;
+        }
+        const fit = fitSheetCanvasToViewport(illCanvas, viewport, lastIllPageW, lastIllPageH);
+        illZoomCtl.setBaseSize(fit.cssW, fit.cssH);
+        if (Math.min(2.4, fit.cssPxPerMm) > lastIllRenderPxPerMm * 1.15) {
           redrawIllustration(false);
         }
-      });
+      };
+
+      bindCardClearance(card, refitIllustration);
+      observeViewportResize(viewport, signal, refitIllustration);
 
       resizeHandler = () => {
-        if (!disposed && activeTab === 'illustrationsplan') {
-          redrawIllustration(false);
-        }
+        refitIllustration();
       };
       window.addEventListener('resize', resizeHandler);
 
@@ -3030,6 +3070,8 @@ export function renderStep4Blad(
     // Tab 3: Volymstudie (Interactive 3D WebGL + PNG + 3-vy PDF + OBJ/MTL)
     // -----------------------------------------------------------------
     if (activeTab === 'volymstudie') {
+      subViewAbort = new AbortController();
+      const { signal } = subViewAbort;
       const styleSel = document.createElement('select');
       styleSel.className = 'pv-select';
       styleSel.setAttribute('data-testid', 'volume-style-select');
@@ -3190,6 +3232,9 @@ export function renderStep4Blad(
 
       renderVolumeInfoPanel(panelEl, project, currentVolStyle, currentConfig.profileId);
       bindCardClearance(card, () => volController?.resize());
+      observeViewportResize(viewport3d, signal, () => {
+        if (!disposed && activeTab === 'volymstudie') volController?.resize();
+      });
 
       styleSel.addEventListener('change', () => {
         currentVolStyle = styleSel.value;
@@ -3301,6 +3346,8 @@ export function renderStep4Blad(
       viewport.className = 'pv-sheet-viewport';
       viewport.appendChild(solCanvas);
       const solZoomCtl = attachSheetPreviewZoom(viewport, solCanvas, signal);
+      let lastSolPageW = 0;
+      let lastSolPageH = 0;
 
       const kpisGrid = document.createElement('div');
       kpisGrid.className = 'pv-kpi-grid';
@@ -3458,8 +3505,14 @@ export function renderStep4Blad(
 
       const redrawSolstudie = (): void => {
         try {
-          const cssPxPerMm =
-            currentConfig.pageFormat === 'A0' || currentConfig.pageFormat === 'A1' ? 1.0 : 2.0;
+          const [pageW, pageH] = pageDimensionsMm(currentConfig);
+          lastSolPageW = pageW;
+          lastSolPageH = pageH;
+          const fit = fitSheetCanvasToViewport(solCanvas, viewport, pageW, pageH);
+          const renderPxPerMm =
+            currentConfig.pageFormat === 'A0' || currentConfig.pageFormat === 'A1'
+              ? Math.min(2.0, Math.max(1.0, fit.cssPxPerMm))
+              : Math.min(2.4, Math.max(2.0, fit.cssPxPerMm));
           const dpr = Math.min(2, window.devicePixelRatio || 1);
 
           if (currentSolMode === 'sunhours') {
@@ -3470,7 +3523,7 @@ export function renderStep4Blad(
               latestProject,
               gkItems,
               currentConfig,
-              cssPxPerMm * dpr,
+              renderPxPerMm * dpr,
               options,
             );
           } else {
@@ -3480,7 +3533,7 @@ export function renderStep4Blad(
               latest.project,
               gkItems,
               currentConfig,
-              cssPxPerMm * dpr,
+              renderPxPerMm * dpr,
               {
                 dates: currentSolDates,
                 hours: currentSolHours,
@@ -3490,10 +3543,7 @@ export function renderStep4Blad(
           }
 
           solCanvas.dataset.solMode = currentSolMode;
-          solZoomCtl.setBaseSize(
-            Math.round(solCanvas.width / dpr),
-            Math.round(solCanvas.height / dpr),
-          );
+          solZoomCtl.setBaseSize(fit.cssW, fit.cssH);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           callbacks.onFeedback({
@@ -3781,6 +3831,11 @@ export function renderStep4Blad(
       );
       panelEl.replaceChildren(panelSec);
       bindCardClearance(card);
+      observeViewportResize(viewport, signal, () => {
+        if (disposed || activeTab !== 'solstudie' || lastSolPageW <= 0 || lastSolPageH <= 0) return;
+        const fit = fitSheetCanvasToViewport(solCanvas, viewport, lastSolPageW, lastSolPageH);
+        solZoomCtl.setBaseSize(fit.cssW, fit.cssH);
+      });
 
       syncModeUi();
 
@@ -3860,6 +3915,8 @@ export function renderStep4Blad(
     viewport.className = 'pv-sheet-viewport';
     viewport.appendChild(secCanvas);
     const secZoomCtl = attachSheetPreviewZoom(viewport, secCanvas, signal);
+    let lastSecPageW = 0;
+    let lastSecPageH = 0;
 
     const metaEl = document.createElement('span');
     metaEl.className = 'pv-sheet-meta';
@@ -3894,7 +3951,11 @@ export function renderStep4Blad(
         const vScale = line.verticalScale ?? 1;
         const pageFmt = currentConfig.pageFormat === 'A4' ? 'A4' : 'A3';
         const orient = 'landscape' as const;
-        const cssPxPerMm = 2.0;
+        const [pageW, pageH] = pageDimensionsMm({ pageFormat: pageFmt, orientation: orient });
+        lastSecPageW = pageW;
+        lastSecPageH = pageH;
+        const fit = fitSheetCanvasToViewport(secCanvas, viewport, pageW, pageH);
+        const renderPxPerMm = Math.min(2.4, Math.max(2.0, fit.cssPxPerMm));
         const dpr = Math.min(2, window.devicePixelRatio || 1);
 
         renderSectionCanvas(secCanvas, profile, {
@@ -3904,16 +3965,13 @@ export function renderStep4Blad(
           pageFormat: pageFmt,
           orientation: orient,
           profileId: currentConfig.profileId,
-          pxPerMm: cssPxPerMm * dpr,
+          pxPerMm: renderPxPerMm * dpr,
           showGrid: true,
           showDimensions: true,
           showLegend: true,
           showKeymap: true,
         });
-        secZoomCtl.setBaseSize(
-          Math.round(secCanvas.width / dpr),
-          Math.round(secCanvas.height / dpr),
-        );
+        secZoomCtl.setBaseSize(fit.cssW, fit.cssH);
         secCanvas.dataset.sectionLabel = line.label;
         secCanvas.dataset.sectionMode = mode;
         secCanvas.dataset.sectionVscale = String(vScale);
@@ -4194,6 +4252,11 @@ export function renderStep4Blad(
     panelSec.append(kmHeading, actionRow, kmWrap, kmHint, listTitle, secListEl);
     panelEl.replaceChildren(panelSec);
     bindCardClearance(card);
+    observeViewportResize(viewport, signal, () => {
+      if (disposed || activeTab !== 'sektioner' || lastSecPageW <= 0 || lastSecPageH <= 0) return;
+      const fit = fitSheetCanvasToViewport(secCanvas, viewport, lastSecPageW, lastSecPageH);
+      secZoomCtl.setBaseSize(fit.cssW, fit.cssH);
+    });
 
     let isDrawingNew = false;
     let drawStartWorld: [number, number] | null = null;
