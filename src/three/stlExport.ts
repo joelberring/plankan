@@ -641,7 +641,8 @@ export function exportPhysicalBuildingsToBinaryStl(
 
 /**
  * Exports the watertight 3D terrain mesh (`'stepped'` or `'smooth'`) to a binary `.stl`
- * buffer scaled in millimeters (`1000 / cfg.scaleDenominator`).
+ * buffer scaled in millimeters (`1000 / cfg.scaleDenominator`) and translated so its
+ * bounding box corner sits at the origin `(0, 0, 0)` (bottom at `Z = 0`).
  */
 export function exportTerrainMeshToBinaryStl(
   terrainMesh: TerrainMesh3D,
@@ -650,20 +651,67 @@ export function exportTerrainMeshToBinaryStl(
   const mmPerM = resolveMmPerM(cfg);
   const pos = terrainMesh.positionsM;
   const maxTris = Math.min(terrainMesh.triangleCount, Math.floor(pos.length / 9));
-  const tris: StlTriangle[] = [];
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
 
   for (let i = 0; i < maxTris; i++) {
     const base = i * 9;
-    const a = quantizePointMm([pos[base] * mmPerM, pos[base + 1] * mmPerM, pos[base + 2] * mmPerM]);
+    const x0 = pos[base] * mmPerM;
+    const y0 = pos[base + 1] * mmPerM;
+    const z0 = pos[base + 2] * mmPerM;
+    const x1 = pos[base + 3] * mmPerM;
+    const y1 = pos[base + 4] * mmPerM;
+    const z1 = pos[base + 5] * mmPerM;
+    const x2 = pos[base + 6] * mmPerM;
+    const y2 = pos[base + 7] * mmPerM;
+    const z2 = pos[base + 8] * mmPerM;
+    if (
+      !Number.isFinite(x0) ||
+      !Number.isFinite(y0) ||
+      !Number.isFinite(z0) ||
+      !Number.isFinite(x1) ||
+      !Number.isFinite(y1) ||
+      !Number.isFinite(z1) ||
+      !Number.isFinite(x2) ||
+      !Number.isFinite(y2) ||
+      !Number.isFinite(z2)
+    ) {
+      continue;
+    }
+    if (x0 < minX) minX = x0;
+    if (x1 < minX) minX = x1;
+    if (x2 < minX) minX = x2;
+    if (y0 < minY) minY = y0;
+    if (y1 < minY) minY = y1;
+    if (y2 < minY) minY = y2;
+    if (z0 < minZ) minZ = z0;
+    if (z1 < minZ) minZ = z1;
+    if (z2 < minZ) minZ = z2;
+  }
+
+  const shiftX = Number.isFinite(minX) ? minX : 0;
+  const shiftY = Number.isFinite(minY) ? minY : 0;
+  const shiftZ = Number.isFinite(minZ) ? minZ : 0;
+
+  const tris: StlTriangle[] = [];
+  for (let i = 0; i < maxTris; i++) {
+    const base = i * 9;
+    const a = quantizePointMm([
+      pos[base] * mmPerM - shiftX,
+      pos[base + 1] * mmPerM - shiftY,
+      pos[base + 2] * mmPerM - shiftZ,
+    ]);
     const b = quantizePointMm([
-      pos[base + 3] * mmPerM,
-      pos[base + 4] * mmPerM,
-      pos[base + 5] * mmPerM,
+      pos[base + 3] * mmPerM - shiftX,
+      pos[base + 4] * mmPerM - shiftY,
+      pos[base + 5] * mmPerM - shiftZ,
     ]);
     const c = quantizePointMm([
-      pos[base + 6] * mmPerM,
-      pos[base + 7] * mmPerM,
-      pos[base + 8] * mmPerM,
+      pos[base + 6] * mmPerM - shiftX,
+      pos[base + 7] * mmPerM - shiftY,
+      pos[base + 8] * mmPerM - shiftZ,
     ]);
     const tri = makeTriangle(a, b, c);
     if (tri) tris.push(tri);
@@ -693,7 +741,7 @@ export function exportPhysicalBuildingsToObj(
 
   const placed = prepareBuildingTriangles(buildings, cfg, kindFilter, layoutMode);
   const objLines: string[] = [
-    '# Planverktyget Physical Architectural Model (mm)',
+    '# Plankan Physical Architectural Model (mm)',
     `# Scale 1:${cfg.scaleDenominator}, layout=${layoutMode}`,
     `mtllib ${mtlFilename}`,
   ];
