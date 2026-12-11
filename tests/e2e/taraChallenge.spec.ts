@@ -187,6 +187,8 @@ test.describe('Taras utmaning E2E', () => {
       page.getByTestId('start-open-gpkg-btn').click(),
     ]);
     await fileChooser.setFiles(DEMO_PLAN_GPKG);
+    await expect(page.getByTestId('start-view')).toHaveCount(0);
+    await page.getByTestId('underlag-detail-toggle').click();
     await expect(page.getByTestId('plan-layers-table')).toBeVisible();
 
     // Open Help (?) modal and start Taras utmaning

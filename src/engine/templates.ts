@@ -37,7 +37,7 @@ export const PLAN_TEMPLATES: readonly PlanTemplateMeta[] = [
   {
     id: 'tom',
     label: 'Tom plan',
-    description: 'Avgränsat planområde med grundläggande bostadsyta (B) redo att bearbetas fritt.',
+    description: 'Tom planarbetsyta utan förritade ytor eller bestämmelser — redo att rita från grunden.',
   },
   {
     id: 'bostadskvarter_gata',

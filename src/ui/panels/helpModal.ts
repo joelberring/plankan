@@ -79,7 +79,7 @@ const KEYBOARD_SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
   ['W', 'Rita användningsgräns'],
   ['E', 'Rita egenskapslinje'],
   ['M', 'Mät sträcka, bäring och area (utan att ändra planen)'],
-  ['Shift+M', 'M2P — mittpunkt mellan 2 valda punkter'],
+  ['Shift+M', 'Mittpunkt (2 pkt) — mittpunkt mellan 2 valda punkter'],
   ['A', 'Lägg till brytpunkt på linje'],
   ['S', 'Ta bort brytpunkt från linje eller yta'],
   ['F3', 'Växla objektfästning (OSNAP)'],

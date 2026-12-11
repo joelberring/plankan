@@ -90,6 +90,17 @@
   gap: 8px;
 }
 
+.pv-zip-disabled-reason {
+  margin: 2px 0 6px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--status-err-fg);
+  background: var(--status-err-bg);
+  border: 1px solid var(--status-err-border);
+  border-radius: var(--radius-control);
+}
+
 .pv-export-group {
   display: flex;
   flex-wrap: wrap;

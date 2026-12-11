@@ -51,7 +51,12 @@ test('F2 offline Edge E2E: Canvas 2D 1:500 render vs reference/provtryck/karta_1
     page.getByTestId('start-open-gpkg-btn').click(),
   ]);
   await planChooser.setFiles(DEMO_GPKG_PATH);
-  await expect(page.getByTestId('plan-layers-table')).toBeVisible();
+  await expect(page.getByTestId('start-view')).toHaveCount(0);
+  const planTable = page.getByTestId('plan-layers-table');
+  if (!(await planTable.isVisible())) {
+    await page.getByTestId('underlag-detail-toggle').click();
+  }
+  await expect(planTable).toBeVisible();
 
   // Load grundkarta.gpkg
   const [gkChooser] = await Promise.all([

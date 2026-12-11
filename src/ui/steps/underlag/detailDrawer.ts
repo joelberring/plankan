@@ -18,7 +18,7 @@ export function createDetailDrawer(
   planLayers: PlanLayersMap,
   onToggled: () => void,
 ): HTMLElement {
-  let isDetailCollapsed = Boolean(state.isDetailCollapsed);
+  let isDetailCollapsed = state.isDetailCollapsed ?? true;
   const planTotalCount = state.planDoc
     ? getLayerSummary(state.planDoc).reduce((acc, item) => acc + item.count, 0)
     : 0;

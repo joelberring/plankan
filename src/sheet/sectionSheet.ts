@@ -9,7 +9,12 @@
  */
 
 export type { SectionRenderOptions } from './sec/types';
-export { renderSectionSheetToPainter } from './sec/renderSheet';
+export {
+  SECTION_AUTO_SCALES,
+  computeSectionSheetScale,
+  renderSectionSheetToPainter,
+  resolveSectionHorizontalScale,
+} from './sec/renderSheet';
 export {
   exportSectionPdfBytes,
   exportSectionPngBytes,

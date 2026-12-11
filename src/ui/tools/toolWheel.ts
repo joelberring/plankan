@@ -208,7 +208,7 @@ export function openToolWheel(opts: ToolWheelOptions): () => void {
     addAction('Avsluta ritning', 'Enter', false, opts.onFinishDraft, 'wheel-action-finish');
   }
   if (opts.onStartM2p) {
-    addAction('Mitt mellan 2 punkter (M2P)', '⇧M', false, opts.onStartM2p, 'wheel-action-m2p');
+    addAction('Mittpunkt (2 pkt)', '⇧M', false, opts.onStartM2p, 'wheel-action-m2p');
   }
   addAction('Ångra', 'Z', !opts.canUndo, opts.onUndo, 'wheel-action-undo');
   addAction('Gör om', '⇧Z', !opts.canRedo, opts.onRedo, 'wheel-action-redo');

@@ -49,6 +49,11 @@ test('F8 offline Edge E2E: import binary test_grundkarta.dwg via Blob Web Worker
   await dwgChooser.setFiles(FIXTURE_DWG_PATH);
 
   // 2. Verify grouped Grundkarta layers table & layerPanel render
+  await expect(page.getByTestId('start-view')).toHaveCount(0, { timeout: 20_000 });
+  const detailToggle = page.getByTestId('underlag-detail-toggle');
+  if ((await detailToggle.getAttribute('aria-expanded')) === 'false') {
+    await detailToggle.click();
+  }
   const gkTable = page.locator('[data-testid="grundkarta-layers-table"]');
   await expect(gkTable).toBeVisible({ timeout: 20_000 });
   await expect(gkTable).toContainText('gk_befintliga_byggnader');
@@ -57,8 +62,9 @@ test('F8 offline Edge E2E: import binary test_grundkarta.dwg via Blob Web Worker
   await expect(gkTable).toContainText('gk_vagmittlinjer');
   await expect(gkTable).toContainText('gk_ovrigt');
 
-  const cadInput = page.locator('[data-testid="open-grundkarta-dxf-input"]');
-  await expect(cadInput).toBeVisible();
+  await expect(page.getByTestId('open-grundkarta-btn')).toBeVisible();
+  const cadInput = page.locator('[data-testid="open-grundkarta-input"]');
+  await expect(cadInput).toBeAttached();
   const acceptAttr = await cadInput.getAttribute('accept');
   expect(acceptAttr).toContain('.dwg');
 

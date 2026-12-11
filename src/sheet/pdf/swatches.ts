@@ -423,7 +423,7 @@ export function drawGrundkartaSwatch(
     }
     painter.fill('nonzero');
   } else if (kind === 'kurva') {
-    painter.setStroke('#00B85C', 0.22 * fs, 1.0);
+    painter.setStroke('#8C7F72', 0.22 * fs, 1.0);
     painter.beginPath();
     painter.moveTo(x0, cy + 0.9 * fs);
     painter.lineTo(x + swW * 0.28, cy + 0.7 * fs);
@@ -435,7 +435,7 @@ export function drawGrundkartaSwatch(
     painter.drawText('5', x + swW * 0.5, cy - 0.9 * fs, {
       align: 'left',
       baseline: 'bottom',
-      colorHex: '#00B85C',
+      colorHex: '#8C7F72',
     });
   } else if (kind === 'trafo') {
     const cx = x + swW * 0.5;

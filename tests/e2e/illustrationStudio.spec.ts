@@ -84,7 +84,12 @@ test('Illustrationsplan Studio offline Edge E2E: frameless tysk tävlingsstil, v
   const fcPlan = page.waitForEvent('filechooser');
   await page.getByTestId('start-open-gpkg-btn').click();
   await (await fcPlan).setFiles(DEMO_PLAN_GPKG);
-  await expect(page.getByTestId('plan-layers-table')).toBeVisible();
+  await expect(page.getByTestId('start-view')).toHaveCount(0);
+  const planTable = page.getByTestId('plan-layers-table');
+  if (!(await planTable.isVisible())) {
+    await page.getByTestId('underlag-detail-toggle').click();
+  }
+  await expect(planTable).toBeVisible();
 
   const fcGk = page.waitForEvent('filechooser');
   await page.getByTestId('open-grundkarta-btn').click();

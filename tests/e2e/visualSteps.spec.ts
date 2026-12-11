@@ -114,7 +114,9 @@ test('Visual regression: Startvy, Steps 1-5 (1440x900) & narrow viewport (1100x8
     page.getByTestId('start-open-gpkg-btn').click(),
   ]);
   await fileChooser.setFiles(DEMO_PLAN_GPKG);
-  await expect(page.getByTestId('plan-layers-table')).toBeVisible();
+  await expect(page.getByTestId('start-view')).toHaveCount(0);
+  await expect(page.getByTestId('map-canvas')).toBeVisible();
+  await expect(page.getByTestId('open-grundkarta-btn')).toBeVisible();
   await expect
     .poll(() =>
       page.evaluate(() => {

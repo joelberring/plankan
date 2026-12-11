@@ -90,6 +90,7 @@ export function rebuildToolRail(
     btn.setAttribute('aria-label', ex.label);
     btn.setAttribute('aria-pressed', String(activeTool === ex.id));
     btn.setAttribute('data-testid', `tool-${ex.id}`);
+    btn.setAttribute('data-tooltip', ex.label);
     setElementTooltip(btn, { title: ex.label, desc: ex.help, side: 'right' });
     btn.appendChild(makeIcon(ex.icon, 16));
     btn.addEventListener('click', () => {
@@ -280,9 +281,9 @@ export function createToolbar(
   const osnapM2pBtn = document.createElement('button');
   osnapM2pBtn.type = 'button';
   osnapM2pBtn.className = 'pv-btn pv-btn-sm';
-  osnapM2pBtn.textContent = 'M2P (2 pkt)';
+  osnapM2pBtn.textContent = 'Mittpunkt (2 pkt)';
   osnapM2pBtn.setAttribute('data-testid', 'osnap-m2p-btn');
-  osnapM2pBtn.title = 'Mitt mellan 2 punkter (Shift+M)';
+  osnapM2pBtn.title = 'Mittpunkt mellan 2 punkter (Shift+M)';
   osnapM2pBtn.addEventListener('click', () => {
     controller.startM2p();
     osnapPopover.hidden = true;
@@ -405,10 +406,11 @@ export function createToolbar(
   crsSelect.setAttribute('data-testid', 'cad-crs-select');
   for (const [epsgStr, zon] of Object.entries(SWEREF99_ZONER)) {
     const epsg = `EPSG:${epsgStr}`;
+    const displayName = zon.name.replace(/^SWEREF99\b/, 'SWEREF 99');
     const opt = document.createElement('option');
     opt.value = epsg;
-    opt.textContent = zon.name;
-    opt.title = `${zon.name} (${epsg})`;
+    opt.textContent = displayName;
+    opt.title = `${displayName} (${epsg})`;
     if (epsg === state.crs.toUpperCase()) opt.selected = true;
     crsSelect.appendChild(opt);
   }

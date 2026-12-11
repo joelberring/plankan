@@ -1,5 +1,4 @@
 import {
-  ArrowRight,
   CheckCircle2,
   ChevronRight,
   createElement,
@@ -8,7 +7,6 @@ import {
   HelpCircle,
   PanelRightClose,
   PanelRightOpen,
-  RefreshCw,
   Save,
   TriangleAlert,
 } from 'lucide';
@@ -243,23 +241,6 @@ export function populateHeaderActions(
       void host.saveCurrentPlan();
     });
     headerActions.append(quickSaveBtn);
-  } else if (host.state.activeStep === 4) {
-    const recheckBtn = document.createElement('button');
-    recheckBtn.type = 'button';
-    recheckBtn.className = 'pv-btn pv-btn-sm pv-btn-ghost';
-    recheckBtn.append(makeIcon(RefreshCw), document.createTextNode('Granska igen'));
-    recheckBtn.addEventListener('click', () => {
-      host.render();
-    });
-
-    const goBladBtn = document.createElement('button');
-    goBladBtn.type = 'button';
-    goBladBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
-    goBladBtn.append(document.createTextNode('Gå till Blad'), makeIcon(ArrowRight));
-    goBladBtn.addEventListener('click', () => {
-      host.navigateToStep(5);
-    });
-    headerActions.append(recheckBtn, goBladBtn);
   } else if (host.state.activeStep === 5) {
     const exportTrigger = document.createElement('button');
     exportTrigger.type = 'button';
@@ -294,7 +275,7 @@ export function populateHeaderActions(
       document.createTextNode(
         badgeEl
           ? isOk
-            ? 'NGP_READY · 0 fel'
+            ? 'Klar för leverans'
             : (badgeEl.textContent?.trim() || 'Kräver åtgärd')
           : 'Inget projekt',
       ),

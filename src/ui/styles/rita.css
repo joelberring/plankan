@@ -11,7 +11,7 @@
   grid-template-columns: repeat(2, 30px);
   justify-content: center;
   align-content: start;
-  gap: 3px;
+  gap: 2px 3px;
   width: 100%;
   overflow-y: auto;
   overflow-x: hidden;
@@ -55,12 +55,40 @@
   border-color: var(--accent-sage-border);
 }
 
+.pv-rail-tool svg,
+.pv-rail-tool kbd {
+  pointer-events: none;
+}
+
 .pv-rail-divider {
   grid-column: 1 / -1;
   width: 100%;
   height: 1px;
   margin: 2px 0;
   background: rgba(20, 24, 26, 0.10);
+}
+
+.pv-rail-group-heading {
+  grid-column: 1 / -1;
+  width: 100%;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.15;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  text-align: center;
+  padding: 1px 1px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+
+.pv-rail-group-heading:not(:first-child) {
+  margin-top: 1px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(20, 24, 26, 0.10);
 }
 
 .pv-rail-kbd {
@@ -193,7 +221,7 @@
 }
 
 #cad-crs-select {
-  max-width: 124px;
+  max-width: 130px;
 }
 
 .pv-polar-wrap {

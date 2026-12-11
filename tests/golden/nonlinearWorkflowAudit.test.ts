@@ -495,7 +495,7 @@ describe('Nonlinear workflow audit — Navigation, Steg 1 Underlag & Steg 2 Teck
     navigateUiStep(root, 1);
     const gkDoc = createTaraGrundkartaDoc();
     const gkBytes = await exportGpkg(gkDoc);
-    const dxfInput = root.querySelector<HTMLInputElement>('[data-testid="open-grundkarta-dxf-input"]')!;
+    const dxfInput = root.querySelector<HTMLInputElement>('[data-testid="open-grundkarta-input"]')!;
     const file = new File([gkBytes], 'ny_grundkarta.gpkg', { type: 'application/octet-stream' });
     Object.defineProperty(file, 'arrayBuffer', { value: () => Promise.resolve(gkBytes.slice().buffer) });
     Object.defineProperty(dxfInput, 'files', { value: [file], configurable: true });

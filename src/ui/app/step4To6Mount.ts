@@ -271,6 +271,15 @@ export function mountStep6Leverera(
       onGoToGranska: () => {
         host.navigateToStep(4);
       },
+      onGoToTeckenforklaring: () => {
+        host.navigateToStep(2);
+      },
+      onGoToRita: () => {
+        host.navigateToStep(3);
+      },
+      onGoToUnderlag: () => {
+        host.navigateToStep(1);
+      },
       onFeedback: (feedback) => {
         host.state.feedback = feedback ? { ...feedback, step: 6 } : null;
         host.render();

@@ -452,7 +452,7 @@ export function buildGroupStudies(params: {
   );
 
   const exportGeo3dBtn = makeActionBtn(
-    '3D GeoJSON (byggratt_3d)',
+    '3D-byggrätt (GeoJSON)',
     'export-byggratt-3d-btn',
     false,
     Box,

@@ -51,6 +51,7 @@ export const CAD_RAIL_TOOLS: readonly RailToolItem[] = [
     label: CAD_TOOL_LABELS_SV.select,
     keyHint: 'Q',
     help: 'Markera yta, linje, hörn eller punkt (Ctrl+klick redigerar punkt)',
+    groupStart: 'Välj',
     iconNode: MousePointer2,
   },
   {
@@ -237,18 +238,21 @@ export function renderToolRail(
 
   for (const item of CAD_RAIL_TOOLS) {
     if (item.groupStart) {
-      const divider = document.createElement('div');
-      divider.className = 'pv-rail-divider';
-      divider.setAttribute('aria-label', item.groupStart);
-      list.appendChild(divider);
+      const heading = document.createElement('div');
+      heading.className = 'pv-rail-group-heading';
+      heading.setAttribute('role', 'presentation');
+      heading.textContent = item.groupStart;
+      list.appendChild(heading);
     }
 
+    const tooltipLabel = item.keyHint ? `${item.label} (${item.keyHint})` : item.label;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = item.id === activeTool ? 'pv-rail-tool is-active' : 'pv-rail-tool';
     btn.setAttribute('aria-label', item.label);
     btn.setAttribute('aria-pressed', String(item.id === activeTool));
     btn.setAttribute('data-testid', `tool-${item.id}`);
+    btn.setAttribute('data-tooltip', tooltipLabel);
     setElementTooltip(btn, {
       title: item.label,
       kbd: item.keyHint,

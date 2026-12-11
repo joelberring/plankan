@@ -83,8 +83,8 @@ export function createNumericInputBar(
   const m2pBtn = document.createElement('button');
   m2pBtn.type = 'button';
   m2pBtn.className = 'pv-btn pv-btn-sm';
-  m2pBtn.textContent = 'M2P';
-  m2pBtn.title = 'Mitt mellan 2 punkter (Shift+M) — klicka 2 referenspunkter för exakt mittpunkt';
+  m2pBtn.textContent = 'Mittpunkt (2 pkt)';
+  m2pBtn.title = 'Mittpunkt (2 pkt) (Shift+M) — klicka 2 referenspunkter för exakt mittpunkt';
   m2pBtn.setAttribute('data-testid', 'cad-m2p-btn');
   m2pBtn.addEventListener('click', () => {
     if (controller.isM2pActive()) {

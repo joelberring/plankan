@@ -104,6 +104,8 @@ export type {
   StepId,
 };
 
+const RITA_AUTO_COLLAPSE_WIDTH_PX = 1100;
+
 export class PlanverktygetApp {
   private readonly root: HTMLElement;
   private state: AppState;
@@ -113,7 +115,14 @@ export class PlanverktygetApp {
   private readonly handleBeforeUnloadBound: (ev: BeforeUnloadEvent) => void;
   private readonly handleVisibilityChangeBound: () => void;
   private readonly handleDocPointerDownBound: (ev: PointerEvent) => void;
+  private readonly handleResizeBound: () => void;
   private cleanupActiveStep: (() => void) | null = null;
+  private lastRenderedStep: StepId | null = null;
+  private panelAutoCollapsedInRita = false;
+  private userExpandedPanelInNarrowRita = false;
+  private activeShellEl: HTMLElement | null = null;
+  private activeWorkspaceEl: HTMLElement | null = null;
+  private activeSyncPanelToggleButton: (() => void) | null = null;
   private readonly tooltipCtrl: TooltipController;
   private readonly host: AppHost;
 
@@ -199,12 +208,16 @@ export class PlanverktygetApp {
         this.host.autosaveBtnEl?.setAttribute('aria-expanded', 'false');
       }
     };
+    this.handleResizeBound = () => {
+      this.handleWindowResizeForRitaPanel();
+    };
 
     window.addEventListener('keydown', this.handleKeyDownBound);
     window.addEventListener('pagehide', this.handlePageHideBound);
     window.addEventListener('beforeunload', this.handleBeforeUnloadBound);
     document.addEventListener('visibilitychange', this.handleVisibilityChangeBound);
     window.addEventListener('pointerdown', this.handleDocPointerDownBound, true);
+    window.addEventListener('resize', this.handleResizeBound);
     installWindowHooks(this.host);
     void restoreSolstudieOverrides(this.host);
     void checkInitialDraft(this.host);
@@ -370,7 +383,85 @@ export class PlanverktygetApp {
     window.removeEventListener('beforeunload', this.handleBeforeUnloadBound);
     document.removeEventListener('visibilitychange', this.handleVisibilityChangeBound);
     window.removeEventListener('pointerdown', this.handleDocPointerDownBound, true);
+    window.removeEventListener('resize', this.handleResizeBound);
+    this.activeShellEl = null;
+    this.activeWorkspaceEl = null;
+    this.activeSyncPanelToggleButton = null;
     this.tooltipCtrl.destroy();
+  }
+
+  private syncRitaPanelForStepTransition(): void {
+    const prevStep = this.lastRenderedStep;
+    const nextStep = this.state.activeStep;
+    this.lastRenderedStep = nextStep;
+
+    if (prevStep === 3 && nextStep !== 3) {
+      if (this.panelAutoCollapsedInRita && this.state.isPanelCollapsed) {
+        this.state.isPanelCollapsed = false;
+      }
+      this.panelAutoCollapsedInRita = false;
+      this.userExpandedPanelInNarrowRita = false;
+      return;
+    }
+
+    if (nextStep !== 3) return;
+    if (prevStep !== 3) {
+      this.userExpandedPanelInNarrowRita = false;
+      this.panelAutoCollapsedInRita = false;
+    }
+    const isNarrow =
+      typeof window !== 'undefined' && window.innerWidth <= RITA_AUTO_COLLAPSE_WIDTH_PX;
+    if (isNarrow) {
+      if (!this.state.isPanelCollapsed && !this.userExpandedPanelInNarrowRita) {
+        this.state.isPanelCollapsed = true;
+        this.panelAutoCollapsedInRita = true;
+      }
+    } else {
+      this.userExpandedPanelInNarrowRita = false;
+      if (this.panelAutoCollapsedInRita) {
+        this.panelAutoCollapsedInRita = false;
+        if (this.state.isPanelCollapsed) {
+          this.state.isPanelCollapsed = false;
+        }
+      }
+    }
+  }
+
+  private handleWindowResizeForRitaPanel(): void {
+    if (this.state.activeStep !== 3 || typeof window === 'undefined') return;
+    const isNarrow = window.innerWidth <= RITA_AUTO_COLLAPSE_WIDTH_PX;
+    let changed = false;
+
+    if (isNarrow) {
+      if (!this.state.isPanelCollapsed && !this.userExpandedPanelInNarrowRita) {
+        this.state.isPanelCollapsed = true;
+        this.panelAutoCollapsedInRita = true;
+        changed = true;
+      }
+    } else {
+      this.userExpandedPanelInNarrowRita = false;
+      if (this.panelAutoCollapsedInRita) {
+        this.panelAutoCollapsedInRita = false;
+        if (this.state.isPanelCollapsed) {
+          this.state.isPanelCollapsed = false;
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      this.applyPanelCollapsedStateToDom();
+    }
+  }
+
+  private applyPanelCollapsedStateToDom(): void {
+    if (this.activeShellEl) {
+      this.activeShellEl.classList.toggle('is-panel-collapsed', this.state.isPanelCollapsed);
+    }
+    if (this.activeWorkspaceEl) {
+      this.activeWorkspaceEl.classList.toggle('is-panel-collapsed', this.state.isPanelCollapsed);
+    }
+    this.activeSyncPanelToggleButton?.();
   }
 
   private feedbackForStep(step: StepId): { kind: 'ok' | 'err'; message: string } | null {
@@ -408,6 +499,7 @@ export class PlanverktygetApp {
       this.cleanupActiveStep = null;
     }
     this.host.taraHudHandle = null;
+    this.syncRitaPanelForStepTransition();
 
     if (this.host.taraSession && !this.host.taraSession.finished) {
       evaluateTaraChallengeProgressImpl(this.host);
@@ -440,9 +532,18 @@ export class PlanverktygetApp {
 
     headerEls.panelToggleBtn.addEventListener('click', () => {
       this.state.isPanelCollapsed = !this.state.isPanelCollapsed;
-      shell.classList.toggle('is-panel-collapsed', this.state.isPanelCollapsed);
-      workspace.classList.toggle('is-panel-collapsed', this.state.isPanelCollapsed);
-      headerEls.syncPanelToggleButton();
+      if (this.state.activeStep === 3) {
+        const isNarrow =
+          typeof window !== 'undefined' && window.innerWidth <= RITA_AUTO_COLLAPSE_WIDTH_PX;
+        if (isNarrow) {
+          this.userExpandedPanelInNarrowRita = !this.state.isPanelCollapsed;
+          this.panelAutoCollapsedInRita = false;
+        } else {
+          this.userExpandedPanelInNarrowRita = false;
+          this.panelAutoCollapsedInRita = false;
+        }
+      }
+      this.applyPanelCollapsedStateToDom();
     });
 
     const railEl = document.createElement('aside');
@@ -598,6 +699,9 @@ export class PlanverktygetApp {
       shell.appendChild(renderRelocatePlanModal(this.host, this.host.relocatePlanDialog));
     }
 
+    this.activeShellEl = shell;
+    this.activeWorkspaceEl = workspace;
+    this.activeSyncPanelToggleButton = headerEls.syncPanelToggleButton;
     this.root.replaceChildren(shell);
   }
 }

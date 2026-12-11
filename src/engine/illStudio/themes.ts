@@ -20,7 +20,7 @@ export const STUDIO_STYLE_PRESETS: Readonly<Record<StudioStyleId, StudioStylePre
   tysk_wettbewerb: {
     id: 'tysk_wettbewerb',
     group: 'tysk_nordisk',
-    label: 'Tysk tävlingsplan (Wettbewerb)',
+    label: 'Nordisk tävlingsplan',
     description:
       'Ljust varmt papper, stark arkitektonisk figur-grund-kontrast, mörkgrå/terrakotta tak, 0,22 mm tuschkontur och raffinerad skraffering.',
     defaultLayoutMode: 'frameless',
@@ -31,7 +31,7 @@ export const STUDIO_STYLE_PRESETS: Readonly<Record<StudioStyleId, StudioStylePre
     group: 'tysk_nordisk',
     label: 'Freiflächenplan (Landskap)',
     description:
-      'Tysk landskapsarkitektur med flerskiktade botaniska gröna toner, vatten, ängsprickar och ljusa byggnadsvolymer.',
+      'Skandinavisk landskapsarkitektur med flerskiktade botaniska gröna toner, vatten, ängsprickar och ljusa byggnadsvolymer.',
     defaultLayoutMode: 'frameless',
     swatchColors: ['#F8F9F4', '#EBE8E0', '#6E9E5D', '#BFDCEE'],
   },

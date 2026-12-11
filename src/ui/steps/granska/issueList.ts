@@ -8,6 +8,7 @@ import {
 import {
   CATALOG_ATTRIBUTION,
   formatera,
+  type ValidationIssue,
   type ValidationSeverity,
 } from '../../../engine';
 import { getSwedishLayerLabel } from '../../i18n-sv';
@@ -18,6 +19,244 @@ import {
   type GranskaSession,
   type Step3Callbacks,
 } from './types';
+
+function humanizeIssueHint(rawHint: string | null): string | null {
+  if (!rawHint) return null;
+  return rawHint
+    .replace(/'planomrade'/g, 'planområdet')
+    .replace(/\bplan_uuid\b/g, 'plan-ID')
+    .replace(/giltigt UUID/gi, 'en giltig katalogkoppling')
+    .replace(/1e-6 m²/g, 'minsta tolerans');
+}
+
+function humanizeValidationIssue(issue: ValidationIssue): {
+  readonly message: string;
+  readonly hint: string | null;
+} {
+  const msg = issue.message;
+  const layerLabel = getSwedishLayerLabel(issue.layer).toLowerCase();
+
+  switch (issue.code) {
+    case 'META_MISSING_PLANOMRADE': {
+      if (msg.includes('plan_uuid')) {
+        return {
+          message: 'Planområdet saknar unikt plan-ID.',
+          hint: 'Öppna planuppgifterna i Underlag eller Teckenförklaring och spara.',
+        };
+      }
+      const countMatch = msg.match(/innehåller\s+(\d+)\s+objekt/);
+      if (countMatch) {
+        return {
+          message: `Planen har ${countMatch[1]} planområden, men får bara ha exakt ett.`,
+          hint: 'Behåll bara ett planområde i Rita plan.',
+        };
+      }
+      return {
+        message: 'Planen saknar planområde. Rita plangränsen i Rita plan.',
+        hint: 'Rita en sluten plangräns i Rita plan.',
+      };
+    }
+
+    case 'META_REQUIRED_FIELD': {
+      if (msg.includes("'kommunkod'")) {
+        return {
+          message: 'Kommunkod saknas eller har fel format (4 siffror krävs, t.ex. 0180).',
+          hint: 'Ange en 4-siffrig kommunkod nedan eller i Teckenförklaring.',
+        };
+      }
+      if (msg.includes("'kommunnamn'")) {
+        return {
+          message: 'Kommunens namn saknas i planuppgifterna.',
+          hint: humanizeIssueHint(issue.hint),
+        };
+      }
+      if (msg.includes("'plannamn'")) {
+        return {
+          message: 'Planens namn saknas i planuppgifterna.',
+          hint: humanizeIssueHint(issue.hint),
+        };
+      }
+      if (msg.includes("'diarienummer'")) {
+        return {
+          message: 'Diarienummer saknas i planuppgifterna.',
+          hint: humanizeIssueHint(issue.hint),
+        };
+      }
+      if (msg.includes("'huvudmannaskap'")) {
+        return {
+          message: 'Huvudmannaskap (kommunalt eller enskilt) saknas i planuppgifterna.',
+          hint: humanizeIssueHint(issue.hint),
+        };
+      }
+      return {
+        message: msg.replace(/\s+i planområde\.?$/i, ' i planuppgifterna.'),
+        hint: humanizeIssueHint(issue.hint),
+      };
+    }
+
+    case 'META_GENOMFORANDETID': {
+      const valMatch = msg.match(/\(([^)]+)\)/);
+      const rawVal = valMatch?.[1] ?? '';
+      if (!rawVal || rawVal === 'null' || rawVal === 'undefined') {
+        return {
+          message: 'Genomförandetid saknas — ange mellan 5 och 15 år (PBL 4 kap. 21 §).',
+          hint: humanizeIssueHint(issue.hint),
+        };
+      }
+      return {
+        message: `Genomförandetiden (${rawVal} år) måste vara mellan 5 och 15 år (PBL 4 kap. 21 §).`,
+        hint: humanizeIssueHint(issue.hint),
+      };
+    }
+
+    case 'GEOM_INVALID': {
+      if (msg.includes('saknar geometri')) {
+        return {
+          message: `Ett objekt i ${layerLabel} saknar ritad form.`,
+          hint: humanizeIssueHint(issue.hint),
+        };
+      }
+      const reasonMatch = msg.match(/:\s*(.+?)\.?$/);
+      return {
+        message: reasonMatch
+          ? `Ett ritat objekt i ${layerLabel} har ett geometrifel (${reasonMatch[1]}).`
+          : `Ett ritat objekt i ${layerLabel} har ett geometrifel.`,
+        hint: humanizeIssueHint(issue.hint),
+      };
+    }
+
+    case 'HIERARCHY_OUTSIDE_PLANOMRADE':
+      return {
+        message: `Ett objekt i ${layerLabel} sträcker sig utanför planområdets gräns.`,
+        hint: humanizeIssueHint(issue.hint),
+      };
+
+    case 'TOPOLOGY_GAP': {
+      if (msg.includes('Hela planområdet')) {
+        return {
+          message: 'Planområdet saknar ritade användningsområden.',
+          hint: 'Rita ytor med markanvändning (t.ex. Bostäder eller Gata) inom plangränsen.',
+        };
+      }
+      const areaMatch = msg.match(/(\d+(?:[.,]\d+)?)\s*m²/);
+      return {
+        message: areaMatch
+          ? `Det finns en lucka (${areaMatch[1]} m²) mellan användningsområden inom planområdet.`
+          : 'Det finns en lucka mellan användningsområden inom planområdet.',
+        hint: humanizeIssueHint(issue.hint),
+      };
+    }
+
+    case 'TOPOLOGY_OVERLAP': {
+      const areaMatch = msg.match(/\((\d+(?:[.,]\d+)?)\s*m²\)/);
+      return {
+        message: areaMatch
+          ? `Två användningsområden överlappar varandra (${areaMatch[1]} m²) utan åtskilda höjdskikt.`
+          : 'Två användningsområden överlappar varandra utan åtskilda höjdskikt.',
+        hint: humanizeIssueHint(issue.hint),
+      };
+    }
+
+    case 'TOPOLOGY_SLIVER_WARNING': {
+      if (msg.includes('Mikroglapp')) {
+        const distMatch = msg.match(/\((\d+(?:[.,]\d+)?)\s*m/);
+        const katMatch = msg.match(/kategori\s+'([^']+)'/i);
+        const distPart = distMatch ? ` (${distMatch[1]} m)` : '';
+        const katPart = katMatch?.[1] ? ` i kategori ${katMatch[1]}` : '';
+        return {
+          message: `Ett mycket smalt glapp${distPart} finns mellan två egenskapsområden${katPart}.`,
+          hint: humanizeIssueHint(issue.hint),
+        };
+      }
+      const areaMatch = msg.match(/area\s+(\d+(?:[.,]\d+)?)\s*m²/);
+      const areaPart = areaMatch ? ` (${areaMatch[1]} m²)` : '';
+      return {
+        message: `En mycket smal ytremsa (< 0,5 m bred)${areaPart} hittades i ${layerLabel}.`,
+        hint: humanizeIssueHint(issue.hint),
+      };
+    }
+
+    case 'CATALOG_UNKNOWN_UUID':
+      return {
+        message: msg.includes('saknar')
+          ? `Ett objekt i ${layerLabel} saknar koppling till Boverkets bestämmelsekatalog.`
+          : `En bestämmelse i ${layerLabel} känns inte igen i Boverkets bestämmelsekatalog.`,
+        hint: humanizeIssueHint(issue.hint),
+      };
+
+    case 'CATALOG_INACTIVE_UUID': {
+      const codeMatch = msg.match(/\(([^)]*)\)/);
+      const codePart = codeMatch?.[1] ? ` (${codeMatch[1]})` : '';
+      const reason = msg.includes('utgången')
+        ? 'har slutat gälla'
+        : 'är en äldre tolkningsbestämmelse';
+      return {
+        message: `Bestämmelsen${codePart} i ${layerLabel} ${reason} och får inte användas i nya planer.`,
+        hint: humanizeIssueHint(issue.hint),
+      };
+    }
+
+    case 'PROVISION_UNRESOLVED_PLACEHOLDER':
+      return {
+        message: `En bestämmelse i ${layerLabel} har ofyllda värden ([…] eller #) som behöver anges.`,
+        hint: humanizeIssueHint(issue.hint),
+      };
+
+    case 'PBL_FORM_MISMATCH': {
+      if (msg.includes('strider mot katalogens')) {
+        return {
+          message: `Bestämmelsens användningsform i ${layerLabel} stämmer inte överens med Boverkets katalog.`,
+          hint: humanizeIssueHint(issue.hint),
+        };
+      }
+      const overlapMatch = msg.match(
+        /för\s+'([^']+)'\s+överlappar\s+\(([^)]+)\)\s+användningsområde\s+'([^']+)'\s+\(([^)]*)\)/,
+      );
+      if (overlapMatch) {
+        const [, egForm, area, anvForm, bet] = overlapMatch;
+        const betPart = bet ? ` (${bet})` : '';
+        return {
+          message: `Egenskapsområde för ${egForm} överlappar (${area}) ett område för ${anvForm}${betPart}.`,
+          hint: humanizeIssueHint(issue.hint),
+        };
+      }
+      if (msg.includes('ligger inne i')) {
+        const formMatch = msg.match(/för\s+'([^']+)'/);
+        return {
+          message: formMatch
+            ? `Ett objekt för ${formMatch[1]} i ${layerLabel} ligger inne i ett område med annan användningsform.`
+            : `Ett objekt i ${layerLabel} ligger inne i ett område med annan användningsform.`,
+          hint: humanizeIssueHint(issue.hint),
+        };
+      }
+      return {
+        message: `Ett objekt i ${layerLabel} gränsar bara till områden med annan användningsform.`,
+        hint: humanizeIssueHint(issue.hint),
+      };
+    }
+
+    case 'PROVISIONS_1TO1_MISMATCH': {
+      const betMatch = msg.match(/\(([^,)]+),/);
+      const bet = betMatch?.[1] && betMatch[1].trim() !== '-' ? `«${betMatch[1].trim()}» ` : '';
+      if (msg.includes('saknas i tabellen')) {
+        return {
+          message: `Bestämmelsen ${bet}finns på kartan men saknas i bestämmelsetabellen.`,
+          hint: 'Kör «Auto-laga topologi» eller uppdatera i Rita plan för att synkronisera bestämmelselistan.',
+        };
+      }
+      return {
+        message: `Bestämmelsen ${bet}finns i bestämmelsetabellen men används inte på kartan.`,
+        hint: 'Kör «Auto-laga topologi» eller ta bort oanvänd bestämmelse i Teckenförklaring.',
+      };
+    }
+
+    default:
+      return {
+        message: msg,
+        hint: humanizeIssueHint(issue.hint),
+      };
+  }
+}
 
 export interface ValidationIssueSectionHandle {
   readonly traffic: HTMLElement;
@@ -163,15 +402,11 @@ export function createValidationIssueSection(
       sevBadge.className = `pv-sev-badge is-${issue.severity.toLowerCase()}`;
       sevBadge.textContent = severityLabel(issue.severity);
 
-      const codeEl = document.createElement('code');
-      codeEl.className = 'pv-mono';
-      codeEl.textContent = issue.code;
-
       const layerEl = document.createElement('span');
       layerEl.className = 'pv-muted';
       layerEl.textContent = isMeta ? 'Planmetadata (ej ritfel)' : getSwedishLayerLabel(issue.layer);
 
-      top.append(sevBadge, codeEl, layerEl);
+      top.append(sevBadge, layerEl);
 
       if (
         !isMeta &&
@@ -186,16 +421,18 @@ export function createValidationIssueSection(
         top.appendChild(coordEl);
       }
 
+      const plainIssue = humanizeValidationIssue(issue);
+
       const msgEl = document.createElement('div');
       msgEl.className = 'pv-issue-msg';
-      msgEl.textContent = issue.message;
+      msgEl.textContent = plainIssue.message;
 
       mainBtn.append(top, msgEl);
 
-      if (issue.hint) {
+      if (plainIssue.hint) {
         const hintEl = document.createElement('div');
         hintEl.className = 'pv-issue-hint';
-        hintEl.textContent = `Åtgärd: ${issue.hint}`;
+        hintEl.textContent = `Åtgärd: ${plainIssue.hint}`;
         mainBtn.appendChild(hintEl);
       }
 
@@ -214,6 +451,45 @@ export function createValidationIssueSection(
           );
         }
       }
+
+      const techDetails = document.createElement('details');
+      techDetails.className = 'pv-issue-tech-details';
+      techDetails.setAttribute('data-testid', 'issue-tech-details');
+      techDetails.addEventListener('click', (ev) => ev.stopPropagation());
+
+      const techSummary = document.createElement('summary');
+      techSummary.textContent = 'Tekniska detaljer';
+
+      const techBody = document.createElement('div');
+      techBody.className = 'pv-issue-tech-body';
+
+      const addTechRow = (label: string, value: string, mono = true): void => {
+        const row = document.createElement('div');
+        row.className = 'pv-issue-tech-row';
+        const lbl = document.createElement('span');
+        lbl.className = 'pv-muted';
+        lbl.textContent = `${label}: `;
+        const valEl = document.createElement(mono ? 'code' : 'span');
+        if (mono) valEl.className = 'pv-mono';
+        valEl.textContent = value;
+        row.append(lbl, valEl);
+        techBody.appendChild(row);
+      };
+
+      addTechRow('Kod', issue.code);
+      addTechRow('Lager', issue.layer);
+      if (issue.objekt_uuid) {
+        addTechRow(
+          isMeta || issue.layer === 'planomrade' ? 'plan_uuid' : 'Objekt-ID',
+          issue.objekt_uuid,
+        );
+      }
+      if (plainIssue.message !== issue.message) {
+        addTechRow('Detaljmeddelande', issue.message, false);
+      }
+
+      techDetails.append(techSummary, techBody);
+      itemBody.appendChild(techDetails);
 
       const itemActions = document.createElement('div');
       itemActions.className = 'pv-issue-actions';

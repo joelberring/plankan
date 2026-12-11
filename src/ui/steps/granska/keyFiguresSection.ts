@@ -10,6 +10,7 @@ import {
 } from '../../../engine';
 import { saveBinaryFile } from '../../../io/files';
 import { I18N_SV } from '../../i18n-sv';
+import { setElementTooltip, type TooltipSpec } from '../../tooltip';
 import {
   collectGrundkartaTableFeatures,
   makeIcon,
@@ -195,6 +196,8 @@ export function createKeyFiguresSection(
       readonly label: string;
       readonly value: string;
       readonly sub?: string;
+      readonly tooltip?: TooltipSpec;
+      readonly testId?: string;
     }> = [
       {
         label: 'Planområde',
@@ -208,8 +211,15 @@ export function createKeyFiguresSection(
         sub: `Volym ${formatera(r.estimatedVolumeM3, 0)} m³`,
       },
       {
-        label: 'e-tal (BTA/BYA)',
+        label: 'e-tal (BTA / BYA)',
         value: `${r.exploateringstalBta !== null ? formatera(r.exploateringstalBta, 2) : '–'} / ${r.exploateringstalBya !== null ? formatera(r.exploateringstalBya, 2) : '–'}`,
+        sub: 'Bruttoarea (BTA) resp. byggnadsarea (BYA) i förhållande till planområdets totala area',
+        tooltip: {
+          title: 'Exploateringstal (e-tal): BTA / BYA',
+          desc: 'Visar uppskattad bruttoarea (BTA) respektive tillåten byggnadsarea (BYA) delat med planområdets totala area. Exempel: 0,32 / 0,12 betyder att BTA motsvarar 32 % och BYA 12 % av planområdet.',
+          side: 'top',
+        },
+        testId: 'kf-etal-card',
       },
       {
         label: 'Uppskattade bostäder',
@@ -227,6 +237,13 @@ export function createKeyFiguresSection(
     for (const item of kpiItems) {
       const cardEl = document.createElement('div');
       cardEl.className = 'pv-kpi-card';
+      if (item.testId) {
+        cardEl.setAttribute('data-testid', item.testId);
+      }
+      if (item.tooltip) {
+        cardEl.tabIndex = 0;
+        setElementTooltip(cardEl, item.tooltip);
+      }
       const lblEl = document.createElement('span');
       lblEl.className = 'pv-kpi-label';
       lblEl.textContent = item.label;

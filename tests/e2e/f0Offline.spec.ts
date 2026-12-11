@@ -96,7 +96,11 @@ test('F0 offline single-file HTML in Edge: 0 network calls, Swedish 5-step UI, A
   }
 
   // Verify all 11 layers and exact counts are rendered in the UI table
+  await expect(page.getByTestId('start-view')).toHaveCount(0);
   const layersTable = page.getByTestId('plan-layers-table');
+  if (!(await layersTable.isVisible())) {
+    await page.getByTestId('underlag-detail-toggle').click();
+  }
   await expect(layersTable).toBeVisible();
   for (const [layer, count] of EXPECTED_LAYER_COUNTS) {
     const row = layersTable.locator(`tr[data-layer="${layer}"]`);

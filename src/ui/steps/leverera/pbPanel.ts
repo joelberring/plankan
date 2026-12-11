@@ -470,9 +470,13 @@ export function buildPlanbeskrivningPanel(params: {
     };
     updatePbState(nextPb);
     renderPbDynamic();
+    const readyLabel =
+      nextPb.readinessReport?.status === 'NGP_READY'
+        ? 'Klar för leverans'
+        : 'Ej klar för leverans';
     callbacks.onFeedback({
       kind: 'ok',
-      message: `Körde offline-autotaggning på ${classified.length} avsnitt (${nextPb.readinessReport?.status ?? 'INCOMPLETE'}).`,
+      message: `Körde offline-autotaggning på ${classified.length} avsnitt (${readyLabel}).`,
     });
   });
 

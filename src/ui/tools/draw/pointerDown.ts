@@ -55,7 +55,7 @@ export function handlePointerDown(
       state.m2pFirstPoint = pt;
       state.statusMessage = {
         kind: 'info',
-        text: 'M2P: klicka andra referenspunkten för exakt mittpunkt.',
+        text: 'Mittpunkt (2 pkt): klicka andra referenspunkten för exakt mittpunkt.',
       };
       ctx.emit();
       return;
@@ -68,7 +68,7 @@ export function handlePointerDown(
     state.lastSnapHit = midHit;
     state.statusMessage = {
       kind: 'info',
-      text: `M2P: mittpunkt (${formatera(pt[0], 2)}, ${formatera(pt[1], 2)}).`,
+      text: `Mittpunkt (2 pkt): (${formatera(pt[0], 2)}, ${formatera(pt[1], 2)}).`,
     };
   }
 

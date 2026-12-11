@@ -122,6 +122,7 @@ export function renderStep3Granska(
   const toBladBtn = document.createElement('button');
   toBladBtn.type = 'button';
   toBladBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
+  toBladBtn.setAttribute('data-testid', 'granska-go-to-blad-btn');
   toBladBtn.textContent = 'Gå till Blad →';
   toBladBtn.addEventListener('click', () => callbacks.onGoToBlad());
 
@@ -308,7 +309,7 @@ export function renderStep3Granska(
     if (totalChanges > 0) {
       const remText =
         session.report.error_count === 0
-          ? ' — 0 fel återstår.'
+          ? ' — inga granskningsfel återstår.'
           : ` — ${session.report.error_count} granskningsfel återstår.`;
       summaryMsg =
         `${I18N_SV.step3.autoRepairSuccessPrefix}${result.snappedNodes} snappade noder, ` +

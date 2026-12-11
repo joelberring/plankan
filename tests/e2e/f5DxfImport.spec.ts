@@ -64,9 +64,14 @@ test('F5 offline Edge E2E: import test_stockholm.dxf via Blob Web Worker -> laye
     page.locator('[data-testid="start-open-grundkarta-btn"]').click(),
   ]);
   await gkChooser.setFiles(fixtureDxfCopy);
-  await expect(page.locator('[data-testid="open-grundkarta-dxf-input"]')).toBeVisible();
+  await expect(page.getByTestId('start-view')).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator('[data-testid="open-grundkarta-btn"]')).toBeVisible();
 
   // Verify grouped Grundkarta layers table & layerPanel render
+  const detailToggle = page.getByTestId('underlag-detail-toggle');
+  if ((await detailToggle.getAttribute('aria-expanded')) === 'false') {
+    await detailToggle.click();
+  }
   const gkTable = page.locator('[data-testid="grundkarta-layers-table"]');
   await expect(gkTable).toBeVisible({ timeout: 20_000 });
   await expect(gkTable).toContainText('gk_befintliga_byggnader');
@@ -256,6 +261,11 @@ test('F5 offline Edge E2E: import test_stockholm.dxf via Blob Web Worker -> laye
   await dxf20Chooser.setFiles(dxf20MbPath);
 
   // Wait for 20 MB import completion (> 50,000 features rendered into grundkarta-layers-table)
+  await expect(page.getByTestId('start-view')).toHaveCount(0, { timeout: 60_000 });
+  const detailToggleAfter20Mb = page.getByTestId('underlag-detail-toggle');
+  if ((await detailToggleAfter20Mb.getAttribute('aria-expanded')) === 'false') {
+    await detailToggleAfter20Mb.click();
+  }
   const gkTableAfter20Mb = page.locator('[data-testid="grundkarta-layers-table"]');
   await expect
     .poll(

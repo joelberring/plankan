@@ -11,6 +11,7 @@ export const ILLUSTRATIVE_DISCLAIMER = 'Ej juridiskt bindande illustration';
 
 export interface SectionRenderOptions {
   readonly mode?: SectionMode;
+  readonly horizontalScale?: number | 'auto';
   readonly verticalScale?: number;
   readonly project?: PlanProject | null;
   readonly pageFormat?: PageFormat;

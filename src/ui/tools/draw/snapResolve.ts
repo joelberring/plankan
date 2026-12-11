@@ -83,7 +83,7 @@ export function startM2p(ctx: DrawContext): void {
   state.m2pFirstPoint = null;
   state.statusMessage = {
     kind: 'info',
-    text: 'M2P (Mitt mellan 2 punkter): klicka första referenspunkten.',
+    text: 'Mittpunkt (2 pkt): klicka första referenspunkten.',
   };
   ctx.emit();
 }
