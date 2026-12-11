@@ -383,7 +383,7 @@ async function buildPhysicalModelGpkgFixtures(
       );
     }
 
-    // 6 surrounding buildings around the plan inside the 60 m model margin
+    // 6 surrounding buildings around the plan inside the 60 m model margin + 1 outside-frame building (B8)
     const surrBoxes: Array<readonly [number, number, number, number, string]> = [
       [-45, 5, -22, 28, 'omgiv-hus-1'],
       [75, 10, 98, 36, 'omgiv-hus-2'],
@@ -391,6 +391,7 @@ async function buildPhysicalModelGpkgFixtures(
       [-38, 52, -16, 76, 'omgiv-hus-4'],
       [76, 56, 104, 80, 'omgiv-hus-5'],
       [12, -52, 46, -30, 'omgiv-hus-6'],
+      [-180, -180, -160, -160, 'omgiv-hus-utanfor'],
     ];
     surrBoxes.forEach(([x0, y0, x1, y1, id], idx) => {
       gkDb.run(
@@ -698,7 +699,31 @@ test('Spår A (kommun-CRS) & Spår B (Fysisk modell 3D, Frigolitskivor 1 m, Papp
 
   const bldgItems = page.locator('[data-testid^="pm-bldg-item-"]');
   await expect(bldgItems.first()).toBeVisible();
-  expect(await bldgItems.count()).toBeGreaterThanOrEqual(6);
+  // B8: Outside-frame building is excluded by default, with muted count & opt-in toggle
+  expect(await bldgItems.count()).toBe(6);
+  await expect(page.getByTestId('pm-outside-buildings-count')).toContainText('1 utanför utsnittet');
+  const showOutsideCb = page.getByTestId('pm-show-outside-buildings');
+  await expect(showOutsideCb).not.toBeChecked();
+  await showOutsideCb.check();
+  expect(await bldgItems.count()).toBe(7);
+  await expect(page.getByTestId('pm-bldg-list')).toContainText('Utanför');
+  await showOutsideCb.uncheck();
+  expect(await bldgItems.count()).toBe(6);
+
+  // B10: Pre-export verification summary shows mm dims, slice count, terrain span, assumed heights, sheets, warnings
+  const preExportEl = page.getByTestId('pm-preexport-summary');
+  await expect(preExportEl).toBeVisible();
+  await expect(preExportEl).toContainText(/\d+\s*×\s*\d+\s*mm/);
+  await expect(preExportEl).toContainText(/\d+\s*skivor/);
+  await expect(preExportEl).toContainText('spänn');
+  await expect(preExportEl).toContainText('6 av 6 hus har antagen höjd');
+  await expect(preExportEl).toContainText(/\d+\s*ark/);
+  await expect(page.getByTestId('pm-preexport-warnings')).toContainText('6 av 6 hus har antagen höjd');
+
+  // B7: Assumed-height badges on buildings missing explicit height
+  const assumedBadges = page.getByTestId('pm-assumed-height-badge');
+  expect(await assumedBadges.count()).toBe(6);
+  await expect(assumedBadges.first()).toContainText('Antagen höjd *');
 
   await bldgItems.first().click();
   await expect(page.getByTestId('pm-bldg-editor')).toBeVisible();
@@ -715,6 +740,24 @@ test('Spår A (kommun-CRS) & Spår B (Fysisk modell 3D, Frigolitskivor 1 m, Papp
 
   await expect(bldgItems.first()).toContainText('14,0 m');
   await expect(bldgItems.first()).toContainText('sadeltak 30°');
+  expect(await assumedBadges.count()).toBe(5);
+  await expect(preExportEl).toContainText('5 av 6 hus har antagen höjd');
+
+  // B7: Quick-select assumed buildings + bulk height apply
+  await page.getByTestId('pm-bulk-select-assumed-btn').click();
+  const bldgCheckboxes = page.getByTestId('pm-bldg-select');
+  await expect(bldgCheckboxes.nth(0)).not.toBeChecked();
+  for (let idx = 1; idx < 6; idx++) {
+    await expect(bldgCheckboxes.nth(idx)).toBeChecked();
+  }
+  await page.getByTestId('pm-bulk-height-input').fill('11.5');
+  await page.getByTestId('pm-bulk-height-apply-btn').click();
+  for (let idx = 1; idx < 6; idx++) {
+    await expect(bldgItems.nth(idx)).toContainText('11,5 m');
+  }
+  expect(await assumedBadges.count()).toBe(0);
+  await expect(preExportEl).toContainText('0 av 6 hus har antagen höjd');
+  await expect(page.getByTestId('pm-preexport-warnings')).toHaveText('Inga varningar');
 
   await page.waitForTimeout(250);
   await saveShot(page, '02_fysisk_modell_3d_sadeltak_30.png');
@@ -764,9 +807,20 @@ test('Spår A (kommun-CRS) & Spår B (Fysisk modell 3D, Frigolitskivor 1 m, Papp
   await expect(page.getByTestId('pm-engrave-plan-boundary-check')).toBeChecked();
   await expect(page.getByTestId('pm-engrave-property-bounds-check')).not.toBeChecked();
   await expect(page.getByTestId('pm-paving-layers-list')).toBeVisible();
-  await expect(page.getByTestId('pm-layer-toggle-vagavgransning')).toBeChecked();
+  // B6: Only kantsten/vagkant/gangbana/torg are enabled by default; other layers start unchecked
   await expect(page.getByTestId('pm-layer-toggle-kantsten')).toBeChecked();
+  await expect(page.getByTestId('pm-layer-toggle-vagavgransning')).not.toBeChecked();
+  await expect(page.getByTestId('pm-layer-toggle-gangstrak')).not.toBeChecked();
+
+  const detailCountBeforeToggle = await pavingCanvas.evaluate((el) =>
+    Number((el as HTMLCanvasElement).dataset.detailCount ?? '0'),
+  );
+  await page.getByTestId('pm-layer-toggle-gangstrak').check();
   await expect(page.getByTestId('pm-layer-toggle-gangstrak')).toBeChecked();
+  const detailCountAfterToggle = await pavingCanvas.evaluate((el) =>
+    Number((el as HTMLCanvasElement).dataset.detailCount ?? '0'),
+  );
+  expect(detailCountAfterToggle).toBeGreaterThan(detailCountBeforeToggle);
 
   await page.waitForTimeout(150);
   expect(await countCanvasNonWhite(page, '[data-testid="pm-paving-canvas"]')).toBeGreaterThan(1000);
@@ -1027,6 +1081,8 @@ test('Fysisk modell B1–B2: textbrusfiltrering, outlier- & brantterrängvarning
     await page.getByTestId('pm-switch-smooth-terrain-btn').click();
     await expect(page.getByTestId('pm-slice-limit-warning')).toHaveCount(0);
     await expect(page.getByTestId('pm-terrain-smooth')).toHaveClass(/is-active/);
+    await expect(page.getByTestId('pm-preexport-summary')).toContainText('Slät 3D-terräng');
+    await expect(page.getByTestId('pm-preexport-warnings')).toContainText('Ovanligt stort höjdspann');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

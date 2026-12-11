@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { BoverketCatalog } from '../../src/engine/catalog';
 import { createDefaultPhysicalModelConfig } from '../../src/engine/physicalModel';
-import { createPlanTemplateProject } from '../../src/engine/templates';
+import { createPlanTemplateProject, defaultOriginForCrs } from '../../src/engine/templates';
 import type {
   EngineFeature,
   PlanLayersMap,
@@ -156,7 +156,13 @@ function makeBaseState(overrides: Partial<Step4State> = {}): Step4State {
   };
 }
 
-function makeFakeGrundkartaDoc(buildingIds: readonly string[], centerE = 142400, centerN = 6582400): GpkgDocument {
+const [DEFAULT_STOCKHOLM_E, DEFAULT_STOCKHOLM_N] = defaultOriginForCrs('EPSG:3011', '0180');
+
+function makeFakeGrundkartaDoc(
+  buildingIds: readonly string[],
+  centerE = DEFAULT_STOCKHOLM_E,
+  centerN = DEFAULT_STOCKHOLM_N,
+): GpkgDocument {
   const base = createEmptyPlanGpkg('EPSG:3011');
   const features = buildingIds.map((id, i) => {
     const cx = centerE + 65 + i * 24;

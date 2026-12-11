@@ -23,9 +23,15 @@ import {
 } from '../../src/engine/terrainSlices';
 import {
   buildPavingCardboardCutout,
+  classifyCardboardSourceLayer,
   collectCardboardSourceLayers,
 } from '../../src/engine/pavingCutout';
+import {
+  DEFAULT_EXISTING_BUILDING_HEIGHT_M,
+  extractExistingBuildings,
+} from '../../src/engine/shadows';
 import type { EngineFeature, PlanLayersMap, Polygon2D, Ring2D } from '../../src/engine/types';
+import { buildSyntheticPhysicalModelFixture } from '../fixtures/syntheticPhysicalModel';
 
 function makeRectRing(x0: number, y0: number, x1: number, y1: number): Ring2D {
   return [
@@ -463,20 +469,60 @@ describe('physicalModelEngine (Spår B del 1)', () => {
         },
         properties: { dxf_layer: 'SpecialDetalj' },
       },
+      // Pedestrian path ignored by default per B6, manually toggleable
+      {
+        fid: 6,
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [E0 - 15, N0 + 8],
+            [E0 + 15, N0 + 8],
+          ],
+        },
+        properties: { dxf_layer: 'Gångstråk' },
+      },
     ];
 
+    // B6 layer classification defaults
+    expect(classifyCardboardSourceLayer('Vagutbredning - glB')).toBe('ignore');
+    expect(classifyCardboardSourceLayer('Fastighet')).toBe('ignore');
+    expect(classifyCardboardSourceLayer('Stödmur')).toBe('ignore');
+    expect(classifyCardboardSourceLayer('Gångstråk')).toBe('ignore');
+    expect(classifyCardboardSourceLayer('Vägkant')).toBe('cut_road');
+    expect(classifyCardboardSourceLayer('Kantsten')).toBe('mill_curb');
+    expect(classifyCardboardSourceLayer('Gångbana')).toBe('cut_road');
+    expect(classifyCardboardSourceLayer('Torg')).toBe('cut_road');
+
     const layers = collectCardboardSourceLayers(gkFeatures);
-    expect(layers.find((l) => l.layerName === 'Vagutbredning - glB')?.defaultCategory).toBe('cut_road');
+    expect(layers.find((l) => l.layerName === 'Vagutbredning - glB')?.defaultCategory).toBe('ignore');
+    expect(layers.find((l) => l.layerName === 'Gångstråk')?.defaultCategory).toBe('ignore');
     expect(layers.find((l) => l.layerName === 'Kantsten - glB')?.defaultCategory).toBe('mill_curb');
 
+    // Default config without manual toggles ignores Vagutbredning - glB & Gångstråk
+    const defaultCfg = createDefaultPhysicalModelConfig({
+      scaleDenominator: 500,
+      engravePlanBoundary: true,
+      engravePropertyBounds: false,
+      cutBuildingsFromCardboard: true,
+    });
+    const frame = computeModelFrame(planLayers, defaultCfg, gkFeatures);
+    const defaultCutout = buildPavingCardboardCutout(planLayers, gkFeatures, [], frame, defaultCfg);
+    expect(defaultCutout.cutPolygonsMm).toHaveLength(1); // Only GATA from plan
+    expect(defaultCutout.detailLinesMm).toHaveLength(1); // Only plan boundary
+
+    // Manual toggle enables Vagutbredning - glB, Gångstråk, and SpecialDetalj
     const cfg = createDefaultPhysicalModelConfig({
       scaleDenominator: 500,
       engravePlanBoundary: true,
       engravePropertyBounds: false,
       cutBuildingsFromCardboard: true,
-      engraveLayers: { SpecialDetalj: true, 'Fastighetsgrans - glB': false },
+      engraveLayers: {
+        SpecialDetalj: true,
+        'Vagutbredning - glB': true,
+        Gångstråk: true,
+        'Fastighetsgrans - glB': false,
+      },
     });
-    const frame = computeModelFrame(planLayers, cfg, gkFeatures);
 
     // Add a building overlapping GATA to verify cutBuildingsFromCardboard subtracts it
     const gkBuildings: EngineFeature[] = [
@@ -692,5 +738,200 @@ describe('physicalModelEngine (Spår B del 1)', () => {
     expect(saddleWt.openEdges).toBe(0);
     expect(saddleWt.nonManifoldEdges).toBe(0);
     expect(saddleWt.isWatertight).toBe(true);
+  });
+
+  it('anchors buildings on a steep slope with flat bottom at minZ - sockelDepthM and eaves at meanZ + buildingHeightM without maxZ inflation (B9)', () => {
+    const planRect: Polygon2D = [makeRectRing(E0 - 40, N0 - 40, E0 + 40, N0 + 40)];
+    const planLayers = makeEmptyPlanLayers(planRect);
+
+    // Very steep slope along Easting: z(dx) = 20 + 0.4 * dx (8 m drop across a 20 m wide building)
+    const gkContours: EngineFeature[] = [-120, -80, -40, 0, 40, 80, 120].map((dx, idx) => ({
+      fid: idx + 1,
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [E0 + dx, N0 - 150, 20 + 0.4 * dx],
+          [E0 + dx, N0 + 150, 20 + 0.4 * dx],
+        ],
+      },
+      properties: { dxf_layer: 'Hojdkurva - glhB', hojd_m: 20 + 0.4 * dx },
+    }));
+
+    const gkBuildings: EngineFeature[] = [
+      {
+        fid: 501,
+        geometry: {
+          type: 'Polygon',
+          coordinates: [makeRectRing(E0, N0 - 5, E0 + 20, N0 + 5)],
+        },
+        properties: { objekt_uuid: 'slope-b1', dxf_layer: 'Byggnad - gyB', hojd_m: 10.0 },
+      },
+      {
+        fid: 502,
+        geometry: {
+          type: 'Polygon',
+          coordinates: [makeRectRing(E0 - 30, N0 - 5, E0 - 10, N0 + 5)],
+        },
+        properties: { objekt_uuid: 'slope-b2', dxf_layer: 'Byggnad - gyB', hojd_m: 9.0 },
+      },
+    ];
+
+    const cfg = createDefaultPhysicalModelConfig({
+      sockelDepthM: 2.5,
+      buildingOverrides: {
+        'slope-b1': { heightM: 10.0, roofForm: 'sadeltak', roofPitchDeg: 25 },
+        'slope-b2': { heightM: 9.0, roofForm: 'platt' },
+      },
+    });
+    const frame = computeModelFrame(planLayers, cfg, gkBuildings);
+    const grid = buildTerrainDemGrid(planLayers, gkContours, [], frame, 2);
+    const meshes = buildPhysicalModelBuildings(planLayers, gkBuildings, grid, cfg);
+
+    const b1 = meshes.find((m) => m.sourceId === 'slope-b1');
+    const b2 = meshes.find((m) => m.sourceId === 'slope-b2');
+    expect(b1).toBeDefined();
+    expect(b2).toBeDefined();
+
+    // B1 spans x in [0, 20] where z goes from ~20 m to ~28 m (mean ~24 m)
+    expect(b1!.terrainMaxZ - b1!.terrainMinZ).toBeGreaterThan(6.5);
+    expect(b1!.baseZ).toBeCloseTo(b1!.terrainMinZ - 2.5, 2);
+    expect(b1!.eavesZ).toBeCloseTo(b1!.terrainMeanZ + 10.0, 2);
+    // Must NOT be inflated to maxZ + heightM
+    expect(b1!.eavesZ).toBeLessThan(b1!.terrainMaxZ + 10.0 - 2.0);
+    // Flat bottom: every bottom vertex sits at the exact same flat baseZ (matching minZ - sockelDepthM)
+    const firstBottomZ = b1!.bottom3d[0]?.[0]?.[0]?.[2];
+    expect(firstBottomZ).toBeDefined();
+    for (const poly of b1!.bottom3d) {
+      for (const ring of poly) {
+        for (const pt of ring) {
+          expect(pt[2]).toBeCloseTo(firstBottomZ!, 6);
+          expect(pt[2]).toBeCloseTo(b1!.baseZ, 2);
+        }
+      }
+    }
+
+    // B2 has flat roof: ridgeZ === eavesZ === meanZ + 9.0, and flat bottom at minZ - 2.5
+    expect(b2!.terrainMaxZ - b2!.terrainMinZ).toBeGreaterThan(6.5);
+    expect(b2!.baseZ).toBeCloseTo(b2!.terrainMinZ - 2.5, 2);
+    expect(b2!.eavesZ).toBeCloseTo(b2!.terrainMeanZ + 9.0, 2);
+    expect(b2!.ridgeZ).toBeCloseTo(b2!.eavesZ, 3);
+    expect(b2!.ridgeZ).toBeLessThan(b2!.terrainMaxZ + 9.0 - 2.0);
+  });
+
+  it('verifies full B1-B9 engine pipeline against the synthetic physical model fixture (B12)', () => {
+    const fx = buildSyntheticPhysicalModelFixture();
+    const frame = computeModelFrame(fx.planLayers, fx.cfg, fx.gkBuildings);
+
+    // B1: Steep terrain, outlier rejection (+180 m), and gk_ovrigt text label rejection ('245', '312')
+    const grid = buildTerrainDemGrid(fx.planLayers, fx.gkContours, fx.gkPoints, frame, 4);
+    expect(grid.hasTerrainData).toBe(true);
+    expect(grid.rejectedOutliersCount).toBeGreaterThanOrEqual(1);
+    expect(grid.maxZ).toBeLessThan(60);
+    expect(grid.minZ).toBeGreaterThan(0);
+    expect(grid.spanM).toBeGreaterThan(40);
+    expect(grid.diagnostics.gradientPer300M).toBeGreaterThan(40);
+    expect(grid.unreasonableSpanWarning).not.toBeNull();
+
+    // B2: 1 m slicing halts above MAX_RECOMMENDED_SLICES (40); 2 m slicing succeeds cleanly
+    const step1Res = extractTerrainSlicesWithStatus(grid, fx.cfg);
+    expect(step1Res.slices).toEqual([]);
+    expect(step1Res.sliceLimitExceeded).not.toBeNull();
+    expect(step1Res.sliceLimitExceeded!.max).toBe(MAX_RECOMMENDED_SLICES);
+    expect(step1Res.sliceLimitExceeded!.count).toBeGreaterThan(40);
+
+    const cfg2m = { ...fx.cfg, contourStepM: 2 };
+    const step2Res = extractTerrainSlicesWithStatus(grid, cfg2m);
+    expect(step2Res.sliceLimitExceeded).toBeNull();
+    expect(step2Res.slices.length).toBeGreaterThanOrEqual(20);
+    expect(step2Res.slices.length).toBeLessThanOrEqual(MAX_RECOMMENDED_SLICES);
+
+    // B4: Both stepped and smooth terrain meshes are strictly watertight (0 open, 0 non-manifold)
+    for (const mode of ['stepped', 'smooth'] as const) {
+      const mesh = buildTerrainMesh3d(grid, cfg2m, mode);
+      const wt = validateTerrainMeshWatertight(mesh);
+      expect(wt.openEdges, `${mode} openEdges`).toBe(0);
+      expect(wt.nonManifoldEdges, `${mode} nonManifoldEdges`).toBe(0);
+      expect(wt.isWatertight, `${mode} isWatertight`).toBe(true);
+    }
+
+    // B7 & B8: Height extraction priority (3D Z, takfot, nock, hojd, floors, default) & outside-frame filtering
+    const extracted = extractExistingBuildings(fx.gkBuildings);
+    expect(extracted.find((b) => b.id === 'synth-b-default')).toMatchObject({
+      isDefaultHeight: true,
+      heightSource: 'default',
+      heightM: DEFAULT_EXISTING_BUILDING_HEIGHT_M,
+    });
+    expect(extracted.find((b) => b.id === 'synth-b-3d')).toMatchObject({
+      isDefaultHeight: false,
+      heightSource: 'geometry_3d',
+      heightM: 14.5,
+    });
+    expect(extracted.find((b) => b.id === 'synth-b-takfot')).toMatchObject({
+      isDefaultHeight: false,
+      heightSource: 'attribute',
+      heightM: 8.5,
+    });
+    expect(extracted.find((b) => b.id === 'synth-b-nock')).toMatchObject({
+      isDefaultHeight: false,
+      heightSource: 'attribute',
+      heightM: 13.2,
+    });
+    expect(extracted.find((b) => b.id === 'synth-b-hojd')).toMatchObject({
+      isDefaultHeight: false,
+      heightSource: 'attribute',
+      heightM: 10.5,
+    });
+    expect(extracted.find((b) => b.id === 'synth-b-floors')).toMatchObject({
+      isDefaultHeight: false,
+      heightSource: 'floors',
+      heightM: 12.0,
+    });
+
+    const summaries = listSurroundingBuildingSummaries(fx.gkBuildings, frame, fx.cfg);
+    expect(summaries.find((s) => s.id === 'synth-b-default')?.isAssumedHeight).toBe(true);
+    expect(summaries.find((s) => s.id === 'synth-b-outside')?.inFrame).toBe(false);
+    expect(summaries.filter((s) => s.inFrame)).toHaveLength(6);
+
+    const buildings = buildPhysicalModelBuildings(fx.planLayers, fx.gkBuildings, grid, fx.cfg);
+    expect(buildings.filter((b) => b.kind === 'proposal')).toHaveLength(1);
+    expect(buildings.filter((b) => b.kind === 'surrounding')).toHaveLength(6);
+    expect(buildings.some((b) => b.sourceId === 'synth-b-outside')).toBe(false);
+
+    // B9 on fixture's steep-slope default building
+    const defaultBldg = buildings.find((b) => b.sourceId === 'synth-b-default');
+    expect(defaultBldg).toBeDefined();
+    expect(defaultBldg!.isDefaultHeight).toBe(true);
+    expect(defaultBldg!.baseZ).toBeCloseTo(defaultBldg!.terrainMinZ - fx.cfg.sockelDepthM, 2);
+    expect(defaultBldg!.eavesZ).toBeCloseTo(defaultBldg!.terrainMeanZ + defaultBldg!.heightM, 2);
+
+    // B6: Closed `Vägkant` road polygon chaining & excluded `Fastighetsgränser`/`Stödmur` defaults
+    const sourceLayers = collectCardboardSourceLayers(fx.gkRoadAndPaving);
+    expect(sourceLayers.find((l) => l.layerName === 'Vägkant')?.defaultCategory).toBe('cut_road');
+    expect(sourceLayers.find((l) => l.layerName === 'Kantsten')?.defaultCategory).toBe('mill_curb');
+    expect(sourceLayers.find((l) => l.layerName === 'Fastighetsgränser')?.defaultCategory).toBe('ignore');
+    expect(sourceLayers.find((l) => l.layerName === 'Stödmur')?.defaultCategory).toBe('ignore');
+
+    const cutoutDefault = buildPavingCardboardCutout(
+      fx.planLayers,
+      fx.gkRoadAndPaving,
+      buildings,
+      frame,
+      fx.cfg,
+    );
+    // 1 GATA polygon + 1 chained & closed Vägkant polygon
+    expect(cutoutDefault.cutPolygonsMm.length).toBeGreaterThanOrEqual(2);
+    expect(cutoutDefault.curbLinesMm).toHaveLength(1);
+    // Only plan boundary (no Fastighetsgränser, no Stödmur)
+    expect(cutoutDefault.detailLinesMm).toHaveLength(1);
+
+    // Manual toggle enables Stödmur into detailLinesMm
+    const cutoutToggled = buildPavingCardboardCutout(
+      fx.planLayers,
+      fx.gkRoadAndPaving,
+      buildings,
+      frame,
+      { ...fx.cfg, engraveLayers: { Stödmur: true } },
+    );
+    expect(cutoutToggled.detailLinesMm).toHaveLength(2);
   });
 });
