@@ -6,14 +6,105 @@ import {
   type SectionProfile,
 } from '../../engine';
 import type { MapPainter } from '../../render/mapPainter';
-import {
-  chooseSectionHorizontalScale,
-  drawIllustrativeCut,
-  drawLegalSpan,
-  niceStep,
-} from './drawElements';
+import { drawIllustrativeCut, drawLegalSpan, niceStep } from './drawElements';
 import { drawSectionSidebar } from './sidebar';
 import type { SectionRenderOptions } from './types';
+
+export const SECTION_AUTO_SCALES = [
+  50, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 4000, 5000,
+] as const;
+
+export function resolveSectionHorizontalScale(
+  lengthM: number,
+  zSpanM: number,
+  verticalScale: number,
+  innerPlotWMm: number,
+  innerPlotHMm: number,
+  explicitScale?: number | 'auto',
+): number {
+  if (typeof explicitScale === 'number' && Number.isFinite(explicitScale) && explicitScale > 0) {
+    return Math.round(explicitScale);
+  }
+  const safeL = Math.max(10, lengthM);
+  const safeZ = Math.max(4, zSpanM);
+  for (const s of SECTION_AUTO_SCALES) {
+    const wMm = (safeL * 1000) / s;
+    const hMm = (safeZ * verticalScale * 1000) / s;
+    if (wMm <= innerPlotWMm * 0.98 && hMm <= innerPlotHMm * 0.93) {
+      return s;
+    }
+  }
+  const exactH = (safeL * 1000) / Math.max(20, innerPlotWMm * 0.96);
+  const exactV = (safeZ * verticalScale * 1000) / Math.max(20, innerPlotHMm * 0.91);
+  return Math.max(50, Math.ceil(Math.max(exactH, exactV) / 50) * 50);
+}
+
+function computeSectionPlotMetrics(
+  pageFormat: SectionRenderOptions['pageFormat'] = 'A3',
+  orientation: SectionRenderOptions['orientation'] = 'landscape',
+) {
+  const [pageW, pageH] = pageDimensionsMm({ pageFormat, orientation });
+  const m = Math.min(pageW, pageH) <= 320 ? 10.0 : 12.0;
+  const gap = 5.0;
+  const headerH = 15.0;
+  const sideW = Math.max(76.0, Math.min(104.0, pageW * 0.23));
+
+  const plotX = m;
+  const plotY = m + headerH + gap;
+  const plotW = pageW - 2 * m - sideW - gap;
+  const plotH = pageH - plotY - m;
+
+  const padL = 14.0;
+  const padR = 8.0;
+  const padT = 10.0;
+  const padB = 16.0;
+  const innerPlotW = Math.max(30, plotW - padL - padR);
+  const innerPlotH = Math.max(30, plotH - padT - padB);
+
+  return {
+    pageW,
+    pageH,
+    m,
+    gap,
+    headerH,
+    sideW,
+    plotX,
+    plotY,
+    plotW,
+    plotH,
+    padL,
+    padR,
+    padT,
+    padB,
+    innerPlotW,
+    innerPlotH,
+  };
+}
+
+export function computeSectionSheetScale(
+  profile: SectionProfile,
+  options: SectionRenderOptions = {},
+): number {
+  const vScale =
+    options.verticalScale !== undefined && options.verticalScale > 0
+      ? options.verticalScale
+      : profile.verticalScale;
+  const metrics = computeSectionPlotMetrics(
+    options.pageFormat ?? 'A3',
+    options.orientation ?? 'landscape',
+  );
+  const zMin = Math.floor(profile.minZ - 2.0);
+  const zMax = Math.ceil(profile.maxZ + 3.0);
+  const zSpan = Math.max(6.0, zMax - zMin);
+  return resolveSectionHorizontalScale(
+    profile.lengthM,
+    zSpan,
+    vScale,
+    metrics.innerPlotW,
+    metrics.innerPlotH,
+    options.horizontalScale,
+  );
+}
 
 export function renderSectionSheetToPainter(
   painter: MapPainter,
@@ -34,16 +125,24 @@ export function renderSectionSheetToPainter(
   const showKeymap = options.showKeymap ?? true;
 
   const prof = getProfile(profileId);
-  const [pageW, pageH] = pageDimensionsMm({ pageFormat, orientation });
-  const m = Math.min(pageW, pageH) <= 320 ? 10.0 : 12.0;
-  const gap = 5.0;
-  const headerH = 15.0;
-  const sideW = Math.max(76.0, Math.min(104.0, pageW * 0.23));
-
-  const plotX = m;
-  const plotY = m + headerH + gap;
-  const plotW = pageW - 2 * m - sideW - gap;
-  const plotH = pageH - plotY - m;
+  const {
+    pageW,
+    pageH,
+    m,
+    gap,
+    headerH,
+    sideW,
+    plotX,
+    plotY,
+    plotW,
+    plotH,
+    padL,
+    padR,
+    padT,
+    padB,
+    innerPlotW,
+    innerPlotH,
+  } = computeSectionPlotMetrics(pageFormat, orientation);
 
   const sideX = plotX + plotW + gap;
   const sideY = plotY;
@@ -90,22 +189,16 @@ export function renderSectionSheetToPainter(
   });
 
   // Compute section coordinate mapping
-  const padL = 16.0;
-  const padR = 10.0;
-  const padT = 12.0;
-  const padB = 18.0;
-  const innerPlotW = Math.max(30, plotW - padL - padR);
-  const innerPlotH = Math.max(30, plotH - padT - padB);
-
   const zMin = Math.floor(profile.minZ - 2.0);
   const zMax = Math.ceil(profile.maxZ + 3.0);
   const zSpan = Math.max(6.0, zMax - zMin);
-  const hScale = chooseSectionHorizontalScale(
+  const hScale = resolveSectionHorizontalScale(
     profile.lengthM,
     zSpan,
     vScale,
     innerPlotW,
     innerPlotH,
+    options.horizontalScale,
   );
   const mmPerM_H = 1000.0 / hScale;
   const mmPerM_V = mmPerM_H * vScale;

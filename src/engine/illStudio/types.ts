@@ -252,7 +252,7 @@ export type AutoPopulateInputLayers = Pick<
 >;
 
 export const STUDIO_TREE_KIND_LABELS: Readonly<Record<StudioTreeKind, string>> = {
-  lovtrad_tysk: 'Lövträd (tysk tävlingsstil)',
+  lovtrad_tysk: 'Lövträd (tävlingsstil)',
   solitar: 'Solitärträd',
   barrtrad: 'Barrträd',
   prydnadstrad: 'Prydnadsträd',

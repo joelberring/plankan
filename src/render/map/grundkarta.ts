@@ -134,7 +134,7 @@ export function renderGrundkarta(
 
   const parcelLabels: Array<{ x: number; y: number; block: string; num: string }> = [];
   const roadLabels: Array<{ x: number; y: number; angleRad: number; text: string }> = [];
-  const contourLabels: Array<{ x: number; y: number; angleRad: number; text: string }> = [];
+  const contourLabels: Array<{ x: number; y: number; angleRad: number; text: string; opacity: number }> = [];
   const dxfTextLabels: Array<{
     x: number;
     y: number;
@@ -160,10 +160,10 @@ export function renderGrundkarta(
 
     painter.save();
     if (gk.colorOverride) {
-      painter.setStroke(gk.colorOverride, 0.16, op);
+      painter.setStroke(gk.colorOverride, isContour ? 0.1 : 0.16, op);
       painter.setDash([]);
     } else if (isContour) {
-      painter.setStroke('#00B85C', 0.13, op);
+      painter.setStroke('#8C7F72', 0.1, op);
       painter.setDash([]);
     } else if (isParcel) {
       painter.setStroke('#8C8C8C', 0.13, op);
@@ -265,7 +265,13 @@ export function renderGrundkarta(
                 if (isRoad) {
                   roadLabels.push({ x: mid.x, y: mid.y, angleRad: mid.angleRad, text: txt });
                 } else {
-                  contourLabels.push({ x: mid.x, y: mid.y, angleRad: mid.angleRad, text: txt });
+                  contourLabels.push({
+                    x: mid.x,
+                    y: mid.y,
+                    angleRad: mid.angleRad,
+                    text: txt,
+                    opacity: op,
+                  });
                 }
               }
             }
@@ -295,7 +301,7 @@ export function renderGrundkarta(
               text: dxfText,
               opacity: op,
               fontPt,
-              colorHex: gk.colorOverride ?? (isContour ? '#00B85C' : '#8C8C8C'),
+              colorHex: gk.colorOverride ?? (isContour ? '#8C7F72' : '#8C8C8C'),
             });
           }
         }
@@ -373,7 +379,8 @@ export function renderGrundkarta(
       painter.drawText(lbl.text, 0, 0, {
         align: 'center',
         baseline: 'middle',
-        colorHex: '#00B85C',
+        colorHex: '#8C7F72',
+        opacity: lbl.opacity,
         haloColorHex: '#FFFFFF',
         haloWidthMm: 0.5,
       });
@@ -436,7 +443,7 @@ export function renderStyledGrundkarta(
     }
     painter.setStroke(
       isContour ? style.gk_contour : isBuilding ? style.gk_building_outline : style.gk_line,
-      isBuilding ? 0.16 : 0.14,
+      isBuilding ? 0.16 : isContour ? 0.1 : 0.14,
       op,
     );
     painter.setDash(isParcel ? [2.2, 1.1] : []);

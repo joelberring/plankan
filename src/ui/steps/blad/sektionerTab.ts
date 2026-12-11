@@ -10,6 +10,7 @@ import {
 } from '../../../engine';
 import { saveBinaryFile } from '../../../io/files';
 import {
+  computeSectionSheetScale,
   exportSectionPdfBytes,
   exportSectionPngBytes,
   exportSectionSvg,
@@ -83,6 +84,10 @@ export function renderSektionerTab(ctx: BladTabContext): void {
   const secZoomCtl = attachSheetPreviewZoom(viewport, secCanvas, signal);
   let lastSecPageW = 0;
   let lastSecPageH = 0;
+  const hScaleBySectionId = new Map<string, number>();
+
+  const getActiveHorizontalScale = (lineId: string): number | 'auto' =>
+    hScaleBySectionId.get(lineId) ?? 'auto';
 
   const metaEl = document.createElement('span');
   metaEl.className = 'pv-sheet-meta';
@@ -112,6 +117,7 @@ export function renderSektionerTab(ctx: BladTabContext): void {
       const { project: proj, line, profile } = computeActiveProfile();
       const mode: SectionMode = line.mode ?? 'combined';
       const vScale = line.verticalScale ?? 1;
+      const hScaleOpt = getActiveHorizontalScale(line.id);
       const pageFmt = session.currentConfig.pageFormat === 'A4' ? 'A4' : 'A3';
       const orient = 'landscape' as const;
       const [pageW, pageH] = pageDimensionsMm({ pageFormat: pageFmt, orientation: orient });
@@ -120,9 +126,16 @@ export function renderSektionerTab(ctx: BladTabContext): void {
       const fit = fitSheetCanvasToViewport(secCanvas, viewport, pageW, pageH);
       const renderPxPerMm = Math.min(2.4, Math.max(2.0, fit.cssPxPerMm));
       const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const resolvedHScale = computeSectionSheetScale(profile, {
+        horizontalScale: hScaleOpt,
+        verticalScale: vScale,
+        pageFormat: pageFmt,
+        orientation: orient,
+      });
 
       renderSectionCanvas(secCanvas, profile, {
         mode,
+        horizontalScale: hScaleOpt,
         verticalScale: vScale,
         project: proj,
         pageFormat: pageFmt,
@@ -137,9 +150,10 @@ export function renderSektionerTab(ctx: BladTabContext): void {
       secZoomCtl.setBaseSize(fit.cssW, fit.cssH);
       secCanvas.dataset.sectionLabel = line.label;
       secCanvas.dataset.sectionMode = mode;
+      secCanvas.dataset.sectionHscale = String(resolvedHScale);
       secCanvas.dataset.sectionVscale = String(vScale);
       secCanvas.dataset.sectionFlip = String(Boolean(line.flip));
-      metaEl.textContent = `${line.label} · ${formatera(profile.lengthM, 1)} m · V-skala ${formatera(vScale, 1)}×`;
+      metaEl.textContent = `${line.label} · ${formatera(profile.lengthM, 1)} m · Skala 1:${resolvedHScale} · V-skala ${formatera(vScale, 1)}×`;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       callbacks.onFeedback({
@@ -186,6 +200,20 @@ export function renderSektionerTab(ctx: BladTabContext): void {
     modeGroup.appendChild(btn);
   }
 
+  const hScaleSel = document.createElement('select');
+  hScaleSel.className = 'pv-select';
+  hScaleSel.setAttribute('data-testid', 'sektion-scale-select');
+  const autoScaleOpt = document.createElement('option');
+  autoScaleOpt.value = 'auto';
+  autoScaleOpt.textContent = I18N_SV.step4.scaleAuto;
+  hScaleSel.appendChild(autoScaleOpt);
+  for (const sVal of [100, 150, 200, 250, 300, 400, 500, 750, 1000, 1250, 1500, 2000, 2500, 5000]) {
+    const opt = document.createElement('option');
+    opt.value = String(sVal);
+    opt.textContent = `1:${sVal}`;
+    hScaleSel.appendChild(opt);
+  }
+
   const vScaleSel = document.createElement('select');
   vScaleSel.className = 'pv-select';
   vScaleSel.setAttribute('data-testid', 'sektion-vscale-select');
@@ -204,10 +232,12 @@ export function renderSektionerTab(ctx: BladTabContext): void {
     const line = getActiveLine();
     const mode: SectionMode = line.mode ?? 'combined';
     const vScale = line.verticalScale ?? 1;
+    const explicitH = hScaleBySectionId.get(line.id);
     syncSectionSelect();
     for (const [mId, btn] of modeButtons) {
       btn.className = mId === mode ? 'pv-btn pv-btn-sm is-active' : 'pv-btn pv-btn-sm';
     }
+    hScaleSel.value = explicitH ? String(explicitH) : 'auto';
     vScaleSel.value = String(vScale);
     flipBtn.setAttribute('aria-pressed', String(Boolean(line.flip)));
   };
@@ -257,6 +287,19 @@ export function renderSektionerTab(ctx: BladTabContext): void {
     });
   }
 
+  hScaleSel.addEventListener('change', () => {
+    const activeId = getActiveLine().id;
+    if (hScaleSel.value === 'auto') {
+      hScaleBySectionId.delete(activeId);
+    } else {
+      const n = Number(hScaleSel.value);
+      if (Number.isFinite(n) && n > 0) {
+        hScaleBySectionId.set(activeId, n);
+      }
+    }
+    redrawSection();
+  });
+
   vScaleSel.addEventListener('change', () => {
     const v = Number(vScaleSel.value);
     updateActiveLine({ verticalScale: Number.isFinite(v) && v > 0 ? v : 1 });
@@ -275,6 +318,7 @@ export function renderSektionerTab(ctx: BladTabContext): void {
     const mode = line.mode ?? 'combined';
     const svg = exportSectionSvg(profile, {
       mode,
+      horizontalScale: getActiveHorizontalScale(line.id),
       verticalScale: line.verticalScale ?? 1,
       project: proj,
       pageFormat: session.currentConfig.pageFormat === 'A4' ? 'A4' : 'A3',
@@ -303,6 +347,7 @@ export function renderSektionerTab(ctx: BladTabContext): void {
     const mode = line.mode ?? 'combined';
     const pngBytes = exportSectionPngBytes(profile, {
       mode,
+      horizontalScale: getActiveHorizontalScale(line.id),
       verticalScale: line.verticalScale ?? 1,
       project: proj,
       pageFormat: session.currentConfig.pageFormat === 'A4' ? 'A4' : 'A3',
@@ -331,6 +376,7 @@ export function renderSektionerTab(ctx: BladTabContext): void {
       const mode = line.mode ?? 'combined';
       const pdfBytes = await exportSectionPdfBytes(profile, proj, {
         mode,
+        horizontalScale: getActiveHorizontalScale(line.id),
         verticalScale: line.verticalScale ?? 1,
         pageFormat: session.currentConfig.pageFormat === 'A4' ? 'A4' : 'A3',
         orientation: 'landscape',
@@ -362,11 +408,15 @@ export function renderSektionerTab(ctx: BladTabContext): void {
   leftGrp.className = 'pv-map-toolbar-group';
   const heading = document.createElement('strong');
   heading.textContent = I18N_SV.step4.sektionerHeading;
+  const hScaleLbl = document.createElement('label');
+  hScaleLbl.className = 'pv-toolbar-field';
+  hScaleLbl.textContent = `${I18N_SV.step4.scaleLabel}: `;
+  hScaleLbl.appendChild(hScaleSel);
   const vScaleLbl = document.createElement('label');
   vScaleLbl.className = 'pv-toolbar-field';
   vScaleLbl.textContent = `${I18N_SV.step4.sektionVerticalScaleLabel}: `;
   vScaleLbl.appendChild(vScaleSel);
-  leftGrp.append(heading, secSelect, flipBtn, modeGroup, vScaleLbl, metaEl);
+  leftGrp.append(heading, secSelect, flipBtn, modeGroup, hScaleLbl, vScaleLbl, metaEl);
 
   const rightGrp = document.createElement('div');
   rightGrp.className = 'pv-map-toolbar-group';

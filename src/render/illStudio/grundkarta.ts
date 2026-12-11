@@ -103,7 +103,7 @@ export function renderStyledGrundkartaStudio(
         : isBuilding
           ? theme.gkBuildingOutline
           : gk.colorOverride ?? theme.gkLine,
-      isBuilding ? 0.16 : 0.14,
+      isBuilding ? 0.16 : isContour ? 0.1 : 0.14,
       op,
     );
     painter.setDash(isParcel ? [2.2, 1.1] : []);
