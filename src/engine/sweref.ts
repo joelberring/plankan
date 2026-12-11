@@ -13,6 +13,7 @@ const FALSK_N = 0.0;
 
 export interface SwerefZon {
   readonly name: string;
+  readonly displayName: string;
   readonly lon0Grader: number;
   readonly k0: number;
   readonly falskE: number;
@@ -20,19 +21,19 @@ export interface SwerefZon {
 
 /** Alla 13 officiella svenska SWEREF 99-zoner (EPSG:3006–3018). */
 export const SWEREF99_ZONER: Readonly<Record<number, SwerefZon>> = {
-  3006: { name: 'SWEREF99 TM', lon0Grader: 15.0, k0: 0.9996, falskE: 500000.0 },
-  3007: { name: 'SWEREF99 12 00', lon0Grader: 12.0, k0: 1.0, falskE: 150000.0 },
-  3008: { name: 'SWEREF99 13 30', lon0Grader: 13.5, k0: 1.0, falskE: 150000.0 },
-  3009: { name: 'SWEREF99 15 00', lon0Grader: 15.0, k0: 1.0, falskE: 150000.0 },
-  3010: { name: 'SWEREF99 16 30', lon0Grader: 16.5, k0: 1.0, falskE: 150000.0 },
-  3011: { name: 'SWEREF99 18 00', lon0Grader: 18.0, k0: 1.0, falskE: 150000.0 },
-  3012: { name: 'SWEREF99 14 15', lon0Grader: 14.25, k0: 1.0, falskE: 150000.0 },
-  3013: { name: 'SWEREF99 15 45', lon0Grader: 15.75, k0: 1.0, falskE: 150000.0 },
-  3014: { name: 'SWEREF99 17 15', lon0Grader: 17.25, k0: 1.0, falskE: 150000.0 },
-  3015: { name: 'SWEREF99 18 45', lon0Grader: 18.75, k0: 1.0, falskE: 150000.0 },
-  3016: { name: 'SWEREF99 20 15', lon0Grader: 20.25, k0: 1.0, falskE: 150000.0 },
-  3017: { name: 'SWEREF99 21 45', lon0Grader: 21.75, k0: 1.0, falskE: 150000.0 },
-  3018: { name: 'SWEREF99 23 15', lon0Grader: 23.25, k0: 1.0, falskE: 150000.0 },
+  3006: { name: 'SWEREF99 TM', displayName: 'SWEREF 99 TM', lon0Grader: 15.0, k0: 0.9996, falskE: 500000.0 },
+  3007: { name: 'SWEREF99 12 00', displayName: 'SWEREF 99 12 00', lon0Grader: 12.0, k0: 1.0, falskE: 150000.0 },
+  3008: { name: 'SWEREF99 13 30', displayName: 'SWEREF 99 13 30', lon0Grader: 13.5, k0: 1.0, falskE: 150000.0 },
+  3009: { name: 'SWEREF99 15 00', displayName: 'SWEREF 99 15 00', lon0Grader: 15.0, k0: 1.0, falskE: 150000.0 },
+  3010: { name: 'SWEREF99 16 30', displayName: 'SWEREF 99 16 30', lon0Grader: 16.5, k0: 1.0, falskE: 150000.0 },
+  3011: { name: 'SWEREF99 18 00', displayName: 'SWEREF 99 18 00', lon0Grader: 18.0, k0: 1.0, falskE: 150000.0 },
+  3012: { name: 'SWEREF99 14 15', displayName: 'SWEREF 99 14 15', lon0Grader: 14.25, k0: 1.0, falskE: 150000.0 },
+  3013: { name: 'SWEREF99 15 45', displayName: 'SWEREF 99 15 45', lon0Grader: 15.75, k0: 1.0, falskE: 150000.0 },
+  3014: { name: 'SWEREF99 17 15', displayName: 'SWEREF 99 17 15', lon0Grader: 17.25, k0: 1.0, falskE: 150000.0 },
+  3015: { name: 'SWEREF99 18 45', displayName: 'SWEREF 99 18 45', lon0Grader: 18.75, k0: 1.0, falskE: 150000.0 },
+  3016: { name: 'SWEREF99 20 15', displayName: 'SWEREF 99 20 15', lon0Grader: 20.25, k0: 1.0, falskE: 150000.0 },
+  3017: { name: 'SWEREF99 21 45', displayName: 'SWEREF 99 21 45', lon0Grader: 21.75, k0: 1.0, falskE: 150000.0 },
+  3018: { name: 'SWEREF99 23 15', displayName: 'SWEREF 99 23 15', lon0Grader: 23.25, k0: 1.0, falskE: 150000.0 },
 };
 
 const RT90_PROJ4_DEFS: Readonly<Record<number, string>> = {
@@ -111,6 +112,26 @@ export function isSweref99Epsg(epsg: number): boolean {
 
 export function isRt90Epsg(epsg: number): boolean {
   return epsg in RT90_PROJ4_DEFS;
+}
+
+/**
+ * Formaterar SWEREF 99-namn för visning i UI med mellanslag ("SWEREF 99 TM", "SWEREF 99 18 00").
+ * `zon.name` ("SWEREF99 ...") behålls oförändrad för GeoPackage/WKT-kompatibilitet.
+ */
+export function formatSwerefDisplayName(epsgOrName: number | string): string {
+  if (typeof epsgOrName === 'number') {
+    return SWEREF99_ZONER[epsgOrName]?.displayName ?? `EPSG:${epsgOrName}`;
+  }
+  const trimmed = epsgOrName.trim();
+  const epsgMatch = /^(?:EPSG:)?(\d+)$/i.exec(trimmed);
+  if (epsgMatch) {
+    const code = Number(epsgMatch[1]);
+    if (code in SWEREF99_ZONER) {
+      return SWEREF99_ZONER[code].displayName;
+    }
+    return trimmed.toUpperCase().startsWith('EPSG:') ? trimmed.toUpperCase() : `EPSG:${code}`;
+  }
+  return trimmed.replace(/\bSWEREF\s*99(?![0-9])/gi, 'SWEREF 99');
 }
 
 /** WGS 84 (lon, lat i grader) till valfri SWEREF 99-zon (standard EPSG:3011, E, N i meter). */

@@ -4,6 +4,7 @@ import {
   defaultCrsForKommun,
   defaultProfileForKommun,
   findKommun,
+  formatSwerefDisplayName,
   getProfile,
   KOMMUNER,
   listProfiles,
@@ -118,7 +119,7 @@ export function renderKommunDialog(
     for (const [code, name] of Object.entries(CRS_FRIENDLY_NAMES)) {
       const opt = document.createElement('option');
       opt.value = code;
-      opt.textContent = `${name} (${code})`;
+      opt.textContent = `${formatSwerefDisplayName(name)} (${code})`;
       crsSel.appendChild(opt);
     }
     const crsField = createField('Koordinatsystem', crsSel, 'pv-new-plan-crs');
@@ -285,11 +286,11 @@ export function renderKommunDialog(
           'Välj kommun ovan så föreslås kommunens SWEREF 99-zon automatiskt.';
       } else {
         const suggested = defaultCrsForKommun(kommun.kod);
-        const suggestedName = CRS_FRIENDLY_NAMES[suggested] ?? suggested;
+        const suggestedName = formatSwerefDisplayName(CRS_FRIENDLY_NAMES[suggested] ?? suggested);
         if (!crsTouched || crsSel.value === suggested) {
           crsHintEl.textContent = `Förvalt för ${kommun.namn}: ${suggestedName} (${suggested}) — ändra fritt vid behov`;
         } else {
-          const chosenName = CRS_FRIENDLY_NAMES[crsSel.value] ?? crsSel.value;
+          const chosenName = formatSwerefDisplayName(CRS_FRIENDLY_NAMES[crsSel.value] ?? crsSel.value);
           crsHintEl.textContent = `Manuellt valt: ${chosenName} (${crsSel.value}) · Förvalt för ${kommun.namn}: ${suggestedName} (${suggested})`;
         }
       }
@@ -438,7 +439,7 @@ export function renderPlanMetadataModal(host: AppHost): HTMLElement {
   for (const [code, name] of Object.entries(CRS_FRIENDLY_NAMES)) {
     const opt = document.createElement('option');
     opt.value = code;
-    opt.textContent = `${name} (${code})`;
+    opt.textContent = `${formatSwerefDisplayName(name)} (${code})`;
     if (code === host.state.crs.toUpperCase()) opt.selected = true;
     crsSel.appendChild(opt);
   }
@@ -479,7 +480,7 @@ export function renderPlanMetadataModal(host: AppHost): HTMLElement {
         kommunSuggestionWrap.hidden = false;
         const p = document.createElement('p');
         p.className = 'pv-muted';
-        p.textContent = `Förvalt för ${k.namn}: ${CRS_FRIENDLY_NAMES[sugCrs] ?? sugCrs} (${sugCrs}) · ${getProfile(sugProfile).displayName}.`;
+        p.textContent = `Förvalt för ${k.namn}: ${formatSwerefDisplayName(CRS_FRIENDLY_NAMES[sugCrs] ?? sugCrs)} (${sugCrs}) · ${getProfile(sugProfile).displayName}.`;
         const btnRow = document.createElement('div');
         btnRow.className = 'pv-btn-row pv-mt-sm';
         if (needCrs) {
