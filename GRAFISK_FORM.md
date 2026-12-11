@@ -277,7 +277,7 @@ Dessa packas upp via `fflate` (`gunzipSync` i `src/sheet/textLayout.ts`), regist
 - **Leveranspiller & märken:** `.pv-pill`, `.pv-readiness-badge`, `.pv-header-readiness-pill` (`--radius-pill`, `12px`, `600`) i varianterna `.is-ok` (`--status-ok-*`), `.is-err` (`--status-err-*`) och `.is-warn` (`--status-warn-*`).
 - **Autosparningspiller (`.pv-autosave-btn`):** Föregås av en `7 × 7 px` statuspunkt (`--accent-sage-fg` för webbläsarutkast, `--status-ok-fg` för länkad `.gpkg`-fil via `.is-file`, `--text-secondary` vid `.is-off`).
 - **Trafikljus & felrad (`.pv-traffic-light`, `.pv-issue-item`, `.pv-sev-badge`):** I Steg 4 Granska visas sammanfattande statuskort (`.is-green`, `.is-amber`, `.is-red`) samt individuella felrader med `4px` färgad vänsterkant och versala `.pv-sev-badge`-piller (`10.5px`, `700`).
-- **Planbeskrivningsmärken (`.pv-pb-badge`):** Monospace-piller (`11px`, `600`) för `NGP_READY` (`.is-ready`), `INCOMPLETE` (`.is-incomplete`) och BFS 2020:8-tema (`.is-tema` i `--accent-slate`).
+- **Planbeskrivningsmärken (`.pv-pb-badge`):** Monospace-piller (`11px`, `600`) för `'Klar för leverans'` (`.is-ready`), `'Ej klar för leverans'` (`.is-incomplete`) och BFS 2020:8-tema (`.is-tema` i `--accent-slate`).
 
 ### 7.8 Inramning av 2D- och 3D-vyer (Viewport Framing)
 
