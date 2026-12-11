@@ -1,0 +1,595 @@
+/* ---------- View 3: Steg 3 Rita plan ---------- */
+.pv-tool-rail.pv-tool-rail-cad {
+  width: var(--pv-rail-w);
+  padding: 6px;
+  align-items: stretch;
+  max-height: calc(100vh - var(--pv-top-offset) - 56px);
+}
+
+.pv-cad-rail {
+  display: grid;
+  grid-template-columns: repeat(2, 30px);
+  justify-content: center;
+  align-content: start;
+  gap: 3px;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0;
+  max-height: 100%;
+}
+
+.pv-rail-badge,
+.pv-rail-tool {
+  position: relative;
+  width: 30px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.pv-rail-badge:hover:not(:disabled),
+.pv-rail-tool:hover:not(:disabled) {
+  background: var(--bg-muted);
+  border-color: rgba(20, 24, 26, 0.08);
+}
+
+.pv-rail-badge:disabled {
+  background: #E5E7EB;
+  color: #525C65;
+  border-color: rgba(20, 24, 26, 0.10);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.pv-rail-tool.is-active {
+  background: var(--accent-sage-bg);
+  color: var(--accent-sage-fg);
+  border-color: var(--accent-sage-border);
+}
+
+.pv-rail-divider {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 1px;
+  margin: 2px 0;
+  background: rgba(20, 24, 26, 0.10);
+}
+
+.pv-rail-kbd {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  font-size: 7.5px;
+  line-height: 1;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: inherit;
+  opacity: 0.65;
+}
+
+.pv-rail-heading {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+  padding: 0 2px;
+}
+
+/* Top single-row CAD toolbar floating cleanly below header */
+.pv-map-toolbar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 5px 10px;
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  border-radius: var(--radius-card);
+  flex-shrink: 0;
+}
+
+.pv-cad-card > .pv-map-toolbar {
+  position: fixed;
+  top: var(--pv-top-offset);
+  left: calc(16px + var(--pv-rail-w) + 12px);
+  right: calc(var(--pv-panel-w) + 28px);
+  z-index: 29;
+  min-height: 40px;
+  max-height: none;
+  padding: 4px 8px;
+  gap: 4px;
+  row-gap: 4px;
+  flex-wrap: wrap;
+  overflow: visible;
+  pointer-events: auto;
+}
+
+.pv-cad-card > .pv-map-toolbar .pv-map-toolbar-group {
+  flex-wrap: wrap;
+}
+
+.pv-shell.is-panel-collapsed .pv-cad-card > .pv-map-toolbar,
+.pv-workspace.is-panel-collapsed .pv-cad-card > .pv-map-toolbar {
+  right: 16px;
+}
+
+.pv-map-toolbar > .pv-map-toolbar-group:last-child:not(:first-child) {
+  margin-left: auto;
+}
+
+.pv-map-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pv-map-toolbar-group[hidden] {
+  display: none;
+}
+
+.pv-map-toolbar-group > strong {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 600;
+  margin-right: 6px;
+}
+
+.pv-toolbar-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.pv-cad-card > .pv-map-toolbar .pv-btn,
+.pv-cad-card > .pv-map-toolbar .pv-select {
+  height: 28px;
+  font-size: 11.5px;
+  border-radius: var(--radius-control);
+}
+
+.pv-cad-card > .pv-map-toolbar .pv-btn {
+  padding: 0 6px;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.pv-cad-card > .pv-map-toolbar .pv-osnap-caret-btn {
+  padding: 0 4px;
+}
+
+.pv-cad-card > .pv-map-toolbar .pv-select {
+  padding: 0 4px;
+  max-width: 120px;
+}
+
+.pv-cad-card > .pv-map-toolbar .pv-polar-wrap .pv-select-sm {
+  height: 28px;
+  width: 52px;
+  min-width: 0;
+}
+
+.pv-cad-card > .pv-map-toolbar [data-testid='scale-select'] {
+  width: 68px;
+  min-width: 0;
+}
+
+#cad-crs-select {
+  max-width: 124px;
+}
+
+.pv-polar-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pv-osnap-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pv-osnap-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 60;
+  width: 312px;
+  padding: 0;
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: var(--glass-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--sheet-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  font-size: 12px;
+  overflow: hidden;
+}
+
+.pv-osnap-popover[hidden] {
+  display: none;
+}
+
+.pv-osnap-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--bg-muted);
+  border-bottom: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.pv-osnap-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+}
+
+.pv-osnap-quick {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.pv-osnap-header .pv-osnap-quick .pv-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.pv-osnap-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 10px 12px 0;
+}
+
+.pv-osnap-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.pv-osnap-grid .pv-osnap-item,
+.pv-osnap-footer .pv-osnap-item {
+  background: var(--bg-surface-solid);
+  border: var(--border-subtle);
+  border-radius: var(--radius-control);
+  padding: 5px 8px;
+  min-height: 28px;
+}
+
+.pv-osnap-grid .pv-osnap-item:hover,
+.pv-osnap-footer .pv-osnap-item:hover {
+  background: var(--bg-muted);
+}
+
+.pv-osnap-item input[type='checkbox'] {
+  margin: 0;
+}
+
+.pv-osnap-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--accent-sage-fg);
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.pv-osnap-section {
+  padding: 10px 12px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pv-osnap-section-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.pv-osnap-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pv-osnap-steps .pv-btn-sm {
+  flex: 1 1 auto;
+  height: 26px;
+  padding: 0 6px;
+}
+
+.pv-osnap-footer {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px 12px 12px;
+}
+
+.pv-osnap-footer .pv-osnap-item {
+  flex: 1 1 auto;
+}
+
+.pv-osnap-footer .pv-btn-sm {
+  height: 28px;
+}
+
+/* Bottom-center floating CAD bars (both stacked container & standalone fallback) */
+.pv-cad-bottom-stack {
+  position: fixed;
+  bottom: 52px;
+  left: calc(16px + var(--pv-rail-w) + 12px);
+  right: calc(var(--pv-panel-w) + 28px);
+  transform: none;
+  width: fit-content;
+  max-width: calc(100vw - var(--pv-rail-w) - var(--pv-panel-w) - 56px);
+  margin: 0 auto;
+  z-index: 28;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.pv-cad-bottom-stack > * {
+  pointer-events: auto;
+  max-width: 100%;
+}
+
+.pv-cad-bottom-stack .pv-cad-tool-options,
+.pv-cad-bottom-stack .pv-active-legend-banner,
+.pv-cad-bottom-stack .pv-cad-status-bar,
+.pv-cad-bottom-stack .pv-cad-numeric-bar {
+  padding: 4px 10px;
+  gap: 4px 6px;
+  font-size: 11.5px;
+}
+
+.pv-cad-bottom-stack .pv-num-input {
+  height: 24px;
+  font-size: 11.5px;
+}
+
+.pv-cad-bottom-stack .pv-btn-sm {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.pv-shell.is-panel-collapsed .pv-cad-bottom-stack,
+.pv-workspace.is-panel-collapsed .pv-cad-bottom-stack {
+  right: 16px;
+  max-width: calc(100vw - var(--pv-rail-w) - 44px);
+}
+
+.pv-cad-tool-options,
+.pv-active-legend-banner,
+.pv-cad-status-bar,
+.pv-cad-numeric-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  border-radius: var(--radius-card);
+  font-size: 12px;
+  color: var(--text-primary);
+  pointer-events: auto;
+}
+
+.pv-cad-tool-options[hidden],
+.pv-active-legend-banner[hidden],
+.pv-cad-numeric-bar[hidden] {
+  display: none;
+}
+
+/* Position directly when not wrapped in .pv-cad-bottom-stack */
+.pv-cad-card > .pv-cad-tool-options,
+.pv-cad-card > .pv-active-legend-banner,
+.pv-cad-card > .pv-cad-status-bar,
+.pv-cad-card > .pv-cad-numeric-bar {
+  position: relative;
+  z-index: 28;
+  align-self: center;
+  margin-top: auto;
+}
+
+.pv-cad-tool-options .pv-num-lbl {
+  margin: 0 4px 0 6px;
+}
+
+.pv-cad-tool-options .pv-num-lbl:first-child {
+  margin-left: 0;
+}
+
+.pv-cad-tool-options .pv-num-input,
+.pv-cad-tool-options .pv-select {
+  height: 28px;
+}
+
+.pv-cad-tool-options .pv-btn-sm {
+  height: 28px;
+}
+
+.pv-cad-tool-options .pv-osnap-item {
+  background: var(--bg-surface-solid);
+  border: var(--border-subtle);
+  border-radius: var(--radius-control);
+  padding: 4px 8px;
+  height: 28px;
+}
+
+.pv-cad-status-bar {
+  justify-content: space-between;
+  border-radius: var(--radius-pill);
+  padding: 4px 12px;
+}
+
+.pv-cad-status-bar .pv-muted {
+  font-size: 12px;
+}
+
+.pv-cad-draft-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pv-status-err {
+  color: var(--status-err-fg);
+  font-weight: 600;
+}
+
+.pv-status-info {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.pv-toggle-num-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.pv-active-legend-text {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.pv-legend-mode-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+/* ---------- Radial Tool Wheel (Right-Click) ---------- */
+.pv-wheel {
+  position: absolute;
+  z-index: 40;
+  pointer-events: none;
+}
+
+.pv-wheel-ring {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.92);
+  filter: drop-shadow(0 6px 18px rgba(18, 24, 30, 0.14));
+}
+
+.pv-wheel-slot {
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  border: var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface-solid);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 2px 6px rgba(18, 24, 30, 0.08);
+}
+
+.pv-wheel-slot:hover {
+  background: var(--bg-muted);
+}
+
+.pv-wheel-actions {
+  position: absolute;
+  top: 8px;
+  min-width: 190px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px;
+  border: var(--glass-border);
+  border-radius: var(--radius-card);
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--sheet-shadow);
+  pointer-events: auto;
+}
+
+.pv-wheel-actions button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pv-wheel-actions button:hover:not(:disabled) {
+  background: var(--bg-muted);
+}
+
+.pv-wheel-actions button:disabled {
+  background: #E5E7EB;
+  color: #525C65;
+  opacity: 1;
+  cursor: default;
+}
+
+.pv-wheel-actions button kbd {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+}

@@ -1,7 +1,7 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gzipSync } from 'fflate';
+import { gunzipSync, gzipSync } from 'fflate';
 import { build } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -96,8 +96,28 @@ if (/import\.meta/.test(jsCode) || /node:module|node:fs/.test(jsCode)) {
   );
 }
 
+function isGzipContentUnchanged(destPath, raw, gz) {
+  if (!existsSync(destPath)) {
+    return false;
+  }
+  const existingGz = readFileSync(destPath);
+  if (Buffer.compare(existingGz, gz) === 0) {
+    return true;
+  }
+  try {
+    const decompressed = gunzipSync(existingGz);
+    return Buffer.compare(decompressed, raw) === 0;
+  } catch {
+    return false;
+  }
+}
+
 const rawBytes = new TextEncoder().encode(jsCode);
-const gzBytes = gzipSync(rawBytes, { level: 9 });
-mkdirSync(dirname(OUT_FILE), { recursive: true });
-writeFileSync(OUT_FILE, gzBytes);
-console.log(`src/assets/worker.iife.js.gz: ${rawBytes.length} B -> ${gzBytes.length} B`);
+const gzBytes = gzipSync(rawBytes, { level: 9, mtime: 0 });
+if (isGzipContentUnchanged(OUT_FILE, rawBytes, gzBytes)) {
+  console.log(`src/assets/worker.iife.js.gz: ${rawBytes.length} B -> ${gzBytes.length} B (unchanged, skipped)`);
+} else {
+  mkdirSync(dirname(OUT_FILE), { recursive: true });
+  writeFileSync(OUT_FILE, gzBytes);
+  console.log(`src/assets/worker.iife.js.gz: ${rawBytes.length} B -> ${gzBytes.length} B`);
+}
