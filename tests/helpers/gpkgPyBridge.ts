@@ -10,7 +10,171 @@ const __dirname = path.dirname(__filename);
 export const QGIS_PYTHON_BAT =
   process.env.QGIS_PYTHON_BAT ?? 'C:\\Program Files\\QGIS 3.28.5\\bin\\python-qgis-ltr.bat';
 
-export const PLANKARTA_CORE_PARENT = path.resolve(__dirname, '..', '..', '..');
+export const PLANKARTA_CORE_PARENT = process.env.PLANKARTA_CORE_ROOT
+  ? path.resolve(process.env.PLANKARTA_CORE_ROOT)
+  : path.resolve(__dirname, '..', '..', '..');
+
+type PythonLauncher =
+  | { readonly kind: 'direct'; readonly executable: string }
+  | { readonly kind: 'bat'; readonly batPath: string };
+
+const MAC_QGIS_CANDIDATES = [
+  '/Applications/QGIS-LTR.app/Contents/MacOS/bin/python3',
+  '/Applications/QGIS.app/Contents/MacOS/bin/python3',
+] as const;
+
+function findWindowsQgisBat(): string | null {
+  const defaultLtr = 'C:\\Program Files\\QGIS 3.28.5\\bin\\python-qgis-ltr.bat';
+  if (fs.existsSync(defaultLtr)) return defaultLtr;
+
+  const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
+  if (!fs.existsSync(programFiles)) return null;
+
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(programFiles, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+
+  const qgisDirs = entries
+    .filter((e) => e.isDirectory() && /^QGIS /i.test(e.name))
+    .map((e) => e.name)
+    .sort()
+    .reverse();
+
+  for (const dirName of qgisDirs) {
+    const binDir = path.join(programFiles, dirName, 'bin');
+    if (!fs.existsSync(binDir)) continue;
+    for (const preferred of ['python-qgis-ltr.bat', 'python-qgis.bat']) {
+      const candidate = path.join(binDir, preferred);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+    try {
+      const bats = fs
+        .readdirSync(binDir)
+        .filter((f) => /^python-qgis.*\.bat$/i.test(f))
+        .sort();
+      if (bats.length > 0) return path.join(binDir, bats[0]);
+    } catch {
+      // ignore unreadable bin directory
+    }
+  }
+  return null;
+}
+
+function resolveQgisPythonLauncher(): PythonLauncher | null {
+  const envPy = process.env.QGIS_PYTHON?.trim();
+  if (envPy) {
+    if (!fs.existsSync(envPy)) return null;
+    if (process.platform === 'win32' && /\.(bat|cmd)$/i.test(envPy)) {
+      return { kind: 'bat', batPath: envPy };
+    }
+    return { kind: 'direct', executable: envPy };
+  }
+
+  const envBat = process.env.QGIS_PYTHON_BAT?.trim();
+  if (envBat) {
+    return fs.existsSync(envBat) ? { kind: 'bat', batPath: envBat } : null;
+  }
+
+  if (process.platform === 'darwin') {
+    for (const candidate of MAC_QGIS_CANDIDATES) {
+      if (fs.existsSync(candidate)) {
+        return { kind: 'direct', executable: candidate };
+      }
+    }
+    return null;
+  }
+
+  if (process.platform === 'win32') {
+    const winBat = findWindowsQgisBat();
+    return winBat ? { kind: 'bat', batPath: winBat } : null;
+  }
+
+  return null;
+}
+
+function buildPythonEnv(launcher: PythonLauncher): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PYTHONIOENCODING: 'utf-8',
+    PYTHONUTF8: '1',
+  };
+
+  if (launcher.kind === 'direct' && process.platform === 'darwin') {
+    const marker = '.app/Contents/MacOS/';
+    const idx = launcher.executable.indexOf(marker);
+    if (idx !== -1) {
+      const contentsDir = path.join(launcher.executable.slice(0, idx + 4), 'Contents');
+      const projDir = path.join(contentsDir, 'Resources', 'proj');
+      const gdalDir = path.join(contentsDir, 'Resources', 'gdal');
+      if (fs.existsSync(projDir)) {
+        env.PROJ_LIB = env.PROJ_LIB ?? projDir;
+        env.PROJ_DATA = env.PROJ_DATA ?? projDir;
+      }
+      if (fs.existsSync(gdalDir)) {
+        env.GDAL_DATA = env.GDAL_DATA ?? gdalDir;
+      }
+    }
+  }
+
+  return env;
+}
+
+function spawnLauncher(launcher: PythonLauncher, pythonArgs: string[], timeoutMs?: number) {
+  const env = buildPythonEnv(launcher);
+  if (launcher.kind === 'bat') {
+    const quotedArgs = [launcher.batPath, ...pythonArgs].map((a) => `"${a}"`).join(' ');
+    return spawnSync('cmd.exe', ['/d', '/s', '/c', `"${quotedArgs}"`], {
+      encoding: 'utf8',
+      windowsVerbatimArguments: true,
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: timeoutMs,
+      env,
+    });
+  }
+
+  return spawnSync(launcher.executable, pythonArgs, {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: timeoutMs,
+    env,
+  });
+}
+
+let cachedAvailability: { key: string; available: boolean } | null = null;
+
+export function isQgisPythonAvailable(): boolean {
+  const cacheKey = [
+    process.env.QGIS_PYTHON ?? '',
+    process.env.QGIS_PYTHON_BAT ?? '',
+    process.env.PLANKARTA_CORE_ROOT ?? '',
+  ].join('\0');
+
+  if (cachedAvailability && cachedAvailability.key === cacheKey) {
+    return cachedAvailability.available;
+  }
+
+  const check = (): boolean => {
+    const launcher = resolveQgisPythonLauncher();
+    if (!launcher) return false;
+
+    const validatorPath = path.join(PLANKARTA_CORE_PARENT, 'plankarta_core', 'validator.py');
+    if (!fs.existsSync(validatorPath)) return false;
+
+    const res = spawnLauncher(
+      launcher,
+      ['-c', 'import shapely, pyproj; print("OK")'],
+      15_000,
+    );
+    return !res.error && res.status === 0 && res.stdout.includes('OK');
+  };
+
+  const available = check();
+  cachedAvailability = { key: cacheKey, available };
+  return available;
+}
 
 export type GeoJsonGeometry =
   | { type: 'Point'; coordinates: number[] }
@@ -57,8 +221,11 @@ export interface PyInspectResult {
 }
 
 function runQgisPython<T>(pythonSource: string, args: string[]): T {
-  if (!fs.existsSync(QGIS_PYTHON_BAT)) {
-    throw new Error(`QGIS Python launcher not found: ${QGIS_PYTHON_BAT}`);
+  const launcher = resolveQgisPythonLauncher();
+  if (!launcher) {
+    throw new Error(
+      `QGIS Python launcher not found (checked QGIS_PYTHON, QGIS_PYTHON_BAT, macOS QGIS.app, Windows QGIS).`,
+    );
   }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'planverktyget-py-'));
@@ -66,20 +233,7 @@ function runQgisPython<T>(pythonSource: string, args: string[]): T {
   fs.writeFileSync(scriptPath, pythonSource, 'utf8');
 
   try {
-    const quotedArgs = [QGIS_PYTHON_BAT, scriptPath, ...args]
-      .map((a) => `"${a}"`)
-      .join(' ');
-
-    const res = spawnSync('cmd.exe', ['/d', '/s', '/c', `"${quotedArgs}"`], {
-      encoding: 'utf8',
-      windowsVerbatimArguments: true,
-      maxBuffer: 64 * 1024 * 1024,
-      env: {
-        ...process.env,
-        PYTHONIOENCODING: 'utf-8',
-        PYTHONUTF8: '1',
-      },
-    });
+    const res = spawnLauncher(launcher, [scriptPath, ...args]);
 
     if (res.error) {
       throw res.error;

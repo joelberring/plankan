@@ -33,9 +33,43 @@ function renameSinglefilePlugin(): Plugin {
   };
 }
 
+function browserLibreDwgPlugin(): Plugin {
+  return {
+    name: 'browser-libredwg',
+    enforce: 'pre',
+    transform(code, id) {
+      const norm = id.replace(/\\/g, '/');
+      if (!norm.endsWith('/@mlightcad/libredwg-web/wasm/libredwg-web.js')) {
+        return null;
+      }
+      const patched = code
+        .replace(
+          'if(ENVIRONMENT_IS_NODE){const{createRequire}=await import("node:module");var require=createRequire(import.meta.url)}',
+          'if(false){}',
+        )
+        .replace(/var _scriptName=import\.meta\.url;/g, 'var _scriptName="";')
+        .replace(
+          /new URL\("libredwg-web\.wasm",import\.meta\.url\)\.href/g,
+          '"libredwg-web.wasm"',
+        )
+        .replace(/require\("node:fs"\)/g, 'null')
+        .replace(/require\("node:path"\)/g, 'null')
+        .replace(/require\("node:url"\)/g, 'null')
+        .replace(/require\("node:crypto"\)/g, 'null');
+      return { code: patched, map: null };
+    },
+  };
+}
+
+const disableAi = process.env.VITE_DISABLE_AI === '1';
+
 export default defineConfig({
+  define: {
+    __PLANKAN_DISABLE_AI__: JSON.stringify(disableAi),
+  },
   plugins: [
     gzBase64Plugin(),
+    browserLibreDwgPlugin(),
     viteSingleFile({ removeViteModuleLoader: true }),
     renameSinglefilePlugin(),
   ],

@@ -16,8 +16,6 @@ const OUT_KARTA_PATH = path.join(ROOT_DIR, 'review', 'F2', 'f2_karta_1_500.png')
 const OUT_APP_PATH = path.join(ROOT_DIR, 'review', 'F2', 'f2_app_map.png');
 const OUT_DIFF_PATH = path.join(ROOT_DIR, 'review', 'F2', 'f2_diff.png');
 
-test.use({ channel: 'msedge' });
-
 test('F2 offline Edge E2E: Canvas 2D 1:500 render vs reference/provtryck/karta_1_500.png (< 3% pixelmatch), layer toggles, 1:20 zoom, and pan FPS', async ({
   context,
   page,
@@ -47,10 +45,10 @@ test('F2 offline Edge E2E: Canvas 2D 1:500 render vs reference/provtryck/karta_1
   await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
   await page.evaluate(() => document.fonts.ready);
 
-  // Load demo_kvarter.gpkg
+  // Load demo_kvarter.gpkg from Startvy
   const [planChooser] = await Promise.all([
     page.waitForEvent('filechooser'),
-    page.getByTestId('open-gpkg-btn').click(),
+    page.getByTestId('start-open-gpkg-btn').click(),
   ]);
   await planChooser.setFiles(DEMO_GPKG_PATH);
   await expect(page.getByTestId('plan-layers-table')).toBeVisible();
@@ -63,8 +61,8 @@ test('F2 offline Edge E2E: Canvas 2D 1:500 render vs reference/provtryck/karta_1
   await gkChooser.setFiles(GRUNDKARTA_GPKG_PATH);
   await expect(page.getByTestId('grundkarta-layers-table')).toBeVisible();
 
-  // Navigate to Step 2 Rita plan (or stay on Step 1 — both render the map canvas)
-  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="2"]').click();
+  // Navigate to Step 3 Rita plan (or stay on Step 1 — both render the map canvas)
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="3"]').click();
 
   const mapCanvas = page.getByTestId('map-canvas');
   await expect(mapCanvas).toBeVisible();
@@ -123,7 +121,8 @@ test('F2 offline Edge E2E: Canvas 2D 1:500 render vs reference/provtryck/karta_1
     `Canvas 1:500 pixelmatch diff ${(diffRatio * 100).toFixed(3)}% exceeds 3.00%`,
   ).toBeLessThan(0.03);
 
-  // Layer visibility toggle check
+  // Layer visibility toggle check (under Lager tab)
+  await page.getByTestId('step2-tab-lager').click();
   const firstLayerToggle = page.getByTestId('layer-panel').locator('input[type="checkbox"]').first();
   await expect(firstLayerToggle).toBeVisible();
   const beforeToggle = await mapCanvas.screenshot();
@@ -151,13 +150,18 @@ test('F2 offline Edge E2E: Canvas 2D 1:500 render vs reference/provtryck/karta_1
       requestAnimationFrame(tick);
     });
 
+    await page.evaluate(() => {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    });
     await page.mouse.move(cx, cy);
+    await page.keyboard.down('Space');
     await page.mouse.down();
     for (let step = 1; step <= 25; step += 1) {
       await page.mouse.move(cx + step * 3, cy + step * 1.5);
       await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
     }
     await page.mouse.up();
+    await page.keyboard.up('Space');
 
     const fpsStats = await page.evaluate(() => {
       const w = window as unknown as { __rafTimes?: number[]; __rafStop?: boolean };

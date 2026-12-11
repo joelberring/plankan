@@ -10,6 +10,13 @@ import type { PlanMetadata, SheetDisplayOptions } from './types';
 
 export const SBK_FONT = 'Arial, Helvetica, sans-serif';
 
+/** Canonical SBK line dash patterns in paper millimeters shared by map rendering and legend swatches. */
+export const SBK_DASH_MM: Readonly<Record<string, readonly number[]>> = {
+  dash: [3.2, 1.6],
+  dashdot: [4.5, 1.2, 0.35, 1.2],
+  dashdotdot: [4.5, 1.0, 0.35, 1.0, 0.35, 1.0],
+};
+
 export const SBK_LEAD_TEXT =
   'Följande gäller inom områden med nedanstående beteckningar. ' +
   'Bestämmelse utan beteckning gäller inom hela planområdet. ' +
@@ -176,6 +183,7 @@ function splitHeightPointRows(
 const PATTERN_SYMS = new Set([
   'prickmark',
   'korsmark',
+  'ringmark',
   'undermark',
   'under_mark',
   'byggnadsverk_under_mark',
@@ -187,15 +195,17 @@ export function buildSbkProvisionBlocks(
   formatted: FormattedProvisions,
   meta: Partial<PlanMetadata> | null,
   profileId = NEUTRAL_PROFILE_ID,
+  displayOpts: SheetDisplayOptions = {},
 ): SbkProvisionBlock[] {
   const blocks: SbkProvisionBlock[] = [];
   let first = true;
+  const customGenomfText = String(displayOpts.genomforandetid_text ?? '').trim();
 
   for (const sec of formatted.sections) {
     const secNum = sec.num;
     const items = sec.items;
     if (secNum === 7) continue;
-    if (items.length === 0 && !(secNum === 6 && meta?.genomforandetid_ar)) {
+    if (items.length === 0 && !(secNum === 6 && (meta?.genomforandetid_ar || customGenomfText))) {
       continue;
     }
 
@@ -394,9 +404,10 @@ export function buildSbkProvisionBlocks(
       const gItem = items.find((it) =>
         it.kategori.toLowerCase().includes('genomförandetid'),
       );
-      if (gItem || genomf) {
-        const txt =
-          gItem && gItem.formulering
+      if (customGenomfText || gItem || genomf) {
+        const txt = customGenomfText
+          ? customGenomfText
+          : gItem && gItem.formulering
             ? gItem.formulering
             : `Genomförandetiden är ${Math.trunc(Number(genomf))} år och börjar gälla från den dag planen vinner laga kraft.`;
         subgroups.push({
@@ -440,8 +451,11 @@ export function estimateProvisionsHeightMm(
   return head + body;
 }
 
-export function formatSbkProvisionsPlainText(blocks: readonly SbkProvisionBlock[]): string {
-  const lines: string[] = ['PLANBESTÄMMELSER', SBK_LEAD_TEXT];
+export function formatSbkProvisionsPlainText(
+  blocks: readonly SbkProvisionBlock[],
+  leadText = SBK_LEAD_TEXT,
+): string {
+  const lines: string[] = ['PLANBESTÄMMELSER', leadText];
   for (const blk of blocks) {
     if (blk.sectionHead) lines.push(blk.sectionHead);
     for (const sg of blk.subgroups) {
@@ -561,21 +575,39 @@ export interface SbkUpplysningarData {
   readonly extraParagraph: string | null;
 }
 
+function parseNonEmptyLines(raw: string | undefined): string[] | null {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return null;
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l !== '');
+  return lines.length > 0 ? lines : null;
+}
+
 export function buildSbkUpplysningarData(
   displayOpts: SheetDisplayOptions = {},
   hasIllustrationsplan = false,
 ): SbkUpplysningarData {
   const forfarande = String(displayOpts.forfarande || 'standardförfarande').trim();
-  const attached = ['- planbeskrivning'];
+  const consistsOf = parseNonEmptyLines(displayOpts.planen_bestar_av) ?? [
+    '- plankarta med bestämmelser',
+  ];
+  const defaultAttached = ['- planbeskrivning'];
   if (hasIllustrationsplan || displayOpts.has_illustrationsplan) {
-    attached.push('- illustrationsplan');
+    defaultAttached.push('- illustrationsplan');
   }
+  const attached = parseNonEmptyLines(displayOpts.till_planen_hor) ?? defaultAttached;
+  const customPbl = String(displayOpts.pbl_text ?? '').trim();
+  const pblLine =
+    customPbl ||
+    `Planen är upprättad enligt plan- och bygglagen (PBL 2010:900), ${forfarande}.`;
   const extra = String(displayOpts.upplysningar ?? '').trim() || null;
   return {
     heading: 'UPPLYSNINGAR',
-    consistsOf: ['- plankarta med bestämmelser'],
+    consistsOf,
     attached,
-    pblLine: `Planen är upprättad enligt plan- och bygglagen (PBL 2010:900), ${forfarande}.`,
+    pblLine,
     extraParagraph: extra,
   };
 }

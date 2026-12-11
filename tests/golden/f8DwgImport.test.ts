@@ -7,6 +7,7 @@ import type { EngineFeature, EngineGeometry } from '../../src/engine/types';
 import {
   DEFAULT_ARC_MAX_SAGITTA_M,
   GRUNDKARTA_GROUP_TABLES,
+  parseDxfToGrundkarta,
   type GrundkartaGroupTable,
 } from '../../src/io/dxf';
 import type { DwgDatabase } from '@mlightcad/libredwg-web';
@@ -27,6 +28,10 @@ import {
   getUnpackedLibreDwgWasm,
   getUnpackedWorkerBytes,
   isDwgBytesHeader,
+  parseDwgInWorker,
+  parseDwgToGpkgInWorker,
+  parseDxfInWorker,
+  parseDxfToGpkgInWorker,
 } from '../../src/io/workerRunner';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -455,5 +460,131 @@ describe('F8 Offline Binary DWG Import (GNU LibreDWG WASM)', () => {
     expect(workerText).not.toMatch(/import\.meta/);
     expect(workerText).not.toMatch(/node:fs|node:module/);
     expect(/console\.log\s*\(/.test(workerText)).toBe(false);
+  });
+
+  it('falls back gracefully to main-thread async parsing when new Worker(blobUrl) throws SecurityError', async () => {
+    const dwgBytes = new Uint8Array(fs.readFileSync(FIXTURE_DWG));
+    const dxfBytes = new Uint8Array(fs.readFileSync(FIXTURE_DXF));
+
+    const prevWorker = globalThis.Worker;
+    const prevCreateObjectURL = globalThis.URL.createObjectURL;
+    const prevRevokeObjectURL = globalThis.URL.revokeObjectURL;
+    let revokedCount = 0;
+
+    globalThis.URL.createObjectURL = (() => 'blob:mock-worker') as typeof URL.createObjectURL;
+    globalThis.URL.revokeObjectURL = (() => {
+      revokedCount += 1;
+    }) as typeof URL.revokeObjectURL;
+    globalThis.Worker = class ThrowingWorker {
+      constructor() {
+        throw new Error('SecurityError: Blocked blob worker in file:// mode');
+      }
+    } as unknown as typeof Worker;
+
+    try {
+      const dxfParsed = await parseDxfInWorker(dxfBytes, { sourceCrs: 'EPSG:3011' });
+      expect(dxfParsed.totalFeatures).toBe(13);
+
+      const dxfGpkg = await parseDxfToGpkgInWorker(dxfBytes, { sourceCrs: 'EPSG:3011' });
+      expect(dxfGpkg.stats.totalFeatures).toBe(13);
+      expect(isGrundkartaGpkg(dxfGpkg.doc)).toBe(true);
+      expect(dxfGpkg.gpkgBytes.byteLength).toBeGreaterThan(1000);
+
+      const dwgParsed = await parseDwgInWorker(dwgBytes, { sourceCrs: 'EPSG:3011' });
+      expect(dwgParsed.totalFeatures).toBe(13);
+
+      const dwgGpkg = await parseDwgToGpkgInWorker(dwgBytes, { sourceCrs: 'EPSG:3011' });
+      expect(dwgGpkg.stats.totalFeatures).toBe(13);
+      expect(isGrundkartaGpkg(dwgGpkg.doc)).toBe(true);
+      expect(dwgGpkg.gpkgBytes.byteLength).toBeGreaterThan(1000);
+
+      expect(revokedCount).toBe(4);
+    } finally {
+      globalThis.Worker = prevWorker;
+      globalThis.URL.createObjectURL = prevCreateObjectURL;
+      globalThis.URL.revokeObjectURL = prevRevokeObjectURL;
+    }
+  });
+
+  it('rounds elevation & hojd to 0.001 m without float noise and stores gk_hojdkurvor.hojd as REAL with legacy TEXT read compatibility', async () => {
+    const dxf = [
+      '0', 'SECTION', '2', 'ENTITIES',
+      '0', 'LWPOLYLINE', '8', 'Hojdkurva', '38', '10.999999999999998', '70', '0',
+      '10', '100', '20', '200', '10', '120', '20', '200',
+      '0', 'LWPOLYLINE', '8', 'Hojdkurva', '38', '12.3456', '70', '0',
+      '10', '100', '20', '210', '10', '120', '20', '210',
+      '0', 'LWPOLYLINE', '8', 'Hojdkurva', '70', '0',
+      '10', '100', '20', '220', '10', '120', '20', '220',
+      '0', 'ENDSEC', '0', 'EOF', '',
+    ].join('\n');
+
+    const dxfRes = parseDxfToGrundkarta(dxf, {});
+    expect(dxfRes.layers.gk_hojdkurvor[0]?.properties.elevation).toBe(11);
+    expect(dxfRes.layers.gk_hojdkurvor[0]?.properties.hojd).toBe('11');
+    expect(dxfRes.layers.gk_hojdkurvor[1]?.properties.elevation).toBe(12.346);
+    expect(dxfRes.layers.gk_hojdkurvor[1]?.properties.hojd).toBe('12.346');
+    expect(dxfRes.layers.gk_hojdkurvor[2]?.properties.elevation).toBeNull();
+    expect(dxfRes.layers.gk_hojdkurvor[2]?.properties.hojd).toBeNull();
+
+    const dwgDb = {
+      tables: { BLOCK_RECORD: { entries: [] } },
+      entities: [
+        {
+          type: 'LWPOLYLINE',
+          layer: 'Hojdkurva',
+          flag: 0x008,
+          elevation: 10.999999999999998,
+          vertices: [
+            { x: 100, y: 200, bulge: 0 },
+            { x: 120, y: 200, bulge: 0 },
+          ],
+        },
+        {
+          type: 'POLYLINE3D',
+          layer: 'Hojdkurva',
+          flag: 0,
+          vertices: [
+            { x: 100, y: 210, z: 22.5004 },
+            { x: 120, y: 210, z: 22.5004 },
+          ],
+        },
+      ],
+    } as unknown as DwgDatabase;
+
+    const dwgRes = convertDwgDatabaseToGrundkarta(dwgDb, {});
+    expect(dwgRes.layers.gk_hojdkurvor[0]?.properties.elevation).toBe(11);
+    expect(dwgRes.layers.gk_hojdkurvor[0]?.properties.hojd).toBe('11');
+    expect(dwgRes.layers.gk_hojdkurvor[1]?.properties.elevation).toBe(22.5);
+    expect(dwgRes.layers.gk_hojdkurvor[1]?.properties.hojd).toBe('22.5');
+
+    // GPKG stores gk_hojdkurvor.hojd as REAL rounded to 0.001 m (and null when blank)
+    const gkDoc = grundkartaImportToGpkgDoc(dxfRes);
+    const hojdCol = gkDoc.layers.gk_hojdkurvor.columns.find((c) => c.name === 'hojd');
+    expect(hojdCol?.sqlType).toBe('REAL');
+    expect(gkDoc.layers.gk_hojdkurvor.features[0]?.properties.hojd).toBe(11);
+    expect(gkDoc.layers.gk_hojdkurvor.features[1]?.properties.hojd).toBe(12.346);
+    expect(gkDoc.layers.gk_hojdkurvor.features[2]?.properties.hojd).toBeNull();
+
+    const gpkgBytes = await exportGpkg(gkDoc);
+    const reloaded = await loadGpkg(gpkgBytes);
+    const reloadedCol = reloaded.layers.gk_hojdkurvor.columns.find((c) => c.name === 'hojd');
+    expect(reloadedCol?.sqlType).toBe('REAL');
+    expect(reloaded.layers.gk_hojdkurvor.features[0]?.properties.hojd).toBe(11);
+    expect(reloaded.layers.gk_hojdkurvor.features[1]?.properties.hojd).toBe(12.346);
+    expect(reloaded.layers.gk_hojdkurvor.features[2]?.properties.hojd).toBeNull();
+
+    // Legacy GPKG with TEXT hojd column must still load gracefully
+    const legacyDoc = structuredClone(gkDoc);
+    const legacyCol = legacyDoc.layers.gk_hojdkurvor.columns.find((c) => c.name === 'hojd')!;
+    legacyCol.sqlType = 'TEXT';
+    legacyDoc.layers.gk_hojdkurvor.features[0].properties.hojd = '14.5';
+    legacyDoc.layers.gk_hojdkurvor.features[1].properties.hojd = '10.0';
+    const legacyBytes = await exportGpkg(legacyDoc);
+    const reloadedLegacy = await loadGpkg(legacyBytes);
+    expect(reloadedLegacy.layers.gk_hojdkurvor.columns.find((c) => c.name === 'hojd')?.sqlType).toBe(
+      'TEXT',
+    );
+    expect(reloadedLegacy.layers.gk_hojdkurvor.features[0]?.properties.hojd).toBe('14.5');
+    expect(reloadedLegacy.layers.gk_hojdkurvor.features[1]?.properties.hojd).toBe('10.0');
   });
 });

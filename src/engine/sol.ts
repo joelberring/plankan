@@ -278,24 +278,38 @@ export function crsCoordToWgs84(
   northing: number,
   crs = 'EPSG:3011',
 ): { latDeg: number; lonDeg: number } {
-  const epsg = parseEpsgCode(crs);
-  if (isSweref99Epsg(epsg)) {
-    const [lon, lat] = swerefTillWgs84(easting, northing, epsg);
-    return { latDeg: lat, lonDeg: lon };
+  const FALLBACK_WGS84 = { latDeg: 59.3293, lonDeg: 18.0686 };
+  if (!Number.isFinite(easting) || !Number.isFinite(northing)) {
+    return FALLBACK_WGS84;
   }
-  const [lon, lat] = transformCoord(easting, northing, crs, 'EPSG:4326');
-  return { latDeg: lat, lonDeg: lon };
+  try {
+    const epsg = parseEpsgCode(crs);
+    const [lon, lat] = isSweref99Epsg(epsg)
+      ? swerefTillWgs84(easting, northing, epsg)
+      : transformCoord(easting, northing, crs, 'EPSG:4326');
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lon) ||
+      lat <= -89.9 ||
+      lat >= 89.9 ||
+      lon < -180.0 ||
+      lon > 360.0
+    ) {
+      return FALLBACK_WGS84;
+    }
+    return { latDeg: lat, lonDeg: lon };
+  } catch {
+    return FALLBACK_WGS84;
+  }
 }
 
-export function computeSolarPositionStockholm(
+export function computeSolarPositionFromLatLonStockholm(
   dateIso: string,
   timeOrHour: number | string,
-  easting: number,
-  northing: number,
-  crs = 'EPSG:3011',
+  latDeg: number,
+  lonDeg: number,
   refraction = false,
 ): SolarPositionResult {
-  const { latDeg, lonDeg } = crsCoordToWgs84(easting, northing, crs);
   const { utcDate, utcIso, localIso, timeLabel } = stockholmLocalToUtc(dateIso, timeOrHour);
   const { hojdRad, azimutRad } = solpositionUtcRad(utcDate, latDeg, lonDeg, refraction);
 
@@ -320,20 +334,38 @@ export function computeSolarPositionStockholm(
   };
 }
 
+export function computeSolarPositionStockholm(
+  dateIso: string,
+  timeOrHour: number | string,
+  easting: number,
+  northing: number,
+  crs = 'EPSG:3011',
+  refraction = false,
+): SolarPositionResult {
+  const { latDeg, lonDeg } = crsCoordToWgs84(easting, northing, crs);
+  return computeSolarPositionFromLatLonStockholm(dateIso, timeOrHour, latDeg, lonDeg, refraction);
+}
+
 function walkGeomCoords(geom: EngineGeometry | null | undefined, cb: (x: number, y: number) => void): void {
   if (!geom) return;
   if (geom.type === 'Point') {
-    cb(geom.coordinates[0], geom.coordinates[1]);
+    if (geom.coordinates.length >= 2) cb(geom.coordinates[0], geom.coordinates[1]);
   } else if (geom.type === 'MultiPoint' || geom.type === 'LineString') {
-    for (const c of geom.coordinates) cb(c[0], c[1]);
+    for (const c of geom.coordinates) {
+      if (c.length >= 2) cb(c[0], c[1]);
+    }
   } else if (geom.type === 'MultiLineString' || geom.type === 'Polygon') {
     for (const ring of geom.coordinates) {
-      for (const c of ring) cb(c[0], c[1]);
+      for (const c of ring) {
+        if (c.length >= 2) cb(c[0], c[1]);
+      }
     }
   } else if (geom.type === 'MultiPolygon' || geom.type === 'MultiPolygonZ') {
     for (const poly of geom.coordinates) {
       for (const ring of poly) {
-        for (const c of ring) cb(c[0], c[1]);
+        for (const c of ring) {
+          if (c.length >= 2) cb(c[0], c[1]);
+        }
       }
     }
   } else if (geom.type === 'GeometryCollection') {
@@ -350,24 +382,35 @@ export function computePlanCentroid(
   let maxE = -Infinity;
   let maxN = -Infinity;
 
-  const source =
-    layers.planomrade.length > 0
-      ? layers.planomrade
-      : layers.anvandningsomrade.length > 0
-        ? layers.anvandningsomrade
-        : layers.byggratt_3d;
+  const scanFeatures = (feats: readonly { geometry: EngineGeometry | null }[]): void => {
+    for (const f of feats) {
+      walkGeomCoords(f.geometry, (x, y) => {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        if (x < minE) minE = x;
+        if (x > maxE) maxE = x;
+        if (y < minN) minN = y;
+        if (y > maxN) maxN = y;
+      });
+    }
+  };
 
-  for (const f of source) {
-    walkGeomCoords(f.geometry, (x, y) => {
-      if (x < minE) minE = x;
-      if (x > maxE) maxE = x;
-      if (y < minN) minN = y;
-      if (y > maxN) maxN = y;
-    });
+  scanFeatures(layers.planomrade);
+  if (!Number.isFinite(minE)) scanFeatures(layers.anvandningsomrade);
+  if (!Number.isFinite(minE)) scanFeatures(layers.byggratt_3d);
+
+  let defaultE = 142400.0;
+  let defaultN = 6582400.0;
+  try {
+    if (parseEpsgCode(crs) === 3006) {
+      defaultE = 674000.0;
+      defaultN = 6580000.0;
+    }
+  } catch {
+    // Keep default SWEREF fallback coordinates
   }
 
-  const easting = Number.isFinite(minE) ? 0.5 * (minE + maxE) : 142400.0;
-  const northing = Number.isFinite(minN) ? 0.5 * (minN + maxN) : 6582400.0;
+  const easting = Number.isFinite(minE) ? 0.5 * (minE + maxE) : defaultE;
+  const northing = Number.isFinite(minN) ? 0.5 * (minN + maxN) : defaultN;
   const { latDeg, lonDeg } = crsCoordToWgs84(easting, northing, crs);
   return { easting, northing, latDeg, lonDeg };
 }

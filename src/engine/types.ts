@@ -86,17 +86,87 @@ export interface PlanMetadata {
   kartingenjor: string | null;
 }
 
+export type SectionMode = 'legal' | 'illustrative' | 'combined';
+
+export interface SectionLineDef {
+  id: string;
+  label: string;
+  a: [number, number];
+  b: [number, number];
+  flip?: boolean;
+  mode?: SectionMode;
+  verticalScale?: number;
+  enabled?: boolean;
+}
+
+export type ExtraLineOrTextKind =
+  | 'administrativ_grans'
+  | 'sekundar_egenskapsgrans'
+  | 'illustration_linje'
+  | 'illustration_text';
+
+export type LegendBoundaryKind =
+  | 'plangrans'
+  | 'anvandningsgrans'
+  | 'egenskapsgrans'
+  | 'sekundar_egenskapsgrans'
+  | 'administrativ_grans'
+  | 'snittlinje';
+
+export interface LegendEntry {
+  readonly kind: LegendBoundaryKind | ExtraLineOrTextKind | string;
+  readonly label: string;
+  readonly symbol?: string;
+  readonly colorHex?: string;
+  readonly enabled?: boolean;
+}
+
+export interface LegendConfig {
+  readonly show_administrativ_grans?: boolean;
+  readonly show_sekundar_egenskapsgrans?: boolean;
+  readonly show_illustration_linje?: boolean;
+  readonly show_illustration_text?: boolean;
+  readonly show_snittlinje?: boolean;
+  readonly grans_entries?: readonly LegendEntry[];
+}
+
 /** Non-GPKG SBK sheet display fields (never added to `planomrade` SQL columns; persisted in draftStore). */
 export interface SheetDisplayOptions {
   forfarande?: string;
   upplysningar?: string;
+  lead_text?: string;
+  genomforandetid_text?: string;
+  planen_bestar_av?: string;
+  till_planen_hor?: string;
+  pbl_text?: string;
   datum_handling?: string;
   stadsplanerare?: string;
   datum_godkannande?: string;
   datum_antagande?: string;
   grundkarta_upprattad_av?: string;
   has_illustrationsplan?: boolean;
+  show_section_lines?: boolean;
+  show_3d_inset?: boolean;
+  section_lines?: SectionLineDef[];
+  active_section_id?: string;
+  show_administrativ_grans?: boolean;
+  show_sekundar_egenskapsgrans?: boolean;
+  show_illustration_linje?: boolean;
+  show_illustration_text?: boolean;
+  grans_entries?: LegendEntry[];
 }
+
+export interface PlanSheetConfig extends SheetDisplayOptions {
+  pageFormat?: PageFormat;
+  orientation?: PageOrientation;
+  scale?: number;
+  profileId?: string;
+  autoScale?: boolean;
+  columns?: 'auto' | 1 | 2 | 3;
+  legend?: LegendConfig;
+}
+
+export type SbkConfig = PlanSheetConfig;
 
 export type DetaljplanLayerName =
   | 'planomrade'

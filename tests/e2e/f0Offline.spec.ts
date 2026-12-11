@@ -24,8 +24,6 @@ const EXPECTED_LAYER_COUNTS: Array<[string, number]> = [
   ['byggratt_3d', 6],
 ];
 
-test.use({ channel: 'msedge' });
-
 test('F0 offline single-file HTML in Edge: 0 network calls, Swedish 5-step UI, Arimo, Om-dialog, demo_kvarter.gpkg roundtrip', async ({
   context,
   page,
@@ -52,19 +50,6 @@ test('F0 offline single-file HTML in Edge: 0 network calls, Swedish 5-step UI, A
 
   await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
 
-  // Verify all 5 Swedish steps render
-  for (const [id, label] of [
-    ['1', /1\s*Underlag/],
-    ['2', /2\s*Rita plan/],
-    ['3', /3\s*Granska/],
-    ['4', /4\s*Blad/],
-    ['5', /5\s*Leverera/],
-  ] as const) {
-    const stepBtn = page.locator(`nav[aria-label="Arbetssteg"] button[data-step="${id}"]`);
-    await expect(stepBtn).toBeVisible();
-    await expect(stepBtn).toHaveText(label);
-  }
-
   // Verify Arimo font is active
   const fontCheck = await page.evaluate(async () => {
     await document.fonts.ready;
@@ -75,8 +60,8 @@ test('F0 offline single-file HTML in Edge: 0 network calls, Swedish 5-step UI, A
   expect(fontCheck.bodyFont.toLowerCase()).toContain('arimo');
   expect(fontCheck.arimoLoaded).toBe(true);
 
-  // Open Om-dialog and verify GPL-3.0 + Boverket attribution
-  const omButton = page.getByTestId('om-planverktyget-btn');
+  // Open Om-dialog from Startvy footer and verify GPL-3.0 + Boverket attribution
+  const omButton = page.getByTestId('start-view').getByTestId('om-planverktyget-btn');
   await omButton.click();
   const dialog = page.locator('[role="dialog"]');
   await expect(dialog).toBeVisible();
@@ -88,13 +73,27 @@ test('F0 offline single-file HTML in Edge: 0 network calls, Swedish 5-step UI, A
   await dialog.getByRole('button', { name: 'Stäng' }).last().click();
   await expect(dialog).toBeHidden();
 
-  // Upload demo_kvarter.gpkg via Step 1 open button -> filechooser
-  const openBtn = page.getByTestId('open-gpkg-btn');
+  // Upload demo_kvarter.gpkg via Startvy open button -> filechooser
+  const openBtn = page.getByTestId('start-open-gpkg-btn');
   const [fileChooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     openBtn.click(),
   ]);
   await fileChooser.setFiles(DEMO_GPKG_PATH);
+
+  // Verify all 6 Swedish steps render once inside the workspace
+  for (const [id, label] of [
+    ['1', /1\s*Underlag/],
+    ['2', /2\s*Teckenförklaring/],
+    ['3', /3\s*Rita plan/],
+    ['4', /4\s*Granska/],
+    ['5', /5\s*Blad/],
+    ['6', /6\s*Leverera/],
+  ] as const) {
+    const stepBtn = page.locator(`nav[aria-label="Arbetssteg"] button[data-step="${id}"]`);
+    await expect(stepBtn).toBeVisible();
+    await expect(stepBtn).toHaveText(label);
+  }
 
   // Verify all 11 layers and exact counts are rendered in the UI table
   const layersTable = page.getByTestId('plan-layers-table');

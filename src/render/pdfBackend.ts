@@ -161,7 +161,6 @@ export interface EmbeddedArimoFontSet {
   readonly regular: EmbeddedArimoFont;
   readonly bold: EmbeddedArimoFont;
   readonly italic: EmbeddedArimoFont;
-  readonly boldItalic: EmbeddedArimoFont;
 }
 
 export async function embedArimoFontSet(
@@ -188,7 +187,6 @@ export async function embedArimoFontSet(
     regular: await loadVariant('regular', 'PLNKAA'),
     bold: await loadVariant('bold', 'PLNKAB'),
     italic: await loadVariant('italic', 'PLNKAC'),
-    boldItalic: await loadVariant('boldItalic', 'PLNKAD'),
   };
 }
 

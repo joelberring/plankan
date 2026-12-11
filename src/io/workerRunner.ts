@@ -6,8 +6,9 @@ import {
   type DxfParseOptions,
   type GrundkartaImportResult,
 } from './dxf';
+import { parseDwgToGrundkarta } from './dwg';
 import {
-  exportGpkg,
+  exportGpkgWithWasm,
   getUnpackedSqlWasm,
   grundkartaImportToGpkgDoc,
   type GpkgDocument,
@@ -69,267 +70,278 @@ export interface WorkerGpkgImportResult {
   readonly stats: WorkerGpkgImportStats;
 }
 
+function yieldToMainThread(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+async function buildGpkgResultOnMainThread(
+  result: GrundkartaImportResult,
+  options: DxfParseOptions,
+): Promise<WorkerGpkgImportResult> {
+  options.onProgress?.('Bygger grundkarta-tabeller...', 80);
+  const doc = grundkartaImportToGpkgDoc(result);
+  options.onProgress?.('Skriver GeoPackage...', 90);
+  const gpkgBytes = await exportGpkgWithWasm(doc, getUnpackedSqlWasm());
+  return {
+    doc,
+    gpkgBytes,
+    stats: {
+      totalFeatures: result.totalFeatures,
+      skipped: result.skipped,
+      dxfLayerCount: result.dxfLayerCount,
+    },
+  };
+}
+
+async function runDxfOnMainThread(
+  bytes: Uint8Array,
+  options: DxfParseOptions,
+): Promise<GrundkartaImportResult> {
+  await yieldToMainThread();
+  return parseDxfToGrundkarta(bytes, options);
+}
+
+async function runDxfToGpkgOnMainThread(
+  bytes: Uint8Array,
+  options: DxfParseOptions,
+): Promise<WorkerGpkgImportResult> {
+  await yieldToMainThread();
+  const result = parseDxfToGrundkarta(bytes, {
+    ...options,
+    onProgress: (phase, percent) => {
+      options.onProgress?.(phase, Math.min(75, Math.round(percent * 0.75)));
+    },
+  });
+  return buildGpkgResultOnMainThread(result, options);
+}
+
+async function runDwgOnMainThread(
+  bytes: Uint8Array,
+  options: DxfParseOptions,
+): Promise<GrundkartaImportResult> {
+  await yieldToMainThread();
+  options.onProgress?.('Packar upp DWG-tolk (LibreDWG)...', 2);
+  return parseDwgToGrundkarta(bytes, getUnpackedLibreDwgWasm(), options);
+}
+
+async function runDwgToGpkgOnMainThread(
+  bytes: Uint8Array,
+  options: DxfParseOptions,
+): Promise<WorkerGpkgImportResult> {
+  await yieldToMainThread();
+  options.onProgress?.('Packar upp DWG-tolk (LibreDWG)...', 2);
+  const result = await parseDwgToGrundkarta(bytes, getUnpackedLibreDwgWasm(), {
+    ...options,
+    onProgress: (phase, percent) => {
+      options.onProgress?.(phase, Math.min(75, Math.round(percent * 0.75)));
+    },
+  });
+  return buildGpkgResultOnMainThread(result, options);
+}
+
+function tryCreateBlobWorker(): { worker: Worker; blobUrl: string } | null {
+  if (
+    typeof Worker === 'undefined' ||
+    typeof Blob === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    return null;
+  }
+  const jsBytes = getUnpackedWorkerBytes();
+  const blobPart = new Uint8Array(jsBytes);
+  const blob = new Blob([blobPart], { type: 'application/javascript' });
+  const blobUrl = URL.createObjectURL(blob);
+  try {
+    const worker = new Worker(blobUrl);
+    return { worker, blobUrl };
+  } catch {
+    URL.revokeObjectURL(blobUrl);
+    return null;
+  }
+}
+
+function runWorkerWithFallback<T>(
+  buildRequest: (requestId: number) => { req: WorkerRequest; transfer: Transferable[] },
+  extractResult: (msg: WorkerResponse) => T | undefined,
+  onProgress: DxfParseOptions['onProgress'],
+  fallbackErrorLabel: string,
+  runFallback: () => Promise<T>,
+): Promise<T> {
+  const created = tryCreateBlobWorker();
+  if (!created) {
+    return runFallback();
+  }
+  const { worker, blobUrl } = created;
+  const requestId = nextRequestId++;
+
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    let receivedMessage = false;
+    const cleanup = (): void => {
+      if (settled) return;
+      settled = true;
+      worker.terminate();
+      URL.revokeObjectURL(blobUrl);
+    };
+
+    worker.onmessage = (ev: MessageEvent<WorkerResponse>): void => {
+      const msg = ev.data;
+      if (!msg || msg.id !== requestId) return;
+      receivedMessage = true;
+      if (msg.type === 'progress') {
+        onProgress?.(msg.phase, msg.percent);
+        return;
+      }
+      if (msg.type === 'error') {
+        cleanup();
+        reject(new Error(msg.message));
+        return;
+      }
+      const res = extractResult(msg);
+      if (res !== undefined) {
+        cleanup();
+        resolve(res);
+      }
+    };
+
+    worker.onerror = (ev: ErrorEvent): void => {
+      cleanup();
+      if (!receivedMessage) {
+        void runFallback().then(resolve, reject);
+        return;
+      }
+      reject(new Error(ev.message || fallbackErrorLabel));
+    };
+
+    try {
+      const { req, transfer } = buildRequest(requestId);
+      worker.postMessage(req, transfer);
+    } catch {
+      cleanup();
+      void runFallback().then(resolve, reject);
+    }
+  });
+}
+
 export function parseDxfInWorker(
   bytes: Uint8Array,
   options: DxfParseOptions = {},
 ): Promise<GrundkartaImportResult> {
-  if (
-    typeof Worker === 'undefined' ||
-    typeof Blob === 'undefined' ||
-    typeof URL === 'undefined' ||
-    typeof URL.createObjectURL !== 'function'
-  ) {
-    return Promise.resolve(parseDxfToGrundkarta(bytes, options));
-  }
-
-  const jsBytes = getUnpackedWorkerBytes();
-  const blobPart = new Uint8Array(jsBytes);
-  const blob = new Blob([blobPart], { type: 'application/javascript' });
-  const blobUrl = URL.createObjectURL(blob);
-  const worker = new Worker(blobUrl);
-  const requestId = nextRequestId++;
-
-  return new Promise<GrundkartaImportResult>((resolve, reject) => {
-    let settled = false;
-    const cleanup = (): void => {
-      if (settled) return;
-      settled = true;
-      worker.terminate();
-      URL.revokeObjectURL(blobUrl);
-    };
-
-    worker.onmessage = (ev: MessageEvent<WorkerResponse>): void => {
-      const msg = ev.data;
-      if (!msg || msg.id !== requestId) return;
-      if (msg.type === 'progress') {
-        options.onProgress?.(msg.phase, msg.percent);
-      } else if (msg.type === 'result') {
-        cleanup();
-        resolve(msg.result);
-      } else if (msg.type === 'error') {
-        cleanup();
-        reject(new Error(msg.message));
-      }
-    };
-
-    worker.onerror = (ev: ErrorEvent): void => {
-      cleanup();
-      reject(new Error(ev.message || 'Okänt fel i DXF-arbetartråd.'));
-    };
-
-    const reqBytes = new Uint8Array(bytes);
-    const req: WorkerRequest = {
-      id: requestId,
-      kind: 'parse-dxf',
-      bytes: reqBytes,
-      sourceCrs: options.sourceCrs,
-      targetCrs: options.targetCrs,
-      arcMaxSagittaM: options.arcMaxSagittaM,
-    };
-    worker.postMessage(req, [reqBytes.buffer]);
-  });
+  return runWorkerWithFallback(
+    (id) => {
+      const reqBytes = new Uint8Array(bytes);
+      return {
+        req: {
+          id,
+          kind: 'parse-dxf',
+          bytes: reqBytes,
+          sourceCrs: options.sourceCrs,
+          targetCrs: options.targetCrs,
+          arcMaxSagittaM: options.arcMaxSagittaM,
+        },
+        transfer: [reqBytes.buffer],
+      };
+    },
+    (msg) => (msg.type === 'result' ? msg.result : undefined),
+    options.onProgress,
+    'Okänt fel i DXF-arbetartråd.',
+    () => runDxfOnMainThread(bytes, options),
+  );
 }
 
-export async function parseDxfToGpkgInWorker(
+export function parseDxfToGpkgInWorker(
   bytes: Uint8Array,
   options: DxfParseOptions = {},
 ): Promise<WorkerGpkgImportResult> {
-  if (
-    typeof Worker === 'undefined' ||
-    typeof Blob === 'undefined' ||
-    typeof URL === 'undefined' ||
-    typeof URL.createObjectURL !== 'function'
-  ) {
-    const result = parseDxfToGrundkarta(bytes, options);
-    const doc = grundkartaImportToGpkgDoc(result);
-    const gpkgBytes = await exportGpkg(doc);
-    return {
-      doc,
-      gpkgBytes,
-      stats: {
-        totalFeatures: result.totalFeatures,
-        skipped: result.skipped,
-        dxfLayerCount: result.dxfLayerCount,
-      },
-    };
-  }
-
-  const jsBytes = getUnpackedWorkerBytes();
-  const blobPart = new Uint8Array(jsBytes);
-  const blob = new Blob([blobPart], { type: 'application/javascript' });
-  const blobUrl = URL.createObjectURL(blob);
-  const worker = new Worker(blobUrl);
-  const requestId = nextRequestId++;
-
-  return new Promise<WorkerGpkgImportResult>((resolve, reject) => {
-    let settled = false;
-    const cleanup = (): void => {
-      if (settled) return;
-      settled = true;
-      worker.terminate();
-      URL.revokeObjectURL(blobUrl);
-    };
-
-    worker.onmessage = (ev: MessageEvent<WorkerResponse>): void => {
-      const msg = ev.data;
-      if (!msg || msg.id !== requestId) return;
-      if (msg.type === 'progress') {
-        options.onProgress?.(msg.phase, msg.percent);
-      } else if (msg.type === 'gpkg-result') {
-        cleanup();
-        resolve({ doc: msg.doc, gpkgBytes: msg.gpkgBytes, stats: msg.stats });
-      } else if (msg.type === 'error') {
-        cleanup();
-        reject(new Error(msg.message));
-      }
-    };
-
-    worker.onerror = (ev: ErrorEvent): void => {
-      cleanup();
-      reject(new Error(ev.message || 'Okänt fel i DXF-arbetartråd.'));
-    };
-
-    const reqBytes = new Uint8Array(bytes);
-    const wasmCopy = new Uint8Array(getUnpackedSqlWasm());
-    const req: WorkerRequest = {
-      id: requestId,
-      kind: 'parse-dxf-gpkg',
-      bytes: reqBytes,
-      sqlWasmBytes: wasmCopy,
-      sourceCrs: options.sourceCrs,
-      targetCrs: options.targetCrs,
-      arcMaxSagittaM: options.arcMaxSagittaM,
-    };
-    worker.postMessage(req, [reqBytes.buffer, wasmCopy.buffer]);
-  });
+  return runWorkerWithFallback(
+    (id) => {
+      const reqBytes = new Uint8Array(bytes);
+      const wasmCopy = new Uint8Array(getUnpackedSqlWasm());
+      return {
+        req: {
+          id,
+          kind: 'parse-dxf-gpkg',
+          bytes: reqBytes,
+          sqlWasmBytes: wasmCopy,
+          sourceCrs: options.sourceCrs,
+          targetCrs: options.targetCrs,
+          arcMaxSagittaM: options.arcMaxSagittaM,
+        },
+        transfer: [reqBytes.buffer, wasmCopy.buffer],
+      };
+    },
+    (msg) =>
+      msg.type === 'gpkg-result'
+        ? { doc: msg.doc, gpkgBytes: msg.gpkgBytes, stats: msg.stats }
+        : undefined,
+    options.onProgress,
+    'Okänt fel i DXF-arbetartråd.',
+    () => runDxfToGpkgOnMainThread(bytes, options),
+  );
 }
 
 export function parseDwgInWorker(
   bytes: Uint8Array,
   options: DxfParseOptions = {},
 ): Promise<GrundkartaImportResult> {
-  if (
-    typeof Worker === 'undefined' ||
-    typeof Blob === 'undefined' ||
-    typeof URL === 'undefined' ||
-    typeof URL.createObjectURL !== 'function'
-  ) {
-    return Promise.reject(new Error('DWG-import i arbetartråd kräver Web Worker-stöd i webbläsaren.'));
-  }
-
   options.onProgress?.('Packar upp DWG-tolk (LibreDWG)...', 2);
-  const jsBytes = getUnpackedWorkerBytes();
-  const blobPart = new Uint8Array(jsBytes);
-  const blob = new Blob([blobPart], { type: 'application/javascript' });
-  const blobUrl = URL.createObjectURL(blob);
-  const worker = new Worker(blobUrl);
-  const requestId = nextRequestId++;
-
-  return new Promise<GrundkartaImportResult>((resolve, reject) => {
-    let settled = false;
-    const cleanup = (): void => {
-      if (settled) return;
-      settled = true;
-      worker.terminate();
-      URL.revokeObjectURL(blobUrl);
-    };
-
-    worker.onmessage = (ev: MessageEvent<WorkerResponse>): void => {
-      const msg = ev.data;
-      if (!msg || msg.id !== requestId) return;
-      if (msg.type === 'progress') {
-        options.onProgress?.(msg.phase, msg.percent);
-      } else if (msg.type === 'result') {
-        cleanup();
-        resolve(msg.result);
-      } else if (msg.type === 'error') {
-        cleanup();
-        reject(new Error(msg.message));
-      }
-    };
-
-    worker.onerror = (ev: ErrorEvent): void => {
-      cleanup();
-      reject(new Error(ev.message || 'Okänt fel i DWG-arbetartråd.'));
-    };
-
-    const reqBytes = new Uint8Array(bytes);
-    const dwgWasmCopy = new Uint8Array(getUnpackedLibreDwgWasm());
-    const req: WorkerRequest = {
-      id: requestId,
-      kind: 'parse-dwg',
-      bytes: reqBytes,
-      libredwgWasmBytes: dwgWasmCopy,
-      sourceCrs: options.sourceCrs,
-      targetCrs: options.targetCrs,
-      arcMaxSagittaM: options.arcMaxSagittaM,
-    };
-    worker.postMessage(req, [reqBytes.buffer, dwgWasmCopy.buffer]);
-  });
+  return runWorkerWithFallback(
+    (id) => {
+      const reqBytes = new Uint8Array(bytes);
+      const dwgWasmCopy = new Uint8Array(getUnpackedLibreDwgWasm());
+      return {
+        req: {
+          id,
+          kind: 'parse-dwg',
+          bytes: reqBytes,
+          libredwgWasmBytes: dwgWasmCopy,
+          sourceCrs: options.sourceCrs,
+          targetCrs: options.targetCrs,
+          arcMaxSagittaM: options.arcMaxSagittaM,
+        },
+        transfer: [reqBytes.buffer, dwgWasmCopy.buffer],
+      };
+    },
+    (msg) => (msg.type === 'result' ? msg.result : undefined),
+    options.onProgress,
+    'Okänt fel i DWG-arbetartråd.',
+    () => runDwgOnMainThread(bytes, options),
+  );
 }
 
-export async function parseDwgToGpkgInWorker(
+export function parseDwgToGpkgInWorker(
   bytes: Uint8Array,
   options: DxfParseOptions = {},
 ): Promise<WorkerGpkgImportResult> {
-  if (
-    typeof Worker === 'undefined' ||
-    typeof Blob === 'undefined' ||
-    typeof URL === 'undefined' ||
-    typeof URL.createObjectURL !== 'function'
-  ) {
-    throw new Error('DWG-import i arbetartråd kräver Web Worker-stöd i webbläsaren.');
-  }
-
   options.onProgress?.('Packar upp DWG-tolk (LibreDWG)...', 2);
-  const jsBytes = getUnpackedWorkerBytes();
-  const blobPart = new Uint8Array(jsBytes);
-  const blob = new Blob([blobPart], { type: 'application/javascript' });
-  const blobUrl = URL.createObjectURL(blob);
-  const worker = new Worker(blobUrl);
-  const requestId = nextRequestId++;
-
-  return new Promise<WorkerGpkgImportResult>((resolve, reject) => {
-    let settled = false;
-    const cleanup = (): void => {
-      if (settled) return;
-      settled = true;
-      worker.terminate();
-      URL.revokeObjectURL(blobUrl);
-    };
-
-    worker.onmessage = (ev: MessageEvent<WorkerResponse>): void => {
-      const msg = ev.data;
-      if (!msg || msg.id !== requestId) return;
-      if (msg.type === 'progress') {
-        options.onProgress?.(msg.phase, msg.percent);
-      } else if (msg.type === 'gpkg-result') {
-        cleanup();
-        resolve({ doc: msg.doc, gpkgBytes: msg.gpkgBytes, stats: msg.stats });
-      } else if (msg.type === 'error') {
-        cleanup();
-        reject(new Error(msg.message));
-      }
-    };
-
-    worker.onerror = (ev: ErrorEvent): void => {
-      cleanup();
-      reject(new Error(ev.message || 'Okänt fel i DWG-arbetartråd.'));
-    };
-
-    const reqBytes = new Uint8Array(bytes);
-    const dwgWasmCopy = new Uint8Array(getUnpackedLibreDwgWasm());
-    const sqlWasmCopy = new Uint8Array(getUnpackedSqlWasm());
-    const req: WorkerRequest = {
-      id: requestId,
-      kind: 'parse-dwg-gpkg',
-      bytes: reqBytes,
-      libredwgWasmBytes: dwgWasmCopy,
-      sqlWasmBytes: sqlWasmCopy,
-      sourceCrs: options.sourceCrs,
-      targetCrs: options.targetCrs,
-      arcMaxSagittaM: options.arcMaxSagittaM,
-    };
-    worker.postMessage(req, [reqBytes.buffer, dwgWasmCopy.buffer, sqlWasmCopy.buffer]);
-  });
+  return runWorkerWithFallback(
+    (id) => {
+      const reqBytes = new Uint8Array(bytes);
+      const dwgWasmCopy = new Uint8Array(getUnpackedLibreDwgWasm());
+      const sqlWasmCopy = new Uint8Array(getUnpackedSqlWasm());
+      return {
+        req: {
+          id,
+          kind: 'parse-dwg-gpkg',
+          bytes: reqBytes,
+          libredwgWasmBytes: dwgWasmCopy,
+          sqlWasmBytes: sqlWasmCopy,
+          sourceCrs: options.sourceCrs,
+          targetCrs: options.targetCrs,
+          arcMaxSagittaM: options.arcMaxSagittaM,
+        },
+        transfer: [reqBytes.buffer, dwgWasmCopy.buffer, sqlWasmCopy.buffer],
+      };
+    },
+    (msg) =>
+      msg.type === 'gpkg-result'
+        ? { doc: msg.doc, gpkgBytes: msg.gpkgBytes, stats: msg.stats }
+        : undefined,
+    options.onProgress,
+    'Okänt fel i DWG-arbetartråd.',
+    () => runDwgToGpkgOnMainThread(bytes, options),
+  );
 }

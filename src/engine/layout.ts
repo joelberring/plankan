@@ -21,6 +21,7 @@ import type {
   PageOrientation,
   PlanLayersMap,
   PlanProject,
+  SectionLineDef,
   SheetDisplayOptions,
 } from './types';
 
@@ -49,6 +50,7 @@ const DEFAULT_LAYOUT_VARIANTS: Readonly<Record<string, string>> = {
 };
 
 export type BoxRect = readonly [number, number, number, number];
+export type SheetBoxMap = Record<string, BoxRect>;
 
 export interface LayoutConfig {
   readonly pageFormat: PageFormat;
@@ -59,6 +61,7 @@ export interface LayoutConfig {
   readonly showOverview?: boolean;
   readonly illustrationStyle?: string;
   readonly volumeStyle?: string;
+  readonly show_3d_inset?: boolean;
 }
 
 function roundTo(val: number, decimals: number): number {
@@ -195,10 +198,11 @@ export function computeOverviewExtent(
 }
 
 export function computeSbkGeometry(
-  config: Pick<LayoutConfig, 'pageFormat' | 'orientation'>,
+  config: Pick<LayoutConfig, 'pageFormat' | 'orientation' | 'show_3d_inset'>,
   nCols = 1,
   titleHMm: number | null = null,
-): Record<string, BoxRect> {
+  show3dInset = false,
+): SheetBoxMap {
   const [pageW, pageH] = pageDimensionsMm(config);
   const fs = fontScaleForPage(pageW, pageH);
   const m = Math.min(pageW, pageH) <= 520.0 ? 8.0 : 10.0;
@@ -221,26 +225,51 @@ export function computeSbkGeometry(
   const naH = roundTo(40.0 * fs, 1);
   const sbY = roundTo(botY + naH + 3.0 * fs, 2);
 
-  return {
+  const legendBox: BoxRect = [
+    roundTo(m + pad + 85.0 * fs, 2),
+    botY + 2.0 * fs,
+    roundTo(Math.min(200.0 * fs, Math.max(60.0, mapW - 90.0 * fs)), 1),
+    roundTo(bottomH - 3.0 - 3.0 * fs, 1),
+  ];
+  const titleblockBox: BoxRect = [
+    roundTo(pageW - m - pad - titleW, 2),
+    roundTo(pageH - m - pad - titleH, 2),
+    roundTo(titleW, 2),
+    titleH,
+  ];
+
+  const boxes: SheetBoxMap = {
     frame,
     map: [m, m, mapW, mapH],
     provisions: [raX, m + pad, raW, roundTo(pageH - 2 * m - 2 * pad - titleH - 4.0, 2)],
-    titleblock: [
-      roundTo(pageW - m - pad - titleW, 2),
-      roundTo(pageH - m - pad - titleH, 2),
-      roundTo(titleW, 2),
-      titleH,
-    ],
+    titleblock: titleblockBox,
     north_arrow: [m + pad + 4.0 * fs, botY + 1.0, naW, naH],
     scalebar: [m + pad, sbY, roundTo(72.0 * fs, 1), roundTo(pageH - m - sbY - 1.0, 2)],
-    legend: [
-      roundTo(m + pad + 85.0 * fs, 2),
-      botY + 2.0 * fs,
-      roundTo(Math.min(200.0 * fs, Math.max(60.0, mapW - 90.0 * fs)), 1),
-      roundTo(bottomH - 3.0 - 3.0 * fs, 1),
-    ],
+    legend: legendBox,
     sidebar: [raX, m + pad, raW, roundTo(pageH - 2 * m - 2 * pad, 2)],
   };
+
+  if (show3dInset || config.show_3d_inset) {
+    const insetGap = 6.0 * fs;
+    const legRight = legendBox[0] + legendBox[2];
+    const tbLeft = titleblockBox[0];
+    const availW = tbLeft - insetGap - (legRight + insetGap);
+    const minInsetW = 55.0 * fs;
+    if (availW >= minInsetW) {
+      const insetH = roundTo(Math.max(24.0, bottomH - 3.0 - 3.0 * fs), 1);
+      const insetW = roundTo(Math.min(availW, Math.max(minInsetW, insetH * 2.2)), 1);
+      const insetX = roundTo(tbLeft - insetGap - insetW, 2);
+      const insetY = roundTo(botY + 2.0 * fs, 2);
+      boxes['inset3d'] = [insetX, insetY, insetW, insetH];
+    } else {
+      const bandH = roundTo(Math.max(28.0, 52.0 * fs), 1);
+      const newMapH = roundTo(Math.max(40.0, mapH - bandH - 3.0), 2);
+      boxes['map'] = [m, m, mapW, newMapH];
+      boxes['inset3d'] = [m, roundTo(m + newMapH + 2.0, 2), mapW, bandH];
+    }
+  }
+
+  return boxes;
 }
 
 export function computeLayoutGeometry(
@@ -437,6 +466,10 @@ export interface TextMeasurer {
 
 export interface SheetLayoutConfig extends LayoutConfig {
   readonly columns?: 'auto' | 1 | 2 | 3;
+  readonly show_section_lines?: boolean;
+  readonly show_3d_inset?: boolean;
+  readonly section_lines?: readonly SectionLineDef[];
+  readonly active_section_id?: string;
 }
 
 export interface CoordCrossLabel {
@@ -665,14 +698,21 @@ export function measureUpplysningarHeightMm(
   measurer: TextMeasurer,
 ): number {
   const headPt = (SBK_PT.up_head ?? 15.0) * fs;
-  const bodyPt = (SBK_PT.up_body ?? 10.0) * fs;
+  const bodyPt = 11.5 * fs;
   const lineMm = bodyPt * PT_TO_MM * 1.2;
   const paraGap = 1.6 * fs;
 
   let h = headPt * PT_TO_MM * 1.15 + 2.0 * fs;
-  const p1 = ['Planen består av:', ...data.consistsOf].join('\n');
-  const p2 = ['Till planen hör:', ...data.attached].join('\n');
-  const paras = [p1, p2, data.pblLine];
+  const paras: string[] = [];
+  if (data.consistsOf.length > 0) {
+    paras.push(['Planen består av:', ...data.consistsOf].join('\n'));
+  }
+  if (data.attached.length > 0) {
+    paras.push(['Till planen hör:', ...data.attached].join('\n'));
+  }
+  if (data.pblLine.trim()) {
+    paras.push(data.pblLine);
+  }
   if (data.extraParagraph) paras.push(data.extraParagraph);
 
   for (const p of paras) {
@@ -764,7 +804,60 @@ export function buildSheetModel(
   const fs = fontScaleForPage(pageMm[0], pageMm[1]);
   const meta = project.metadata;
   const formatted = formatProvisions(project.layers, meta, project.crs || 'EPSG:3011');
-  const blocks = buildSbkProvisionBlocks(formatted, meta, config.profileId);
+  const rawBlocks = buildSbkProvisionBlocks(formatted, meta, config.profileId, displayOptions);
+  const blocks: SbkProvisionBlock[] = rawBlocks.map((b) => ({
+    ...b,
+    subgroups: b.subgroups.map((sg) => ({ ...sg, rows: [...sg.rows] })),
+  }));
+
+  const showSectionLegend = Boolean(config.show_section_lines || displayOptions.show_section_lines);
+  const extraEntries = [...(displayOptions.grans_entries ?? [])];
+  if (showSectionLegend && !extraEntries.some((e) => e.kind === 'snittlinje')) {
+    extraEntries.push({
+      kind: 'snittlinje',
+      label: "Snittlinje för sektion (A–A')",
+      enabled: true,
+    });
+  }
+  if (extraEntries.length > 0) {
+    let sec1Idx = blocks.findIndex((b) => b.sectionNum === 1);
+    if (sec1Idx === -1) {
+      blocks.unshift({
+        estimatedLines: 2.5,
+        sectionNum: 1,
+        sectionHead: 'GRÄNSBETECKNINGAR',
+        category: null,
+        h4Heading: null,
+        subgroups: [{ category: null, rows: [] }],
+      });
+      sec1Idx = 0;
+    }
+    const sec1 = blocks[sec1Idx];
+    const targetRows = sec1.subgroups[0]?.rows ?? [];
+    let addedLines = 0;
+    for (const entry of extraEntries) {
+      if (entry.enabled === false) continue;
+      const already = targetRows.some(
+        (r) => r.kind === 'boundary' && r.symbolKind === entry.kind,
+      );
+      if (!already) {
+        targetRows.push({
+          kind: 'boundary',
+          symbolKind: entry.kind,
+          text: entry.label,
+        });
+        addedLines += 1.25;
+      }
+    }
+    if (addedLines > 0) {
+      blocks[sec1Idx] = {
+        ...sec1,
+        estimatedLines: sec1.estimatedLines + addedLines,
+      };
+    }
+  }
+
+  const show3dInset = Boolean(config.show_3d_inset || displayOptions.show_3d_inset);
 
   const hasIll =
     hasIllustrationsplan ||
@@ -784,11 +877,12 @@ export function buildSheetModel(
 
   const colW = roundTo(140.0 * fs, 1);
   const bodyPt = (SBK_PT.body ?? 11.5) * fs;
-  const leadLines = wrapParagraphLines(SBK_LEAD_TEXT, colW, bodyPt, measurer);
+  const leadText = String(displayOptions.lead_text ?? '').trim() || SBK_LEAD_TEXT;
+  const leadLines = wrapParagraphLines(leadText, colW, bodyPt, measurer);
   const upHeightMm = measureUpplysningarHeightMm(upplysningar, colW, fs, measurer);
 
   const tryColumns = (cand: 1 | 2 | 3) => {
-    const g = computeSbkGeometry(config, cand);
+    const g = computeSbkGeometry(config, cand, null, show3dInset);
     const cols = splitBlocksIntoColumns(blocks, cand);
     const colHeights = cols.map((colBlocks, idx) => {
       let h = measureProvisionsColumnHeightMm(colBlocks, idx === 0, leadLines, colW, fs, measurer);

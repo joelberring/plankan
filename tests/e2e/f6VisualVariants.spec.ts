@@ -48,8 +48,6 @@ interface WindowF6Hooks extends Window {
   };
 }
 
-test.use({ channel: 'msedge' });
-
 function decodePngDataUrl(dataUrl: string): Buffer {
   const idx = dataUrl.indexOf('base64,');
   if (idx < 0) throw new Error('Invalid PNG data URL');
@@ -85,7 +83,7 @@ test('F6 offline Edge E2E: render & export all 5 Illustrationsplan styles (PNG+P
 
   // 1. Load demo_kvarter.gpkg + grundkarta.gpkg
   const fcPlan = page.waitForEvent('filechooser');
-  await page.locator('[data-testid="open-gpkg-btn"]').click();
+  await page.locator('[data-testid="start-open-gpkg-btn"]').click();
   await (await fcPlan).setFiles(DEMO_PLAN_GPKG);
   await expect(page.locator('[data-testid="plan-layers-table"]')).toBeVisible();
 
@@ -96,8 +94,8 @@ test('F6 offline Edge E2E: render & export all 5 Illustrationsplan styles (PNG+P
 
   fs.mkdirSync(REVIEW_F6_DIR, { recursive: true });
 
-  // 2. Step 4 -> Illustrationsplan: verify UI & export all 5 styles PNG + PDF
-  await page.locator('[data-step="4"]').click();
+  // 2. Step 5 (Blad) -> Illustrationsplan: verify UI & export all 5 styles PNG + PDF
+  await page.locator('[data-step="5"]').click();
   await page.locator('[data-testid="step4-tab-illustrationsplan"]').click();
   await expect(page.locator('[data-testid="illustration-preview-canvas"]')).toBeVisible();
 

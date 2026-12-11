@@ -19,7 +19,7 @@ import {
   buildPurePlanGpkgDoc,
   sha256Hex,
 } from '../../src/ui/steps/step5Leverera';
-import { pyExportNgp, pyInspectGpkgBytes } from '../helpers/gpkgPyBridge';
+import { isQgisPythonAvailable, pyExportNgp, pyInspectGpkgBytes } from '../helpers/gpkgPyBridge';
 import { DEMO_GPKG_PATH, readDemoBytes } from '../setup';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -48,7 +48,7 @@ describe('F7 NGP v4.1 Export, Strict Legal-Only Isolation & F8 Engine Boundary',
     expect(dwgHits).toEqual([]);
   });
 
-  it('exports demo_kvarter.gpkg via ngp.ts (exportDetaljplanNgpV4) matching plankarta_core/export_ngp.py NGP v4.1 schema, counts, CRS URN & Boverket attribution', async () => {
+  it.skipIf(!isQgisPythonAvailable())('exports demo_kvarter.gpkg via ngp.ts (exportDetaljplanNgpV4) matching plankarta_core/export_ngp.py NGP v4.1 schema, counts, CRS URN & Boverket attribution', async () => {
     const doc = await loadGpkg(readDemoBytes());
     const layers = gpkgLayersToEngineLayers(doc.layers);
     const meta = extractPlanMetadata(layers.planomrade);
@@ -113,7 +113,7 @@ describe('F7 NGP v4.1 Export, Strict Legal-Only Isolation & F8 Engine Boundary',
     }
   });
 
-  it('strictly excludes illustration_*, byggratt_3d, and gk_* features from detaljplan_ngp_v4.geojson while building valid Leveranspaket ZIP', async () => {
+  it.skipIf(!isQgisPythonAvailable())('strictly excludes illustration_*, byggratt_3d, and gk_* features from detaljplan_ngp_v4.geojson while building valid Leveranspaket ZIP', async () => {
     const doc = await loadGpkg(readDemoBytes());
 
     // Inject synthetic illustration_*, byggratt_3d, and gk_* noise directly into layers map check

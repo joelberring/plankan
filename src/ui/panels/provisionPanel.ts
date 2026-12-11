@@ -1,13 +1,16 @@
 import {
   BoverketCatalog,
   CATALOG_ATTRIBUTION,
+  getOverlappingFacesForFace,
   inferEgenskapSymbol,
   parseDecimal,
+  toSubscript,
   type FeatureProperties,
   type PlanMetadata,
   type ProvisionEntry,
 } from '../../engine';
 import type { CadSelection, DrawController } from '../tools/drawController';
+import { makeCollapsibleCard } from './collapsible';
 
 export interface ProvisionPanelCallbacks {
   onGraphMutated: () => void;
@@ -53,6 +56,14 @@ function createUuid(): string {
   return `${hex()}${hex()}-${hex()}-4${hex().slice(1)}-8${hex().slice(1)}-${hex()}${hex()}${hex()}`;
 }
 
+function formatCatalogBeteckning(beteckning: string, index?: number | null): string {
+  if (!beteckning) return '';
+  if (index !== undefined && index !== null && Number.isFinite(index) && index >= 0) {
+    return beteckning.replace(/#/g, toSubscript(String(Math.trunc(index))));
+  }
+  return beteckning.replace(/#/g, '');
+}
+
 function propText(p: FeatureProperties, key: string): string {
   const v = p[key];
   return v === null || v === undefined ? '' : String(v);
@@ -80,6 +91,7 @@ export function renderProvisionPanel(
   controller: DrawController,
   metadata: PlanMetadata | null,
   callbacks: ProvisionPanelCallbacks,
+  collapsedSections?: Set<string>,
 ): void {
   const catalog = BoverketCatalog.load();
   const sel = controller.getSelection();
@@ -97,22 +109,24 @@ export function renderProvisionPanel(
   // -------------------------------------------------------------------------
   // 1. Selected object details
   // -------------------------------------------------------------------------
-  const selCard = document.createElement('section');
-  selCard.className = 'pv-card';
   const selTitle = document.createElement('h3');
   selTitle.className = 'pv-card-title';
   selTitle.textContent = 'Valt objekt & bestämmelse';
-  selCard.appendChild(selTitle);
+  const { card: selCard, body: selBody } = makeCollapsibleCard(
+    selTitle,
+    'step2:sel',
+    collapsedSections,
+  );
 
   const renderSelectionCard = (selection: CadSelection | null): void => {
-    while (selCard.children.length > 1) selCard.lastElementChild?.remove();
+    selBody.replaceChildren();
 
     if (!selection) {
       const p = document.createElement('p');
       p.className = 'pv-muted';
       p.textContent =
         'Markera en yta, egenskapslinje eller punkt på kartan för att koppla eller redigera Boverket-bestämmelser.';
-      selCard.appendChild(p);
+      selBody.appendChild(p);
       return;
     }
 
@@ -121,7 +135,6 @@ export function renderProvisionPanel(
       if (!face) return;
       const badge = document.createElement('div');
       badge.className = 'pv-kv-grid';
-      badge.innerHTML = '';
       const addKv = (k: string, v: string): void => {
         const ke = document.createElement('span');
         ke.className = 'pv-kv-key';
@@ -146,13 +159,56 @@ export function renderProvisionPanel(
         addKv('Formulering', propText(face.properties, 'formulering'));
         addKv('Symbol', propText(face.properties, 'symbol_typ'));
       }
-      selCard.appendChild(badge);
+      selBody.appendChild(badge);
+
+      // Show ALL overlapping provisions genuinely overlapping this face (safe for rings with holes & concave polygons)
+      const stacked = getOverlappingFacesForFace(controller.graph, face.id);
+      if (stacked.length > 1) {
+        const stackBox = document.createElement('div');
+        stackBox.className = 'pv-stacked-provisions pv-mt-sm';
+        stackBox.setAttribute('data-testid', 'stacked-provisions-list');
+        const sh = document.createElement('h4');
+        sh.className = 'pv-panel-subheading';
+        sh.textContent = `Bestämmelser på denna plats (${stacked.length})`;
+        stackBox.appendChild(sh);
+        const ul = document.createElement('ul');
+        ul.className = 'pv-stacked-list';
+        for (const sf of stacked) {
+          const li = document.createElement('li');
+          li.className =
+            sf.id === face.id ? 'pv-stacked-item is-current' : 'pv-stacked-item';
+          const selBtn = document.createElement('button');
+          selBtn.type = 'button';
+          selBtn.className = 'pv-stacked-select-btn';
+          const tag = sf.beteckning || sf.symbolTyp || (sf.layer === 'anvandningsomrade' ? 'Användning' : 'Egenskap');
+          selBtn.textContent = sf.formulering ? `${tag} — ${sf.formulering}` : tag;
+          selBtn.addEventListener('click', () => {
+            controller.setSelection({ kind: 'face', id: sf.id });
+          });
+          const rmBtn = document.createElement('button');
+          rmBtn.type = 'button';
+          rmBtn.className = 'pv-btn pv-btn-sm';
+          rmBtn.textContent = '×';
+          rmBtn.title = 'Ta bort denna bestämmelse från ytan';
+          rmBtn.addEventListener('click', () => {
+            controller.recordMutation(`Ta bort ${tag}`, () => controller.graph.deleteFace(sf.id));
+            if (sf.id === face.id) {
+              const next = stacked.find((o) => o.id !== sf.id);
+              controller.setSelection(next ? { kind: 'face', id: next.id } : null);
+            }
+            callbacks.onGraphMutated();
+          });
+          li.append(selBtn, rmBtn);
+          ul.appendChild(li);
+        }
+        stackBox.appendChild(ul);
+        selBody.appendChild(stackBox);
+      }
 
       // Quick presets for anvandningsomrade & egenskapsomrade
       if (face.layer === 'anvandningsomrade') {
         const presetRow = document.createElement('div');
-        presetRow.className = 'pv-btn-row';
-        presetRow.style.marginTop = '8px';
+        presetRow.className = 'pv-btn-row pv-mt-sm';
         for (const pr of USE_PRESETS) {
           const b = document.createElement('button');
           b.type = 'button';
@@ -164,12 +220,14 @@ export function renderProvisionPanel(
             const entry = catalog.getByUuid(pr.uuid) ?? catalog.getByCode(pr.kod);
             if (!entry) return;
             const resolved = catalog.resolveProvision(entry.uuid);
+            const secBet = propText(face.properties, 'sekundar_anvandning');
+            const komb = secBet ? `${resolved.beteckning}${secBet}` : resolved.beteckning;
             controller.recordMutation(`Sätt användning ${resolved.beteckning}`, () => {
               return controller.graph.updateFaceProperties(face.id, {
                 objekt_uuid: propText(face.properties, 'objekt_uuid') || createUuid(),
                 anvandningsform: entry.anvandningsform,
                 primar_beteckning: resolved.beteckning,
-                kombinerad_beteckning: resolved.beteckning,
+                kombinerad_beteckning: komb,
                 katalog_uuid: entry.uuid,
                 bestammelsekod: entry.bestammelsekod,
                 formulering: resolved.formulering,
@@ -180,15 +238,14 @@ export function renderProvisionPanel(
           });
           presetRow.appendChild(b);
         }
-        selCard.appendChild(presetRow);
+        selBody.appendChild(presetRow);
 
         // Secondary anvandning & vertical bounds
         const secWrap = document.createElement('div');
-        secWrap.className = 'pv-form-grid';
-        secWrap.style.marginTop = '10px';
+        secWrap.className = 'pv-form-grid pv-mt-md';
 
-        const secLabel = document.createElement('strong');
-        secLabel.style.fontSize = '12px';
+        const secLabel = document.createElement('h4');
+        secLabel.className = 'pv-panel-subheading';
         secLabel.textContent = 'Sekundär användning & vertikal avgränsning';
         secWrap.appendChild(secLabel);
 
@@ -252,13 +309,31 @@ export function renderProvisionPanel(
         maxInp.setAttribute('data-testid', 'vertikal-max-input');
         maxInp.value = propText(face.properties, 'vertikal_avgransning_max');
 
+        const vertErr = document.createElement('div');
+        vertErr.className = 'pv-banner pv-banner-err';
+        vertErr.hidden = true;
+
         const applyVertBtn = document.createElement('button');
         applyVertBtn.type = 'button';
         applyVertBtn.className = 'pv-btn pv-btn-sm';
         applyVertBtn.textContent = 'Spara höjdgräns';
         applyVertBtn.addEventListener('click', () => {
-          const vMin = minInp.value.trim() ? parseDecimal(minInp.value) : null;
-          const vMax = maxInp.value.trim() ? parseDecimal(maxInp.value) : null;
+          vertErr.hidden = true;
+          let vMin: number | null = null;
+          let vMax: number | null = null;
+          try {
+            vMin = minInp.value.trim() ? parseDecimal(minInp.value) : null;
+            vMax = maxInp.value.trim() ? parseDecimal(maxInp.value) : null;
+          } catch {
+            vertErr.hidden = false;
+            vertErr.textContent = 'Ogiltigt höjdvärde. Ange tal i meter (t.ex. 12,5).';
+            return;
+          }
+          if (vMin !== null && vMax !== null && vMin > vMax) {
+            vertErr.hidden = false;
+            vertErr.textContent = 'Min höjd får inte vara högre än Max höjd.';
+            return;
+          }
           controller.recordMutation('Uppdatera vertikal avgränsning', () =>
             controller.graph.updateFaceProperties(face.id, {
               vertikal_avgransning_min: vMin,
@@ -268,17 +343,13 @@ export function renderProvisionPanel(
           callbacks.onGraphMutated();
         });
         vertRow.append(minInp, maxInp, applyVertBtn);
-        secWrap.appendChild(vertRow);
-        selCard.appendChild(secWrap);
+        secWrap.append(vertRow, vertErr);
+        selBody.appendChild(secWrap);
       }
 
       if (face.layer === 'egenskapsomrade') {
         const secCheckWrap = document.createElement('label');
-        secCheckWrap.className = 'pv-layer-name';
-        secCheckWrap.style.display = 'flex';
-        secCheckWrap.style.alignItems = 'center';
-        secCheckWrap.style.gap = '6px';
-        secCheckWrap.style.marginTop = '8px';
+        secCheckWrap.className = 'pv-layer-name pv-check-inline pv-mt-sm';
         const cb = document.createElement('input');
         cb.type = 'checkbox';
         cb.setAttribute('data-testid', 'egenskap-sekundar-grans');
@@ -292,7 +363,7 @@ export function renderProvisionPanel(
           callbacks.onGraphMutated();
         });
         secCheckWrap.append(cb, document.createTextNode('Sekundär egenskapsgräns (+-kryss)'));
-        selCard.appendChild(secCheckWrap);
+        selBody.appendChild(secCheckWrap);
       }
     } else if (selection.kind === 'edge') {
       const edge = controller.graph.edges.get(selection.id);
@@ -300,14 +371,14 @@ export function renderProvisionPanel(
       const p = document.createElement('p');
       p.className = 'pv-muted';
       p.textContent = `Kant (${edge.roles.join(', ')}): ${propText(edge.properties, 'beteckning') || propText(edge.properties, 'formulering') || 'Ingen bestämmelse kopplad'}`;
-      selCard.appendChild(p);
+      selBody.appendChild(p);
     } else if (selection.kind === 'point') {
       const pt = controller.graph.points.get(selection.id);
       if (!pt) return;
       const p = document.createElement('p');
       p.className = 'pv-muted';
       p.textContent = `Punkt (${pt.layer}): ${propText(pt.properties, 'formulering') || 'Ingen bestämmelse kopplad'}`;
-      selCard.appendChild(p);
+      selBody.appendChild(p);
     }
   };
 
@@ -317,12 +388,14 @@ export function renderProvisionPanel(
   // -------------------------------------------------------------------------
   // 2. Boverket catalog search (671 active provisions) & placeholder form
   // -------------------------------------------------------------------------
-  const catCard = document.createElement('section');
-  catCard.className = 'pv-card';
   const catTitle = document.createElement('h3');
   catTitle.className = 'pv-card-title';
   catTitle.textContent = `Boverkets katalog (${catalog.allEntries().length} aktiva)`;
-  catCard.appendChild(catTitle);
+  const { card: catCard, body: catBody } = makeCollapsibleCard(
+    catTitle,
+    'step2:cat',
+    collapsedSections,
+  );
 
   const searchRow = document.createElement('div');
   searchRow.className = 'pv-form-grid';
@@ -348,17 +421,16 @@ export function renderProvisionPanel(
     typSel.appendChild(o);
   }
   searchRow.append(qInput, typSel);
-  catCard.appendChild(searchRow);
+  catBody.appendChild(searchRow);
 
   const resultsBox = document.createElement('div');
   resultsBox.className = 'pv-catalog-results';
   resultsBox.setAttribute('data-testid', 'catalog-results');
-  catCard.appendChild(resultsBox);
+  catBody.appendChild(resultsBox);
 
   const placeholderBox = document.createElement('div');
-  placeholderBox.className = 'pv-form-grid';
-  placeholderBox.style.marginTop = '8px';
-  catCard.appendChild(placeholderBox);
+  placeholderBox.className = 'pv-form-grid pv-mt-sm';
+  catBody.appendChild(placeholderBox);
 
   const assignToSelection = (entry: ProvisionEntry, resolved: { beteckning: string; formulering: string }, rawNum: number | null): void => {
     const currentSel = controller.getSelection();
@@ -372,12 +444,20 @@ export function renderProvisionPanel(
       const face = controller.graph.faces.get(currentSel.id);
       if (!face) return;
       if (face.layer === 'anvandningsomrade') {
+        if (entry.bestammelsetyp !== 'Användningsbestämmelse') {
+          lastAssignError =
+            'Välj en användningsbestämmelse för ett användningsområde (egenskapsbestämmelser placeras som egenskapsytor).';
+          renderPlaceholderForm();
+          return;
+        }
+        const secBet = propText(face.properties, 'sekundar_anvandning');
+        const komb = secBet ? `${resolved.beteckning}${secBet}` : resolved.beteckning;
         controller.recordMutation(`Koppla ${resolved.beteckning}`, () =>
           controller.graph.updateFaceProperties(face.id, {
             objekt_uuid: propText(face.properties, 'objekt_uuid') || createUuid(),
             anvandningsform: entry.anvandningsform,
             primar_beteckning: resolved.beteckning,
-            kombinerad_beteckning: resolved.beteckning,
+            kombinerad_beteckning: komb,
             katalog_uuid: entry.uuid,
             bestammelsekod: entry.bestammelsekod,
             formulering: resolved.formulering,
@@ -385,6 +465,11 @@ export function renderProvisionPanel(
           }),
         );
       } else {
+        if (entry.bestammelsetyp === 'Användningsbestämmelse') {
+          lastAssignError = 'Välj en egenskapsbestämmelse för ett egenskapsområde.';
+          renderPlaceholderForm();
+          return;
+        }
         const sym = inferEgenskapSymbol({
           symbol_typ: entry.symbol,
           bestammelsekod: entry.bestammelsekod,
@@ -417,9 +502,8 @@ export function renderProvisionPanel(
         beteckning: resolved.beteckning,
       });
       controller.recordMutation(`Koppla ${resolved.beteckning || entry.bestammelsekod}`, () => {
-        edge.properties = {
-          ...edge.properties,
-          objekt_uuid: propText(edge.properties, 'objekt_uuid') || createUuid(),
+        const nextProps: FeatureProperties = {
+          objekt_uuid: createUuid(),
           anvandningsform: entry.anvandningsform,
           kategori: entry.kategori,
           beteckning: resolved.beteckning,
@@ -428,10 +512,7 @@ export function renderProvisionPanel(
           formulering: resolved.formulering,
           symbol_typ: sym || entry.symbol,
         };
-        if (!edge.roles.includes('egenskapslinje')) {
-          edge.roles.push('egenskapslinje');
-        }
-        return true;
+        return controller.graph.addEdgeLineProvision(edge.id, nextProps);
       });
       callbacks.onGraphMutated();
     } else if (currentSel.kind === 'point') {
@@ -468,12 +549,16 @@ export function renderProvisionPanel(
     if (!chosenEntry) return;
     const entry = chosenEntry;
 
+    const specs = catalog.extractPlaceholders(entry);
+    const initialIdx = entry.beteckning.includes('#')
+      ? findNextSubscriptIndex(controller, entry.beteckning.split('#')[0])
+      : null;
+
     const chosenInfo = document.createElement('div');
     chosenInfo.className = 'pv-banner pv-banner-ok';
-    chosenInfo.textContent = `${entry.beteckning || entry.bestammelsekod}: ${entry.bestammelseformulering}`;
+    chosenInfo.textContent = `${formatCatalogBeteckning(entry.beteckning, initialIdx) || entry.bestammelsekod}: ${entry.bestammelseformulering}`;
     placeholderBox.appendChild(chosenInfo);
 
-    const specs = catalog.extractPlaceholders(entry);
     const paramInputs = new Map<string, HTMLInputElement>();
     for (const sp of specs) {
       const field = document.createElement('div');
@@ -501,8 +586,13 @@ export function renderProvisionPanel(
       idxInp.min = '1';
       idxInp.className = 'pv-input';
       idxInp.setAttribute('data-testid', 'placeholder-index-input');
-      const prefix = entry.beteckning.split('#')[0];
-      idxInp.value = String(findNextSubscriptIndex(controller, prefix));
+      idxInp.value = String(initialIdx ?? 1);
+      idxInp.addEventListener('input', () => {
+        const raw = idxInp?.value.trim() ?? '';
+        const n = Number(raw);
+        const validIdx = raw !== '' && Number.isFinite(n) && n >= 0 ? n : null;
+        chosenInfo.textContent = `${formatCatalogBeteckning(entry.beteckning, validIdx) || entry.bestammelsekod}: ${entry.bestammelseformulering}`;
+      });
       idxField.append(idxLbl, idxInp);
       placeholderBox.appendChild(idxField);
     }
@@ -627,7 +717,7 @@ export function renderProvisionPanel(
       itemBtn.setAttribute('data-testid', `catalog-item-${entry.bestammelsekod}`);
 
       const codeSpan = document.createElement('strong');
-      codeSpan.textContent = entry.beteckning || entry.bestammelsekod;
+      codeSpan.textContent = formatCatalogBeteckning(entry.beteckning) || entry.bestammelsekod;
       const textSpan = document.createElement('span');
       textSpan.textContent = `${entry.bestammelseformulering} (${entry.kategori})`;
       itemBtn.append(codeSpan, textSpan);
@@ -654,26 +744,26 @@ export function renderProvisionPanel(
   renderCatalogResults();
 
   const attrib = document.createElement('p');
-  attrib.className = 'pv-attrib';
-  attrib.style.marginTop = '8px';
+  attrib.className = 'pv-attrib pv-mt-sm';
   attrib.textContent = CATALOG_ATTRIBUTION;
-  catCard.appendChild(attrib);
+  catBody.appendChild(attrib);
   root.appendChild(catCard);
 
   // -------------------------------------------------------------------------
   // 3. Planegenskaper (metadata) & Plan-wide administrative provisions
   // -------------------------------------------------------------------------
-  const adminCard = document.createElement('section');
-  adminCard.className = 'pv-card';
-  adminCard.setAttribute('data-testid', 'admin-provisions-section');
   const adminTitle = document.createElement('h3');
   adminTitle.className = 'pv-card-title';
   adminTitle.textContent = 'Planegenskaper & administrativa bestämmelser';
-  adminCard.appendChild(adminTitle);
+  const { card: adminCard, body: adminBody } = makeCollapsibleCard(
+    adminTitle,
+    'step2:admin',
+    collapsedSections,
+    { testId: 'admin-provisions-section' },
+  );
 
   const planMetaGrid = document.createElement('div');
-  planMetaGrid.className = 'pv-form-grid';
-  planMetaGrid.style.marginBottom = '8px';
+  planMetaGrid.className = 'pv-form-grid pv-mb-sm';
 
   const makeMetaTextField = (
     label: string,
@@ -735,7 +825,7 @@ export function renderProvisionPanel(
       (v) => callbacks.onMetadataChanged({ diarienummer: v }),
     ),
   );
-  adminCard.appendChild(planMetaGrid);
+  adminBody.appendChild(planMetaGrid);
 
   const metaGrid = document.createElement('div');
   metaGrid.className = 'pv-btn-row';
@@ -779,12 +869,11 @@ export function renderProvisionPanel(
   });
   huvField.append(huvLbl, huvSel);
   metaGrid.append(genField, huvField);
-  adminCard.appendChild(metaGrid);
+  adminBody.appendChild(metaGrid);
 
   const addPlanWideBtn = document.createElement('button');
   addPlanWideBtn.type = 'button';
-  addPlanWideBtn.className = 'pv-btn pv-btn-sm';
-  addPlanWideBtn.style.marginTop = '8px';
+  addPlanWideBtn.className = 'pv-btn pv-btn-sm pv-mt-sm';
   addPlanWideBtn.setAttribute('data-testid', 'add-planwide-admin-btn');
   addPlanWideBtn.textContent = 'Lägg till planövergripande administrativ bestämmelse (utan geometri)';
   addPlanWideBtn.addEventListener('click', () => {
@@ -829,17 +918,15 @@ export function renderProvisionPanel(
     });
     callbacks.onGraphMutated();
   });
-  adminCard.appendChild(addPlanWideBtn);
+  adminBody.appendChild(addPlanWideBtn);
 
   const adminList = document.createElement('ul');
-  adminList.className = 'pv-layer-list';
-  adminList.style.marginTop = '8px';
+  adminList.className = 'pv-layer-list pv-mt-sm';
   for (const af of controller.graph.adminFeatures.values()) {
     const li = document.createElement('li');
     li.className = 'pv-layer-row';
     const top = document.createElement('div');
-    top.className = 'pv-layer-top';
-    top.style.justifyContent = 'space-between';
+    top.className = 'pv-layer-top pv-justify-between';
     const lbl = document.createElement('span');
     lbl.className = 'pv-layer-name';
     const bet = propText(af.properties, 'beteckning');
@@ -860,7 +947,7 @@ export function renderProvisionPanel(
     li.appendChild(top);
     adminList.appendChild(li);
   }
-  adminCard.appendChild(adminList);
+  adminBody.appendChild(adminList);
   root.appendChild(adminCard);
 
   container.appendChild(root);

@@ -22,8 +22,6 @@ const REVIEW_F3_DIR = path.join(ROOT_DIR, 'review', 'F3');
 const ALL_FORMATS = ['A0', 'A1', 'A2', 'A3', 'A4', 'B1', 'B2', 'B3'] as const;
 const ALL_ORIENTATIONS = ['landscape', 'portrait'] as const;
 
-test.use({ channel: 'msedge' });
-
 test('F3 offline Edge E2E: B2 landscape PDF 150 dpi rasterization vs reference (< 5%), searchable Swedish text, all 16 formats ±0.5 mm', async ({
   context,
   page,
@@ -56,7 +54,7 @@ test('F3 offline Edge E2E: B2 landscape PDF 150 dpi rasterization vs reference (
   // Load demo_kvarter.gpkg + grundkarta.gpkg
   const [planChooser] = await Promise.all([
     page.waitForEvent('filechooser'),
-    page.getByTestId('open-gpkg-btn').click(),
+    page.getByTestId('start-open-gpkg-btn').click(),
   ]);
   await planChooser.setFiles(DEMO_GPKG_PATH);
   await expect(page.getByTestId('plan-layers-table')).toBeVisible();
@@ -68,8 +66,8 @@ test('F3 offline Edge E2E: B2 landscape PDF 150 dpi rasterization vs reference (
   await gkChooser.setFiles(GRUNDKARTA_GPKG_PATH);
   await expect(page.getByTestId('grundkarta-layers-table')).toBeVisible();
 
-  // Switch to Step 4 Blad
-  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="4"]').click();
+  // Switch to Step 5 Blad
+  await page.locator('nav[aria-label="Arbetssteg"] button[data-step="5"]').click();
   await expect(page.getByTestId('sheet-preview-canvas')).toBeVisible();
 
   // Select B2 landscape 1:500 and capture UI preview screenshot

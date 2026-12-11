@@ -1,17 +1,24 @@
 import { PDFDocument } from 'pdf-lib';
 import {
+  computeDefaultSectionLine,
+  computeSbkGeometry,
+  SBK_DASH_MM,
   SBK_LEAD_TEXT,
   SBK_PT,
   wrapParagraphLines,
+  type BoxRect,
   type PlanProject,
   type SbkProvisionRow,
+  type SectionLineDef,
   type SheetModel,
 } from '../engine';
 import { CanvasBackend } from '../render/canvasBackend';
 import type { MapPainter } from '../render/mapPainter';
 import {
   renderMapToPainter,
+  worldToPaperMm,
   type GrundkartaLayerRenderItem,
+  type LabelPositionOverrides,
   type MapViewport,
 } from '../render/mapView';
 import { embedArimoFontSet, PdfBackend, PT_PER_MM } from '../render/pdfBackend';
@@ -19,11 +26,20 @@ import { createFontkitTextMeasurer } from './textLayout';
 
 const PT_TO_MM = 25.4 / 72.0;
 
-export interface SheetRenderOptions {
+export interface SheetRenderExtras {
+  readonly sectionLines?: readonly SectionLineDef[];
+  readonly showSectionLines?: boolean;
+  readonly show3dInset?: boolean;
+  readonly inset3dPngBytes?: Uint8Array;
+  readonly inset3dImage?: HTMLImageElement | HTMLCanvasElement;
+}
+
+export interface SheetRenderOptions extends SheetRenderExtras {
   readonly showGrid?: boolean;
   readonly showGridLabels?: boolean;
   readonly showPlanLabels?: boolean;
   readonly showGrundkartaLabels?: boolean;
+  readonly labelPositions?: LabelPositionOverrides;
 }
 
 function drawVectorArrowAndNorr(
@@ -158,14 +174,14 @@ function drawProvisionSwatch(
       painter.stroke();
     } else if (kind === 'anvandningsgrans') {
       painter.setStroke('#000000', 0.35 * fs, 1.0);
-      painter.setDash([4.5 * fs, 1.2 * fs, 0.35 * fs, 1.2 * fs]);
+      painter.setDash(SBK_DASH_MM.dashdot.map((d) => d * fs));
       painter.beginPath();
       painter.moveTo(x0, cy);
       painter.lineTo(x1, cy);
       painter.stroke();
     } else if (kind === 'egenskapsgrans') {
       painter.setStroke('#000000', 0.3 * fs, 1.0);
-      painter.setDash([3.2 * fs, 1.6 * fs]);
+      painter.setDash(SBK_DASH_MM.dash.map((d) => d * fs));
       painter.beginPath();
       painter.moveTo(x0, cy);
       painter.lineTo(x1, cy);
@@ -186,9 +202,23 @@ function drawProvisionSwatch(
       painter.stroke();
     } else if (kind === 'administrativ_grans') {
       painter.setStroke('#000000', 0.3 * fs, 1.0);
-      painter.setDash([4.5 * fs, 1.0 * fs, 0.3 * fs, 1.0 * fs, 0.3 * fs, 1.0 * fs]);
+      painter.setDash(SBK_DASH_MM.dashdotdot.map((d) => d * fs));
       painter.beginPath();
       painter.moveTo(x0, cy);
+      painter.lineTo(x1, cy);
+      painter.stroke();
+    } else if (kind === 'snittlinje') {
+      painter.setStroke('#B91C1C', 0.42 * fs, 1.0);
+      painter.setDash([3.6 * fs, 1.08 * fs, 0.72 * fs, 1.08 * fs]);
+      painter.beginPath();
+      painter.moveTo(x0, cy);
+      painter.lineTo(x1, cy);
+      painter.stroke();
+      painter.setDash([]);
+      painter.beginPath();
+      painter.moveTo(x0, cy - 1.3 * fs);
+      painter.lineTo(x0, cy);
+      painter.moveTo(x1, cy - 1.3 * fs);
       painter.lineTo(x1, cy);
       painter.stroke();
     } else {
@@ -226,7 +256,14 @@ function drawProvisionSwatch(
   if (row.kind === 'pattern') {
     const sym = row.symbolKind ?? '';
     const pad = 0.15 * fs;
-    if (sym === 'prickmark' || sym === 'korsmark' || sym === 'undermark' || sym === 'under_mark' || sym === 'byggnadsverk_under_mark') {
+    if (
+      sym === 'prickmark' ||
+      sym === 'korsmark' ||
+      sym === 'ringmark' ||
+      sym === 'undermark' ||
+      sym === 'under_mark' ||
+      sym === 'byggnadsverk_under_mark'
+    ) {
       painter.setFill('#FFFFFF', 1.0);
       painter.setStroke('#000000', 0.22 * fs, 1.0);
       painter.setDash([]);
@@ -265,6 +302,17 @@ function drawProvisionSwatch(
           painter.lineTo(px + halfArm, cy);
           painter.moveTo(px, cy - halfArm);
           painter.lineTo(px, cy + halfArm);
+        }
+        painter.stroke();
+      } else if (sym === 'ringmark') {
+        const r = 0.55 * fs;
+        painter.setStroke('#000000', 0.22 * fs, 1.0);
+        painter.beginPath();
+        for (let i = 0; i < 10; i++) {
+          const px = x + (1.8 + i * 2.8) * fs;
+          if (px >= x + swW - 1.2 * fs) break;
+          painter.moveTo(px + r, cy);
+          painter.arc(px, cy, r, 0, Math.PI * 2);
         }
         painter.stroke();
       } else {
@@ -316,11 +364,11 @@ function drawGrundkartaSwatch(
   swH: number,
   fs: number,
 ): void {
-  const g = '#8C8C8C';
+  const g = '#595959';
   const cy = y + swH * 0.5;
   const x0 = x + 0.4 * fs;
   const x1 = x + swW - 0.4 * fs;
-  const strokeW = 0.16 * fs;
+  const strokeW = 0.26 * fs;
 
   painter.save();
   painter.setStroke(g, strokeW, 1.0);
@@ -372,7 +420,7 @@ function drawGrundkartaSwatch(
       colorHex: g,
     });
   } else if (kind === 'byggnad') {
-    painter.setStroke(g, 0.2 * fs, 1.0);
+    painter.setStroke(g, 0.22 * fs, 1.0);
     painter.beginPath();
     painter.rect(x + swW * 0.5 - 4.0 * fs, y + 0.6 * fs, 8.0 * fs, swH - 1.2 * fs);
     painter.stroke();
@@ -415,7 +463,7 @@ function drawGrundkartaSwatch(
     }
     painter.fill('nonzero');
   } else if (kind === 'kurva') {
-    painter.setStroke('#00B85C', 0.18 * fs, 1.0);
+    painter.setStroke('#00B85C', 0.22 * fs, 1.0);
     painter.beginPath();
     painter.moveTo(x0, cy + 0.9 * fs);
     painter.lineTo(x + swW * 0.28, cy + 0.7 * fs);
@@ -606,7 +654,7 @@ function drawProvisionsAndUpplysningar(
       y += 4.0 * fs;
       const up = model.upplysningar;
       const upHeadPt = (SBK_PT.up_head ?? 15.0) * fs;
-      const upBodyPt = (SBK_PT.up_body ?? 10.0) * fs;
+      const upBodyPt = 11.5 * fs;
       const upLineMm = upBodyPt * PT_TO_MM * 1.2;
 
       painter.setFont(upHeadPt, { bold: true, family: 'Arimo' });
@@ -617,11 +665,16 @@ function drawProvisionsAndUpplysningar(
       });
       y += upHeadPt * PT_TO_MM * 1.15 + 2.0 * fs;
 
-      const paras = [
-        ['Planen består av:', ...up.consistsOf].join('\n'),
-        ['Till planen hör:', ...up.attached].join('\n'),
-        up.pblLine,
-      ];
+      const paras: string[] = [];
+      if (up.consistsOf.length > 0) {
+        paras.push(['Planen består av:', ...up.consistsOf].join('\n'));
+      }
+      if (up.attached.length > 0) {
+        paras.push(['Till planen hör:', ...up.attached].join('\n'));
+      }
+      if (up.pblLine.trim()) {
+        paras.push(up.pblLine);
+      }
       if (up.extraParagraph) paras.push(up.extraParagraph);
 
       painter.setFont(upBodyPt, { bold: false, family: 'Arimo' });
@@ -879,13 +932,198 @@ function drawTitleblock(
   });
 }
 
+function splitSectionEndpointLabels(line: SectionLineDef): readonly [string, string] {
+  const cleaned = (line.label || "A–A'").trim();
+  const parts = cleaned.split(/[–—-]/).map((s) => s.trim()).filter(Boolean);
+  const a = parts[0] ?? 'A';
+  let b = parts[1] ?? `${a}'`;
+  if (a === b) b = `${a}'`;
+  return line.flip ? [b, a] : [a, b];
+}
+
+function drawSectionLinesOverlay(
+  painter: MapPainter,
+  model: SheetModel,
+  project: PlanProject,
+  mapVp: MapViewport,
+  linesInput: readonly SectionLineDef[] | undefined,
+): void {
+  const rawLines =
+    linesInput && linesInput.length > 0
+      ? linesInput
+      : model.config.section_lines && model.config.section_lines.length > 0
+        ? model.config.section_lines
+        : [computeDefaultSectionLine(project)];
+  const activeLines = rawLines.filter((l) => l.enabled !== false);
+  if (activeLines.length === 0) return;
+
+  const [mx, my, mw, mh] = model.boxes['map'];
+  const fs = model.fs;
+  const red = '#B91C1C';
+
+  painter.save();
+  painter.beginPath();
+  painter.rect(mx, my, mw, mh);
+  painter.clip('nonzero');
+
+  for (const line of activeLines) {
+    const pA = worldToPaperMm(line.a[0], line.a[1], mapVp);
+    const pB = worldToPaperMm(line.b[0], line.b[1], mapVp);
+    const dx = pB[0] - pA[0];
+    const dy = pB[1] - pA[1];
+    const len = Math.hypot(dx, dy);
+    if (len < 1.0) continue;
+
+    const ux = dx / len;
+    const uy = dy / len;
+    // Viewing direction perpendicular to line (flipped when line.flip is true)
+    const dirSign = line.flip ? -1 : 1;
+    const vx = -uy * dirSign;
+    const vy = ux * dirSign;
+
+    // Dash-dot 10:3:2:3 scaled cleanly in mm
+    painter.setStroke(red, 0.45 * fs, 1.0);
+    painter.setDash([5.0 * fs, 1.5 * fs, 1.0 * fs, 1.5 * fs]);
+    painter.setLineCap('butt');
+    painter.beginPath();
+    painter.moveTo(pA[0], pA[1]);
+    painter.lineTo(pB[0], pB[1]);
+    painter.stroke();
+
+    // Solid end-ticks & viewing arrows
+    painter.setDash([]);
+    painter.setStroke(red, 0.55 * fs, 1.0);
+    painter.setFill(red, 1.0);
+    const stemLen = 4.2 * fs;
+    const headLen = 2.0 * fs;
+    const headHalfW = 1.05 * fs;
+
+    for (const pt of [pA, pB]) {
+      const tipX = pt[0] + vx * stemLen;
+      const tipY = pt[1] + vy * stemLen;
+      painter.beginPath();
+      painter.moveTo(pt[0], pt[1]);
+      painter.lineTo(tipX, tipY);
+      painter.stroke();
+
+      const baseX = tipX - vx * headLen;
+      const baseY = tipY - vy * headLen;
+      painter.beginPath();
+      painter.moveTo(tipX, tipY);
+      painter.lineTo(baseX + ux * headHalfW, baseY + uy * headHalfW);
+      painter.lineTo(baseX - ux * headHalfW, baseY - uy * headHalfW);
+      painter.closePath();
+      painter.fill('nonzero');
+    }
+
+    const [lblA, lblB] = splitSectionEndpointLabels(line);
+    const textOffset = stemLen + 2.4 * fs;
+    painter.setFont(9.5 * fs, { bold: true, family: 'Arimo' });
+    painter.drawText(lblA, pA[0] + vx * textOffset - ux * 1.4 * fs, pA[1] + vy * textOffset - uy * 1.4 * fs, {
+      align: 'center',
+      baseline: 'middle',
+      colorHex: red,
+      haloColorHex: '#FFFFFF',
+      haloWidthMm: 0.65 * fs,
+    });
+    painter.drawText(lblB, pB[0] + vx * textOffset + ux * 1.4 * fs, pB[1] + vy * textOffset + uy * 1.4 * fs, {
+      align: 'center',
+      baseline: 'middle',
+      colorHex: red,
+      haloColorHex: '#FFFFFF',
+      haloWidthMm: 0.65 * fs,
+    });
+  }
+
+  painter.restore();
+}
+
+function resolveInset3dBox(model: SheetModel): BoxRect {
+  return (
+    model.boxes['inset3d'] ??
+    computeSbkGeometry(model.config, model.nCols, null, true)['inset3d']
+  );
+}
+
+function inset3dImageBox(box: BoxRect, fs: number): {
+  readonly captionH: number;
+  readonly imgBox: BoxRect;
+} {
+  const [ix, iy, iw, ih] = box;
+  const captionH = Math.min(ih * 0.35, 4.4 * fs);
+  const pad = 0.8 * fs;
+  return {
+    captionH,
+    imgBox: [
+      ix + pad,
+      iy + pad,
+      Math.max(2.0, iw - 2 * pad),
+      Math.max(2.0, ih - captionH - 1.6 * pad),
+    ],
+  };
+}
+
+function computeContainRect(
+  srcW: number,
+  srcH: number,
+  box: BoxRect,
+): { readonly x: number; readonly y: number; readonly w: number; readonly h: number } {
+  const [bx, by, bw, bh] = box;
+  if (srcW <= 0 || srcH <= 0) return { x: bx, y: by, w: bw, h: bh };
+  const s = Math.min(bw / srcW, bh / srcH);
+  const w = srcW * s;
+  const h = srcH * s;
+  return {
+    x: bx + (bw - w) * 0.5,
+    y: by + (bh - h) * 0.5,
+    w,
+    h,
+  };
+}
+
+function drawInset3dChrome(painter: MapPainter, box: BoxRect, fs: number): void {
+  const [ix, iy, iw, ih] = box;
+  const { captionH } = inset3dImageBox(box, fs);
+  const capY = iy + ih - captionH;
+
+  painter.save();
+  painter.setFill('#FFFFFF', 1.0);
+  painter.setStroke('#1E2429', 0.25, 1.0);
+  painter.setDash([]);
+  painter.beginPath();
+  painter.rect(ix, iy, iw, ih);
+  painter.fill('nonzero');
+  painter.stroke();
+
+  painter.setFill('#F7F5EF', 1.0);
+  painter.beginPath();
+  painter.rect(ix, capY, iw, captionH);
+  painter.fill('nonzero');
+
+  painter.setStroke('#C8C3B8', 0.18, 1.0);
+  painter.beginPath();
+  painter.moveTo(ix, capY);
+  painter.lineTo(ix + iw, capY);
+  painter.stroke();
+
+  painter.setFont(Math.max(5.2, 6.2 * fs), { bold: true, family: 'Arimo' });
+  painter.drawText('3D-ILLUSTRATION — EJ JURIDISKT BINDANDE', ix + iw * 0.5, capY + captionH * 0.5, {
+    align: 'center',
+    baseline: 'middle',
+    colorHex: '#2D3136',
+  });
+  painter.restore();
+}
+
 export function renderSheetToPainter(
   painter: MapPainter,
   model: SheetModel,
   project: PlanProject,
   grundkartaLayers: readonly GrundkartaLayerRenderItem[],
   options: SheetRenderOptions = {},
+  extras?: SheetRenderExtras,
 ): void {
+  const merged: SheetRenderOptions = extras ? { ...options, ...extras } : options;
   const [pageW, pageH] = model.pageMm;
   const measurer = createFontkitTextMeasurer();
 
@@ -913,13 +1151,22 @@ export function renderSheetToPainter(
       planLayers: project.layers,
       grundkartaLayers,
       profileId: model.config.profileId,
-      showGrid: options.showGrid ?? true,
-      showGridLabels: options.showGridLabels ?? true,
-      showPlanLabels: options.showPlanLabels ?? true,
-      showGrundkartaLabels: options.showGrundkartaLabels ?? true,
+      showGrid: merged.showGrid ?? true,
+      showGridLabels: merged.showGridLabels ?? true,
+      showPlanLabels: merged.showPlanLabels ?? true,
+      showGrundkartaLabels: merged.showGrundkartaLabels ?? true,
+      labelPositions: merged.labelPositions,
     },
     mapVp,
   );
+
+  // 1b. Optional red section lines (A–A') clipped to map frame
+  const showSectionLines = Boolean(
+    merged.showSectionLines ?? model.config.show_section_lines,
+  );
+  if (showSectionLines) {
+    drawSectionLinesOverlay(painter, model, project, mapVp, merged.sectionLines);
+  }
 
   // 2. Right column: PLANBESTÄMMELSER + UPPLYSNINGAR
   drawProvisionsAndUpplysningar(painter, model, measurer);
@@ -935,6 +1182,12 @@ export function renderSheetToPainter(
     model.pageFormatLabel,
     model.fs,
   );
+
+  // 3b. Optional 3D inset chrome
+  const show3dInset = Boolean(merged.show3dInset ?? model.config.show_3d_inset);
+  if (show3dInset) {
+    drawInset3dChrome(painter, resolveInset3dBox(model), model.fs);
+  }
 
   // 4. Bottom right: Titleblock
   drawTitleblock(painter, model, measurer);
@@ -959,11 +1212,32 @@ export function renderSheetToCanvas(
   grundkartaLayers: readonly GrundkartaLayerRenderItem[],
   pxPerMm: number,
   options: SheetRenderOptions = {},
+  extras?: SheetRenderExtras,
 ): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
+  const merged: SheetRenderOptions = extras ? { ...options, ...extras } : options;
   const backend = new CanvasBackend(ctx, pxPerMm);
-  renderSheetToPainter(backend, model, project, grundkartaLayers, options);
+  renderSheetToPainter(backend, model, project, grundkartaLayers, merged);
+
+  const show3dInset = Boolean(merged.show3dInset ?? model.config.show_3d_inset);
+  if (show3dInset && merged.inset3dImage) {
+    const insetBox = resolveInset3dBox(model);
+    const { imgBox } = inset3dImageBox(insetBox, model.fs);
+    const imgW =
+      merged.inset3dImage instanceof HTMLImageElement
+        ? merged.inset3dImage.naturalWidth || merged.inset3dImage.width
+        : merged.inset3dImage.width;
+    const imgH =
+      merged.inset3dImage instanceof HTMLImageElement
+        ? merged.inset3dImage.naturalHeight || merged.inset3dImage.height
+        : merged.inset3dImage.height;
+    const rect = computeContainRect(imgW, imgH, imgBox);
+    ctx.save();
+    ctx.setTransform(pxPerMm, 0, 0, pxPerMm, 0, 0);
+    ctx.drawImage(merged.inset3dImage, rect.x, rect.y, rect.w, rect.h);
+    ctx.restore();
+  }
 }
 
 export async function exportPlankartaPdfBytes(
@@ -971,7 +1245,9 @@ export async function exportPlankartaPdfBytes(
   project: PlanProject,
   grundkartaLayers: readonly GrundkartaLayerRenderItem[],
   options: SheetRenderOptions = {},
+  extras?: SheetRenderExtras,
 ): Promise<Uint8Array> {
+  const merged: SheetRenderOptions = extras ? { ...options, ...extras } : options;
   const [pageW, pageH] = model.pageMm;
   const doc = await PDFDocument.create({ updateMetadata: false });
   const now = new Date();
@@ -990,7 +1266,22 @@ export async function exportPlankartaPdfBytes(
   const fonts = await embedArimoFontSet(doc, page);
   const backend = new PdfBackend(doc, page, fonts, pageH);
 
-  renderSheetToPainter(backend, model, project, grundkartaLayers, options);
+  renderSheetToPainter(backend, model, project, grundkartaLayers, merged);
   backend.flush();
+
+  const show3dInset = Boolean(merged.show3dInset ?? model.config.show_3d_inset);
+  if (show3dInset && merged.inset3dPngBytes && merged.inset3dPngBytes.length > 0) {
+    const insetBox = resolveInset3dBox(model);
+    const { imgBox } = inset3dImageBox(insetBox, model.fs);
+    const pngImg = await doc.embedPng(merged.inset3dPngBytes);
+    const rect = computeContainRect(pngImg.width, pngImg.height, imgBox);
+    page.drawImage(pngImg, {
+      x: rect.x * PT_PER_MM,
+      y: (pageH - rect.y - rect.h) * PT_PER_MM,
+      width: rect.w * PT_PER_MM,
+      height: rect.h * PT_PER_MM,
+    });
+  }
+
   return doc.save();
 }

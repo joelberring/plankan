@@ -1217,6 +1217,872 @@ function rectPolyFromUv(
   ];
 }
 
+interface SkeletonVertex {
+  readonly id: number;
+  readonly pt: Coord2D;
+  readonly tCreate: number;
+  vel: Coord2D;
+  isReflex: boolean;
+  isPinch: boolean;
+  prev: SkeletonVertex;
+  next: SkeletonVertex;
+  prevEdge: SkeletonEdge;
+  nextEdge: SkeletonEdge;
+  alive: boolean;
+}
+
+interface SkeletonEdge {
+  readonly id: number;
+  readonly faceId: number;
+  readonly p0: Coord2D;
+  readonly u: Coord2D;
+  readonly n: Coord2D;
+  vStart: SkeletonVertex;
+  vEnd: SkeletonVertex;
+  tLast: number;
+  pStartLast: Coord2D;
+  pEndLast: Coord2D;
+  alive: boolean;
+}
+
+interface SkeletonSlab {
+  readonly a0: Coord2D;
+  readonly b0: Coord2D;
+  readonly b1: Coord2D;
+  readonly a1: Coord2D;
+}
+
+interface StraightSkeletonFace {
+  readonly poly: PcPolygon;
+  readonly p0: Coord2D;
+  readonly n: Coord2D;
+}
+
+interface StraightSkeletonResult {
+  readonly maxT: number;
+  readonly faces: readonly StraightSkeletonFace[];
+}
+
+function ringSignedArea2D(ring: readonly Coord2D[]): number {
+  let sum = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    sum += a[0] * b[1] - b[0] * a[1];
+  }
+  return 0.5 * sum;
+}
+
+function cleanSkeletonRing(coords: readonly Coord2D[], wantCCW: boolean): Coord2D[] {
+  const pts = coords.slice();
+  if (
+    pts.length > 1 &&
+    Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1e-9
+  ) {
+    pts.pop();
+  }
+  const dedup: Coord2D[] = [];
+  for (const p of pts) {
+    if (
+      dedup.length === 0 ||
+      Math.hypot(p[0] - dedup[dedup.length - 1][0], p[1] - dedup[dedup.length - 1][1]) > 1e-7
+    ) {
+      dedup.push([p[0], p[1]]);
+    }
+  }
+  if (
+    dedup.length > 1 &&
+    Math.hypot(dedup[0][0] - dedup[dedup.length - 1][0], dedup[0][1] - dedup[dedup.length - 1][1]) <
+      1e-7
+  ) {
+    dedup.pop();
+  }
+  if (dedup.length < 3) return [];
+
+  const sa = ringSignedArea2D(dedup);
+  if ((wantCCW && sa < 0) || (!wantCCW && sa > 0)) dedup.reverse();
+
+  let changed = true;
+  while (changed && dedup.length >= 3) {
+    changed = false;
+    for (let i = 0; i < dedup.length; i++) {
+      const p0 = dedup[(i - 1 + dedup.length) % dedup.length];
+      const p1 = dedup[i];
+      const p2 = dedup[(i + 1) % dedup.length];
+      const dx1 = p1[0] - p0[0];
+      const dy1 = p1[1] - p0[1];
+      const dx2 = p2[0] - p1[0];
+      const dy2 = p2[1] - p1[1];
+      const l1 = Math.hypot(dx1, dy1);
+      const l2 = Math.hypot(dx2, dy2);
+      if (l1 < 1e-7 || l2 < 1e-7) {
+        dedup.splice(i, 1);
+        changed = true;
+        break;
+      }
+      const cross = (dx1 * dy2 - dy1 * dx2) / (l1 * l2);
+      const dot = (dx1 * dx2 + dy1 * dy2) / (l1 * l2);
+      if (Math.abs(cross) < 1e-7 && dot > 0) {
+        dedup.splice(i, 1);
+        changed = true;
+        break;
+      }
+    }
+  }
+  return dedup.length >= 3 ? dedup : [];
+}
+
+/**
+ * Computes the 2D straight-skeleton face partition of a polygon (with 0 or more holes)
+ * in local meter coordinates around its first outer vertex.
+ */
+function computeStraightSkeleton2D(ringsInput: readonly PcRing[]): StraightSkeletonResult | null {
+  if (ringsInput.length === 0 || ringsInput[0].length < 4) return null;
+  const ox = ringsInput[0][0][0];
+  const oy = ringsInput[0][0][1];
+
+  const rings = ringsInput
+    .map((r, idx) =>
+      cleanSkeletonRing(
+        r.map(([x, y]): Coord2D => [x - ox, y - oy]),
+        idx === 0,
+      ),
+    )
+    .filter((r) => r.length >= 3);
+  if (rings.length === 0) return null;
+
+  const vertices: SkeletonVertex[] = [];
+  const edges: SkeletonEdge[] = [];
+  const faceSlabs: Array<{ p0: Coord2D; n: Coord2D; slabs: SkeletonSlab[] }> = [];
+
+  const updateVertexMotion = (v: SkeletonVertex): void => {
+    const e1 = v.prevEdge;
+    const e2 = v.nextEdge;
+    const cross = e1.u[0] * e2.u[1] - e1.u[1] * e2.u[0];
+    const dot = e1.u[0] * e2.u[0] + e1.u[1] * e2.u[1];
+    v.isReflex = cross < -1e-8;
+    const det = e1.n[0] * e2.n[1] - e1.n[1] * e2.n[0];
+    if (Math.abs(det) > 1e-7) {
+      v.vel = [(e2.n[1] - e1.n[1]) / det, (e1.n[0] - e2.n[0]) / det];
+      v.isPinch = false;
+    } else if (dot > 0) {
+      v.vel = [e1.n[0], e1.n[1]];
+      v.isPinch = false;
+    } else {
+      v.vel = [0, 0];
+      v.isPinch = true;
+    }
+  };
+
+  for (const r of rings) {
+    const m = r.length;
+    const ringVerts: SkeletonVertex[] = [];
+    for (const p of r) {
+      const v = {
+        id: vertices.length,
+        pt: [p[0], p[1]] as Coord2D,
+        tCreate: 0,
+        vel: [0, 0] as Coord2D,
+        isReflex: false,
+        isPinch: false,
+        alive: true,
+      } as SkeletonVertex;
+      vertices.push(v);
+      ringVerts.push(v);
+    }
+    for (let i = 0; i < m; i++) {
+      const a = ringVerts[i];
+      const b = ringVerts[(i + 1) % m];
+      const dx = b.pt[0] - a.pt[0];
+      const dy = b.pt[1] - a.pt[1];
+      const len = Math.hypot(dx, dy);
+      if (len <= 1e-9) return null;
+      const u: Coord2D = [dx / len, dy / len];
+      const n: Coord2D = [-u[1], u[0]];
+      const faceId = faceSlabs.length;
+      faceSlabs.push({ p0: [a.pt[0], a.pt[1]], n, slabs: [] });
+      const e: SkeletonEdge = {
+        id: edges.length,
+        faceId,
+        p0: [a.pt[0], a.pt[1]],
+        u,
+        n,
+        vStart: a,
+        vEnd: b,
+        tLast: 0,
+        pStartLast: [a.pt[0], a.pt[1]],
+        pEndLast: [b.pt[0], b.pt[1]],
+        alive: true,
+      };
+      edges.push(e);
+      a.next = b;
+      b.prev = a;
+      a.nextEdge = e;
+      b.prevEdge = e;
+    }
+    for (const v of ringVerts) updateVertexMotion(v);
+  }
+
+  const posAt = (v: SkeletonVertex, t: number): Coord2D => [
+    v.pt[0] + (t - v.tCreate) * v.vel[0],
+    v.pt[1] + (t - v.tCreate) * v.vel[1],
+  ];
+
+  const flushEdge = (e: SkeletonEdge, tNew: number): void => {
+    const aNew = posAt(e.vStart, tNew);
+    const bNew = posAt(e.vEnd, tNew);
+    if (tNew > e.tLast + 1e-8) {
+      faceSlabs[e.faceId].slabs.push({
+        a0: e.pStartLast,
+        b0: e.pEndLast,
+        b1: bNew,
+        a1: aNew,
+      });
+    }
+    e.tLast = tNew;
+    e.pStartLast = aNew;
+    e.pEndLast = bNew;
+  };
+
+  let tNow = 0;
+  let maxT = 0;
+  let guard = 0;
+
+  while (guard++ < 4000) {
+    let cleaned = false;
+    for (const v of vertices) {
+      if (!v.alive) continue;
+      if (v.next === v || v.prev === v) {
+        v.alive = false;
+        v.nextEdge.alive = false;
+        v.prevEdge.alive = false;
+        cleaned = true;
+        break;
+      }
+      if (v.next.next === v) {
+        const w = v.next;
+        flushEdge(v.nextEdge, tNow);
+        flushEdge(w.nextEdge, tNow);
+        v.alive = false;
+        w.alive = false;
+        v.nextEdge.alive = false;
+        w.nextEdge.alive = false;
+        cleaned = true;
+        break;
+      }
+      if (v.isPinch) {
+        const e1 = v.prevEdge;
+        const e2 = v.nextEdge;
+        const a = v.prev;
+        const b = v.next;
+        flushEdge(e1, tNow);
+        flushEdge(e2, tNow);
+        if (a === b.next) {
+          flushEdge(b.nextEdge, tNow);
+          a.alive = false;
+          b.alive = false;
+          v.alive = false;
+          e1.alive = false;
+          e2.alive = false;
+          b.nextEdge.alive = false;
+          cleaned = true;
+          break;
+        }
+        const pv = posAt(v, tNow);
+        const pa = posAt(a, tNow);
+        const pb = posAt(b, tNow);
+        const l1 = Math.hypot(pv[0] - pa[0], pv[1] - pa[1]);
+        const l2 = Math.hypot(pb[0] - pv[0], pb[1] - pv[1]);
+        if (Math.abs(l1 - l2) <= 1e-4) {
+          const mid: Coord2D = [0.5 * (pa[0] + pb[0]), 0.5 * (pa[1] + pb[1])];
+          const w = {
+            id: vertices.length,
+            pt: mid,
+            tCreate: tNow,
+            vel: [0, 0] as Coord2D,
+            isReflex: false,
+            isPinch: false,
+            prev: a.prev,
+            next: b.next,
+            prevEdge: a.prevEdge,
+            nextEdge: b.nextEdge,
+            alive: true,
+          } as SkeletonVertex;
+          vertices.push(w);
+          flushEdge(a.prevEdge, tNow);
+          flushEdge(b.nextEdge, tNow);
+          a.prev.next = w;
+          b.next.prev = w;
+          a.prevEdge.vEnd = w;
+          b.nextEdge.vStart = w;
+          a.alive = false;
+          b.alive = false;
+          v.alive = false;
+          e1.alive = false;
+          e2.alive = false;
+          updateVertexMotion(w);
+        } else if (l1 < l2) {
+          flushEdge(a.prevEdge, tNow);
+          const w = {
+            id: vertices.length,
+            pt: pa,
+            tCreate: tNow,
+            vel: [0, 0] as Coord2D,
+            isReflex: false,
+            isPinch: false,
+            prev: a.prev,
+            next: b,
+            prevEdge: a.prevEdge,
+            nextEdge: e2,
+            alive: true,
+          } as SkeletonVertex;
+          vertices.push(w);
+          a.prev.next = w;
+          b.prev = w;
+          a.prevEdge.vEnd = w;
+          e2.vStart = w;
+          e2.pStartLast = pa;
+          a.alive = false;
+          v.alive = false;
+          e1.alive = false;
+          updateVertexMotion(w);
+        } else {
+          flushEdge(b.nextEdge, tNow);
+          const w = {
+            id: vertices.length,
+            pt: pb,
+            tCreate: tNow,
+            vel: [0, 0] as Coord2D,
+            isReflex: false,
+            isPinch: false,
+            prev: a,
+            next: b.next,
+            prevEdge: e1,
+            nextEdge: b.nextEdge,
+            alive: true,
+          } as SkeletonVertex;
+          vertices.push(w);
+          a.next = w;
+          b.next.prev = w;
+          e1.vEnd = w;
+          e1.pEndLast = pb;
+          b.nextEdge.vStart = w;
+          b.alive = false;
+          v.alive = false;
+          e2.alive = false;
+          updateVertexMotion(w);
+        }
+        cleaned = true;
+        break;
+      }
+    }
+    if (cleaned) continue;
+
+    type Ev =
+      | { kind: 'edge'; t: number; e: SkeletonEdge }
+      | {
+          kind: 'split';
+          t: number;
+          v: SkeletonVertex;
+          e: SkeletonEdge;
+          X: Coord2D;
+          da: number;
+          db: number;
+        };
+    let bestEv: Ev | null = null;
+
+    for (const e of edges) {
+      if (!e.alive) continue;
+      const a = e.vStart;
+      const b = e.vEnd;
+      const pa = posAt(a, tNow);
+      const pb = posAt(b, tNow);
+      const l0 = (pb[0] - pa[0]) * e.u[0] + (pb[1] - pa[1]) * e.u[1];
+      const dL = (b.vel[0] - a.vel[0]) * e.u[0] + (b.vel[1] - a.vel[1]) * e.u[1];
+      if (dL < -1e-9) {
+        const tEv = tNow + Math.max(0, l0 / -dL);
+        if (!bestEv || tEv < bestEv.t - 1e-9) {
+          bestEv = { kind: 'edge', t: tEv, e };
+        }
+      }
+    }
+
+    for (const v of vertices) {
+      if (!v.alive || !v.isReflex) continue;
+      const pv = posAt(v, tNow);
+      for (const e of edges) {
+        if (!e.alive || e === v.prevEdge || e === v.nextEdge || e.vStart === v || e.vEnd === v) {
+          continue;
+        }
+        const dist0 = (pv[0] - e.p0[0]) * e.n[0] + (pv[1] - e.p0[1]) * e.n[1] - tNow;
+        const dDist = v.vel[0] * e.n[0] + v.vel[1] * e.n[1] - 1.0;
+        if (dist0 >= -1e-6 && dDist < -1e-9) {
+          const tEv = tNow + Math.max(0, dist0 / -dDist);
+          if (bestEv && tEv > bestEv.t + 1e-9) continue;
+          const X = posAt(v, tEv);
+          const paS = posAt(e.vStart, tEv);
+          const pbS = posAt(e.vEnd, tEv);
+          const sA = paS[0] * e.u[0] + paS[1] * e.u[1];
+          const sB = pbS[0] * e.u[0] + pbS[1] * e.u[1];
+          const sX = X[0] * e.u[0] + X[1] * e.u[1];
+          if (sX >= Math.min(sA, sB) - 1e-5 && sX <= Math.max(sA, sB) + 1e-5) {
+            const da = Math.abs(sX - sA);
+            const db = Math.abs(sX - sB);
+            if ((e.vStart === v.next && da <= 1e-4) || (e.vEnd === v.prev && db <= 1e-4)) {
+              continue;
+            }
+            const isEnd = da <= 1e-4 || db <= 1e-4;
+            if (
+              !bestEv ||
+              tEv < bestEv.t - 1e-9 ||
+              (Math.abs(tEv - bestEv.t) <= 1e-9 &&
+                bestEv.kind === 'split' &&
+                !isEnd &&
+                (bestEv.da <= 1e-4 || bestEv.db <= 1e-4))
+            ) {
+              bestEv = { kind: 'split', t: tEv, v, e, X, da, db };
+            }
+          }
+        }
+      }
+    }
+
+    if (!bestEv) break;
+    tNow = bestEv.t;
+    if (tNow > maxT) maxT = tNow;
+
+    if (bestEv.kind === 'edge') {
+      const e = bestEv.e;
+      const a = e.vStart;
+      const b = e.vEnd;
+      flushEdge(e, tNow);
+      flushEdge(a.prevEdge, tNow);
+      flushEdge(b.nextEdge, tNow);
+      const mid = posAt(a, tNow);
+      const w = {
+        id: vertices.length,
+        pt: mid,
+        tCreate: tNow,
+        vel: [0, 0] as Coord2D,
+        isReflex: false,
+        isPinch: false,
+        prev: a.prev,
+        next: b.next,
+        prevEdge: a.prevEdge,
+        nextEdge: b.nextEdge,
+        alive: true,
+      } as SkeletonVertex;
+      vertices.push(w);
+      a.prev.next = w;
+      b.next.prev = w;
+      a.prevEdge.vEnd = w;
+      b.nextEdge.vStart = w;
+      updateVertexMotion(w);
+      a.alive = false;
+      b.alive = false;
+      e.alive = false;
+    } else {
+      const { v, e, X } = bestEv;
+      const a = e.vStart;
+      const b = e.vEnd;
+      flushEdge(e, tNow);
+      flushEdge(v.prevEdge, tNow);
+      flushEdge(v.nextEdge, tNow);
+      const pa = posAt(a, tNow);
+      const pb = posAt(b, tNow);
+      const da = Math.hypot(X[0] - pa[0], X[1] - pa[1]);
+      const db = Math.hypot(X[0] - pb[0], X[1] - pb[1]);
+      if (da <= 1e-4) {
+        flushEdge(a.prevEdge, tNow);
+        const v1 = {
+          id: vertices.length,
+          pt: X,
+          tCreate: tNow,
+          vel: [0, 0] as Coord2D,
+          isReflex: false,
+          isPinch: false,
+          prev: a.prev,
+          next: v.next,
+          prevEdge: a.prevEdge,
+          nextEdge: v.nextEdge,
+          alive: true,
+        } as SkeletonVertex;
+        vertices.push(v1);
+        const v2 = {
+          id: vertices.length,
+          pt: X,
+          tCreate: tNow,
+          vel: [0, 0] as Coord2D,
+          isReflex: false,
+          isPinch: false,
+          prev: v.prev,
+          next: b,
+          prevEdge: v.prevEdge,
+          nextEdge: e,
+          alive: true,
+        } as SkeletonVertex;
+        vertices.push(v2);
+        a.prev.next = v1;
+        v.next.prev = v1;
+        a.prevEdge.vEnd = v1;
+        v.nextEdge.vStart = v1;
+        v.prev.next = v2;
+        b.prev = v2;
+        v.prevEdge.vEnd = v2;
+        e.vStart = v2;
+        e.pStartLast = X;
+        updateVertexMotion(v1);
+        updateVertexMotion(v2);
+        a.alive = false;
+        v.alive = false;
+      } else if (db <= 1e-4) {
+        flushEdge(b.nextEdge, tNow);
+        const v1 = {
+          id: vertices.length,
+          pt: X,
+          tCreate: tNow,
+          vel: [0, 0] as Coord2D,
+          isReflex: false,
+          isPinch: false,
+          prev: a,
+          next: v.next,
+          prevEdge: e,
+          nextEdge: v.nextEdge,
+          alive: true,
+        } as SkeletonVertex;
+        vertices.push(v1);
+        const v2 = {
+          id: vertices.length,
+          pt: X,
+          tCreate: tNow,
+          vel: [0, 0] as Coord2D,
+          isReflex: false,
+          isPinch: false,
+          prev: v.prev,
+          next: b.next,
+          prevEdge: v.prevEdge,
+          nextEdge: b.nextEdge,
+          alive: true,
+        } as SkeletonVertex;
+        vertices.push(v2);
+        a.next = v1;
+        v.next.prev = v1;
+        e.vEnd = v1;
+        v.nextEdge.vStart = v1;
+        e.pEndLast = X;
+        v.prev.next = v2;
+        b.next.prev = v2;
+        v.prevEdge.vEnd = v2;
+        b.nextEdge.vStart = v2;
+        updateVertexMotion(v1);
+        updateVertexMotion(v2);
+        b.alive = false;
+        v.alive = false;
+      } else {
+        const eRight = {
+          id: edges.length,
+          faceId: e.faceId,
+          p0: e.p0,
+          u: e.u,
+          n: e.n,
+          vStart: null as unknown as SkeletonVertex,
+          vEnd: b,
+          tLast: tNow,
+          pStartLast: X,
+          pEndLast: pb,
+          alive: true,
+        } as SkeletonEdge;
+        edges.push(eRight);
+        const v1 = {
+          id: vertices.length,
+          pt: X,
+          tCreate: tNow,
+          vel: [0, 0] as Coord2D,
+          isReflex: false,
+          isPinch: false,
+          prev: a,
+          next: v.next,
+          prevEdge: e,
+          nextEdge: v.nextEdge,
+          alive: true,
+        } as SkeletonVertex;
+        vertices.push(v1);
+        const v2 = {
+          id: vertices.length,
+          pt: X,
+          tCreate: tNow,
+          vel: [0, 0] as Coord2D,
+          isReflex: false,
+          isPinch: false,
+          prev: v.prev,
+          next: b,
+          prevEdge: v.prevEdge,
+          nextEdge: eRight,
+          alive: true,
+        } as SkeletonVertex;
+        vertices.push(v2);
+        a.next = v1;
+        e.vEnd = v1;
+        e.pEndLast = X;
+        v.next.prev = v1;
+        v.nextEdge.vStart = v1;
+        v.prev.next = v2;
+        v.prevEdge.vEnd = v2;
+        eRight.vStart = v2;
+        b.prev = v2;
+        b.prevEdge = eRight;
+        updateVertexMotion(v1);
+        updateVertexMotion(v2);
+        v.alive = false;
+      }
+    }
+  }
+
+  const faces: StraightSkeletonFace[] = [];
+  for (const fs of faceSlabs) {
+    const slabPolys: PcPolygon[] = [];
+    for (const s of fs.slabs) {
+      const raw: Coord2D[] = [s.a0, s.b0, s.b1, s.a1];
+      const dedup: Coord2D[] = [];
+      for (const p of raw) {
+        if (
+          dedup.length === 0 ||
+          Math.hypot(p[0] - dedup[dedup.length - 1][0], p[1] - dedup[dedup.length - 1][1]) > 1e-7
+        ) {
+          dedup.push(p);
+        }
+      }
+      if (
+        dedup.length > 1 &&
+        Math.hypot(
+          dedup[0][0] - dedup[dedup.length - 1][0],
+          dedup[0][1] - dedup[dedup.length - 1][1],
+        ) < 1e-7
+      ) {
+        dedup.pop();
+      }
+      if (dedup.length < 3 || Math.abs(ringSignedArea2D(dedup)) < 1e-6) continue;
+      if (ringSignedArea2D(dedup) < 0) dedup.reverse();
+      const closed: PcRing = [...dedup.map(([x, y]): PcPair => [x, y]), [dedup[0][0], dedup[0][1]]];
+      slabPolys.push([closed]);
+    }
+    if (slabPolys.length === 0) continue;
+
+    let merged: PcPolygon[] = slabPolys;
+    if (slabPolys.length > 1) {
+      try {
+        merged = unionPolygons(slabPolys);
+      } catch {
+        merged = slabPolys;
+      }
+    }
+
+    const p0World: Coord2D = [fs.p0[0] + ox, fs.p0[1] + oy];
+    for (const poly of merged) {
+      if (poly.length === 0 || poly[0].length < 4) continue;
+      const worldRing: PcRing = ensureCCW(
+        poly[0].map(([x, y]): PcPair => [x + ox, y + oy]),
+      );
+      if (Math.abs(signedRingArea2D(worldRing)) <= 1e-6) continue;
+      faces.push({
+        poly: [worldRing],
+        p0: p0World,
+        n: fs.n,
+      });
+    }
+  }
+
+  if (faces.length === 0 || maxT <= 1e-6) return null;
+  return { maxT, faces };
+}
+
+function splitHolePolygons2D(poly: PcPolygon): PcPolygon[] {
+  if (poly.length <= 1) return [poly];
+  const hole = poly[1];
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of poly[0]) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  let hx0 = Infinity;
+  let hx1 = -Infinity;
+  for (const [x] of hole) {
+    if (x < hx0) hx0 = x;
+    if (x > hx1) hx1 = x;
+  }
+  const midX = 0.5 * (hx0 + hx1);
+  const pad = Math.max(maxX - minX, maxY - minY, 10) + 10;
+  const leftBox: PcPolygon = [
+    ensureCCW([
+      [minX - pad, minY - pad],
+      [midX, minY - pad],
+      [midX, maxY + pad],
+      [minX - pad, maxY + pad],
+      [minX - pad, minY - pad],
+    ]),
+  ];
+  const rightBox: PcPolygon = [
+    ensureCCW([
+      [midX, minY - pad],
+      [maxX + pad, minY - pad],
+      [maxX + pad, maxY + pad],
+      [midX, maxY + pad],
+      [midX, minY - pad],
+    ]),
+  ];
+  const out: PcPolygon[] = [];
+  for (const sub of [...intersectPolygons([poly], [leftBox]), ...intersectPolygons([poly], [rightBox])]) {
+    if (sub.length > 1) out.push(...splitHolePolygons2D(sub));
+    else if (polygonArea2D(sub) > 1e-6) out.push(sub);
+  }
+  return out;
+}
+
+interface CourtyardPulpettakData {
+  readonly pieces: readonly StraightSkeletonFace[];
+  readonly maxOuterD: number;
+}
+
+function computeCourtyardPulpettakData(footprint: PcPolygon): CourtyardPulpettakData | null {
+  if (footprint.length === 0) return null;
+  const outerSkel = computeStraightSkeleton2D([footprint[0]]);
+  if (!outerSkel) return null;
+
+  const pieces: StraightSkeletonFace[] = [];
+  let maxOuterD = 0;
+  for (const f of outerSkel.faces) {
+    for (const inter of intersectPolygons([f.poly], [footprint])) {
+      for (const simple of splitHolePolygons2D(inter)) {
+        if (polygonArea2D(simple) <= 1e-6) continue;
+        pieces.push({ poly: simple, p0: f.p0, n: f.n });
+        for (const [x, y] of simple[0]) {
+          const d = (x - f.p0[0]) * f.n[0] + (y - f.p0[1]) * f.n[1];
+          if (d > maxOuterD) maxOuterD = d;
+        }
+      }
+    }
+  }
+  if (pieces.length === 0 || maxOuterD <= 1e-6) return null;
+  return { pieces, maxOuterD };
+}
+
+function resolveCourtyardRoofSpan(footprint: PcPolygon, roofType: RoofType): number {
+  if (roofType === 'pulpettak') {
+    const pData = computeCourtyardPulpettakData(footprint);
+    if (pData && pData.maxOuterD > 0.25) return pData.maxOuterD;
+  }
+  const skel = computeStraightSkeleton2D(footprint);
+  if (skel && skel.maxT > 0.25) return skel.maxT;
+  return principalMrrFrame(footprint).halfW;
+}
+
+function buildCourtyardRoofFaces3d(
+  footprint: PcPolygon,
+  roofType: RoofType,
+  eavesZ: number,
+  ridgeZ: number,
+): Polygon3D[] {
+  const rise = ridgeZ - eavesZ;
+  if (rise <= 1e-4) return [stripZPolygon(footprint, ridgeZ)];
+
+  if (roofType === 'pulpettak') {
+    const pData = computeCourtyardPulpettakData(footprint);
+    if (pData) {
+      const slope = rise / Math.max(pData.maxOuterD, 1e-6);
+      return pData.pieces.map((piece) =>
+        applyZFnToPolygon(piece.poly, (x, y) => {
+          const d = Math.max(0.0, (x - piece.p0[0]) * piece.n[0] + (y - piece.p0[1]) * piece.n[1]);
+          return Math.min(ridgeZ, eavesZ + slope * d);
+        }),
+      );
+    }
+  }
+
+  const skel = computeStraightSkeleton2D(footprint);
+  if (skel) {
+    const slope = rise / Math.max(skel.maxT, 1e-6);
+    return skel.faces.map((face) =>
+      applyZFnToPolygon(face.poly, (x, y) => {
+        const d = Math.max(0.0, (x - face.p0[0]) * face.n[0] + (y - face.p0[1]) * face.n[1]);
+        return Math.min(ridgeZ, eavesZ + slope * d);
+      }),
+    );
+  }
+
+  return [stripZPolygon(footprint, ridgeZ)];
+}
+
+function buildCourtyardPulpettakWalls3d(
+  footprint: PcPolygon,
+  eavesZ: number,
+  ridgeZ: number,
+): Polygon3D[] {
+  if (footprint.length <= 1 || ridgeZ <= eavesZ + 1e-4) return [];
+  const pData = computeCourtyardPulpettakData(footprint);
+  if (!pData) return [];
+
+  const rise = ridgeZ - eavesZ;
+  const slope = rise / Math.max(pData.maxOuterD, 1e-6);
+
+  const evalOuterZ = (x: number, y: number): number => {
+    let bestD = Infinity;
+    for (const piece of pData.pieces) {
+      const d = (x - piece.p0[0]) * piece.n[0] + (y - piece.p0[1]) * piece.n[1];
+      if (d >= -1e-4 && d < bestD) bestD = Math.max(0.0, d);
+    }
+    if (!Number.isFinite(bestD)) bestD = pData.maxOuterD;
+    return Math.min(ridgeZ, eavesZ + slope * bestD);
+  };
+
+  const walls: Polygon3D[] = [];
+  for (let rIdx = 1; rIdx < footprint.length; rIdx++) {
+    const ring = footprint[rIdx];
+    for (let i = 0; i < ring.length - 1; i++) {
+      const a: Coord2D = [ring[i][0], ring[i][1]];
+      const b: Coord2D = [ring[i + 1][0], ring[i + 1][1]];
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-4) continue;
+      const za = evalOuterZ(a[0], a[1]);
+      const zb = evalOuterZ(b[0], b[1]);
+      if (Math.max(za, zb) <= eavesZ + 1e-3) continue;
+      if (za > eavesZ + 1e-3 && zb > eavesZ + 1e-3) {
+        walls.push([
+          [
+            [a[0], a[1], eavesZ],
+            [b[0], b[1], eavesZ],
+            [b[0], b[1], zb],
+            [a[0], a[1], za],
+            [a[0], a[1], eavesZ],
+          ],
+        ]);
+      } else if (zb > eavesZ + 1e-3) {
+        walls.push([
+          [
+            [a[0], a[1], eavesZ],
+            [b[0], b[1], eavesZ],
+            [b[0], b[1], zb],
+            [a[0], a[1], eavesZ],
+          ],
+        ]);
+      } else {
+        walls.push([
+          [
+            [a[0], a[1], eavesZ],
+            [b[0], b[1], eavesZ],
+            [a[0], a[1], za],
+            [a[0], a[1], eavesZ],
+          ],
+        ]);
+      }
+    }
+  }
+  return walls;
+}
+
 function buildRoofFaces3d(
   footprint: PcPolygon,
   roofType: RoofType,
@@ -1225,6 +2091,9 @@ function buildRoofFaces3d(
 ): Polygon3D[] {
   if (roofType === 'platt' || ridgeZ <= eavesZ + 1e-4) {
     return [stripZPolygon(footprint, ridgeZ)];
+  }
+  if (footprint.length > 1) {
+    return buildCourtyardRoofFaces3d(footprint, roofType, eavesZ, ridgeZ);
   }
 
   const frame = principalMrrFrame(footprint);
@@ -1320,6 +2189,7 @@ function buildGableEndWalls3d(
   ridgeZ: number,
 ): Polygon3D[] {
   if (ridgeZ <= eavesZ + 1e-4) return [];
+  if (footprint.length > 1) return [];
   const frame = principalMrrFrame(footprint);
   const rise = ridgeZ - eavesZ;
   const slope = rise / Math.max(frame.halfW, 1e-6);
@@ -1397,6 +2267,41 @@ function buildGableEndWalls3d(
   return walls;
 }
 
+interface VerticalRange {
+  readonly min: number | null;
+  readonly max: number | null;
+}
+
+function parseOptionalVerticalNum(val: unknown): number | null {
+  if (val === null || val === undefined || typeof val === 'boolean') return null;
+  if (typeof val === 'string' && val.trim() === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+function getVerticalRange(props: FeatureProperties): VerticalRange {
+  return {
+    min: parseOptionalVerticalNum(props.vertikal_avgransning_min),
+    max: parseOptionalVerticalNum(props.vertikal_avgransning_max),
+  };
+}
+
+function hasExplicitVerticalBounds(r: VerticalRange): boolean {
+  return r.min !== null || r.max !== null;
+}
+
+function verticalBoundsOverlap(propsA: FeatureProperties, propsB: FeatureProperties): boolean {
+  const a = getVerticalRange(propsA);
+  const b = getVerticalRange(propsB);
+  if (!hasExplicitVerticalBounds(a) || !hasExplicitVerticalBounds(b)) return true;
+  const loA = a.min ?? -Infinity;
+  const hiA = a.max ?? Infinity;
+  const loB = b.min ?? -Infinity;
+  const hiB = b.max ?? Infinity;
+  if (loA > hiA || loB > hiB) return true;
+  return !(hiA <= loB || hiB <= loA);
+}
+
 // ---------------------------------------------------------------------------
 // Zone height resolution
 // ---------------------------------------------------------------------------
@@ -1407,7 +2312,11 @@ function resolveZoneHeightAndRoof(
   fStyle: FProvisionStyle,
   groundZ: number,
   defaultFloorHeightM: number,
-): readonly [number, number, number, string, number] {
+  vRange?: VerticalRange,
+): readonly [number, number, number, string, number, number] {
+  const baseZ = vRange?.min ?? groundZ;
+  const vMax = vRange?.max ?? null;
+
   let chosenH: number | null = null;
   let chosenBasis = 'default';
   let chosenAbs = false;
@@ -1430,45 +2339,69 @@ function resolveZoneHeightAndRoof(
     }
   }
 
-  const frame = principalMrrFrame(footprint);
   let pitch = fStyle.roofPitchDeg;
   if (fStyle.roofType === 'platt') pitch = 0.0;
 
-  let rawRise = pitch > 0 ? Math.tan((pitch * Math.PI) / 180.0) * Math.max(frame.halfW, 0.5) : 0.0;
+  const spanHalfW =
+    footprint.length > 1 && pitch > 0
+      ? resolveCourtyardRoofSpan(footprint, fStyle.roofType)
+      : principalMrrFrame(footprint).halfW;
+
+  let rawRise = pitch > 0 ? Math.tan((pitch * Math.PI) / 180.0) * Math.max(spanHalfW, 0.5) : 0.0;
   rawRise = Math.min(rawRise, 8.0);
 
+  let eavesZ: number;
+  let ridgeZ: number;
+  let basisOut = chosenBasis;
+
   if (chosenH === null) {
+    if (vMax !== null && vMax > baseZ) {
+      ridgeZ = Math.max(baseZ + 0.2, vMax);
+      const span = ridgeZ - baseZ;
+      const cappedRise = pitch > 0 ? Math.min(rawRise, span * 0.45) : 0.0;
+      eavesZ = pitch > 0 ? Math.max(baseZ + Math.min(2.0, span * 0.5), ridgeZ - cappedRise) : ridgeZ;
+      return [eavesZ, ridgeZ, Math.max(0.2, span), 'vertikal_avgransning', pitch, baseZ];
+    }
     const maxHM = DEFAULT_FALLBACK_HEIGHT_M;
-    const ridgeZ = groundZ + maxHM;
-    const eavesZ = pitch > 0 ? Math.max(groundZ + 2.4, ridgeZ - rawRise) : ridgeZ;
-    return [eavesZ, ridgeZ, maxHM, 'default', pitch];
+    ridgeZ = baseZ + maxHM;
+    eavesZ = pitch > 0 ? Math.max(baseZ + 2.4, ridgeZ - rawRise) : ridgeZ;
+    return [eavesZ, ridgeZ, maxHM, 'default', pitch, baseZ];
   }
 
   if (chosenBasis === 'vaningar') {
     const floors = Math.max(1.0, chosenH);
     const maxHM = floors * defaultFloorHeightM + (pitch > 0 ? 2.0 : 0.5);
-    const ridgeZ = groundZ + maxHM;
-    const eavesZ = groundZ + floors * defaultFloorHeightM;
-    return [eavesZ, ridgeZ, maxHM, 'vaningar', pitch];
+    ridgeZ = baseZ + maxHM;
+    eavesZ = baseZ + floors * defaultFloorHeightM;
+  } else if (chosenBasis === 'byggnadshojd') {
+    eavesZ = chosenAbs ? chosenH : baseZ + chosenH;
+    if (eavesZ <= baseZ + 0.5) eavesZ = baseZ + Math.max(0.5, chosenH);
+    ridgeZ = eavesZ + rawRise;
+  } else {
+    ridgeZ = chosenAbs ? chosenH : baseZ + chosenH;
+    if (ridgeZ <= baseZ + 0.5) ridgeZ = baseZ + Math.max(0.5, chosenH);
+    const rawSpan = Math.max(0.5, ridgeZ - baseZ);
+    eavesZ = ridgeZ;
+    if (pitch > 0) {
+      const cappedRise = Math.min(rawRise, rawSpan * 0.45);
+      eavesZ = Math.min(ridgeZ, Math.max(baseZ + 2.0, ridgeZ - cappedRise));
+    }
   }
 
-  if (chosenBasis === 'byggnadshojd') {
-    let eavesZ = chosenAbs ? chosenH : groundZ + chosenH;
-    if (eavesZ <= groundZ + 0.5) eavesZ = groundZ + Math.max(0.5, chosenH);
-    const ridgeZ = eavesZ + rawRise;
-    const maxHM = Math.max(0.5, ridgeZ - groundZ);
-    return [eavesZ, ridgeZ, maxHM, 'byggnadshojd', pitch];
+  if (vMax !== null && ridgeZ > vMax) {
+    ridgeZ = Math.max(baseZ + 0.2, vMax);
+    const span = ridgeZ - baseZ;
+    if (pitch <= 0) {
+      eavesZ = ridgeZ;
+    } else {
+      const cappedRise = Math.min(rawRise, span * 0.45);
+      eavesZ = Math.min(ridgeZ, Math.max(baseZ + Math.min(2.0, span * 0.5), ridgeZ - cappedRise));
+    }
+    basisOut = `${chosenBasis}+vertikal_cap`;
   }
 
-  let ridgeZ = chosenAbs ? chosenH : groundZ + chosenH;
-  if (ridgeZ <= groundZ + 0.5) ridgeZ = groundZ + Math.max(0.5, chosenH);
-  const maxHM = Math.max(0.5, ridgeZ - groundZ);
-  let eavesZ = ridgeZ;
-  if (pitch > 0) {
-    const cappedRise = Math.min(rawRise, maxHM * 0.45);
-    eavesZ = Math.min(ridgeZ, Math.max(groundZ + 2.0, ridgeZ - cappedRise));
-  }
-  return [eavesZ, ridgeZ, maxHM, chosenBasis, pitch];
+  const maxHM = Math.max(0.2, ridgeZ - baseZ);
+  return [eavesZ, ridgeZ, maxHM, basisOut, pitch, baseZ];
 }
 
 function buildFSummary(fStyle: FProvisionStyle): string {
@@ -1503,13 +2436,13 @@ export function build3dEnvelope(
   const egFeats = layers.egenskapsomrade ?? [];
   const heightPoints = collectGroundHeightPoints(layers);
 
-  const prickPolys: PcPolygon[] = [];
-  const korsEntries: Array<{ geom: PcPolygon[]; totalArea: number }> = [];
-  const underPolys: PcPolygon[] = [];
+  const prickEntries: Array<{ geom: PcPolygon[]; props: FeatureProperties }> = [];
+  const korsEntries: Array<{ geom: PcPolygon[]; props: FeatureProperties; totalArea: number }> = [];
+  const underEntries: Array<{ geom: PcPolygon[]; props: FeatureProperties }> = [];
   const hEntries: Array<{ geom: PcPolygon[]; props: FeatureProperties; totalArea: number }> = [];
   const eEntries: Array<{ geom: PcPolygon[]; props: FeatureProperties }> = [];
   const fEntries: Array<{ geom: PcPolygon[]; props: FeatureProperties }> = [];
-  const setbackEntries: Array<{ geom: PcPolygon[]; distM: number }> = [];
+  const setbackEntries: Array<{ geom: PcPolygon[]; props: FeatureProperties; distM: number }> = [];
 
   for (const ef of egFeats) {
     const polys = extractPolygons2D(ef.geometry);
@@ -1521,12 +2454,22 @@ export function build3dEnvelope(
     const form = String(p.formulering ?? '').trim();
     const formLow = form.toLowerCase();
 
-    if (sym === 'prickmark' || formLow.includes('får inte uppföras')) {
-      prickPolys.push(...polys);
+    if (
+      sym === 'prickmark' ||
+      formLow.includes('får inte uppföras') ||
+      formLow.includes('inte förses med byggnad')
+    ) {
+      prickEntries.push({ geom: polys, props: p });
     } else if (sym === 'korsmark' || formLow.includes('komplementbyggnad')) {
-      korsEntries.push({ geom: polys, totalArea: multiPolygonArea2D(polys) });
-    } else if (sym === 'under_mark') {
-      underPolys.push(...polys);
+      korsEntries.push({ geom: polys, props: p, totalArea: multiPolygonArea2D(polys) });
+    } else if (
+      sym === 'under_mark' ||
+      sym === 'undermark' ||
+      sym === 'ringmark' ||
+      sym === 'byggnadsverk_under_mark' ||
+      formLow.includes('byggnadsverk under mark')
+    ) {
+      underEntries.push({ geom: polys, props: p });
     }
 
     if (
@@ -1558,15 +2501,10 @@ export function build3dEnvelope(
     if (bet.startsWith('p') || kat.includes('placering')) {
       const sb = parseSetbackM(form);
       if (sb !== null && sb > 0) {
-        setbackEntries.push({ geom: polys, distM: sb });
+        setbackEntries.push({ geom: polys, props: p, distM: sb });
       }
     }
   }
-
-  const prickUnion = unionPolygons(prickPolys);
-  const korsUnion = unionPolygons(korsEntries.flatMap((k) => k.geom));
-  const underUnion = unionPolygons(underPolys);
-  const exclusionUnion = unionPolygons([...prickUnion, ...underUnion, ...korsUnion]);
 
   const features: Envelope3DFeature[] = [];
   let totalFootprintM2 = 0;
@@ -1585,11 +2523,73 @@ export function build3dEnvelope(
     const anvPolys = extractPolygons2D(af.geometry);
     if (anvPolys.length === 0) continue;
 
+    const vRange = getVerticalRange(aprops);
+    const zoneSampleGroundZ = resolveGroundZ(anvPolys[0], heightPoints, defaultGroundZ);
+
+    // Vertically delimited volume entirely at or below ground (e.g. underground garage -6..0 m):
+    // emit ONLY `under_mark` so shadows.ts & sunHours.ts never treat it as an above-ground shadow-caster.
+    if (vRange.max !== null && vRange.max <= zoneSampleGroundZ) {
+      if (includeUnderMark) {
+        for (const up of anvPolys) {
+          const uArea = polygonArea2D(up);
+          if (uArea <= 1e-3) continue;
+          const groundZ = resolveGroundZ(up, heightPoints, defaultGroundZ);
+          if (vRange.max > groundZ) continue;
+          const baseZ =
+            vRange.min !== null
+              ? Math.min(vRange.min, vRange.max - 0.2)
+              : vRange.max - DEFAULT_UNDER_MARK_DEPTH_M;
+          const topZ = vRange.max;
+          const extrusion = Math.max(0.2, topZ - baseZ);
+          features.push({
+            fid: null,
+            geometry: asMultiPolygonZ([stripZPolygon(up, 0.0)]),
+            properties: {
+              objekt_uuid: makeUuid(),
+              source_anvandning_uuid: anvUuid,
+              primar_beteckning: primarBet,
+              part_type: 'under_mark',
+              base_z_m: roundDecimals(baseZ, 3),
+              top_z_m: roundDecimals(topZ, 3),
+              extrusion_m: roundDecimals(extrusion, 3),
+              ground_z_rh2000: roundDecimals(groundZ, 3),
+              max_height_m: roundDecimals(extrusion, 3),
+              height_basis: 'under_mark',
+              max_bya_m2: roundDecimals(uArea, 2),
+              footprint_area_m2: roundDecimals(uArea, 2),
+              roof_type: 'platt',
+              roof_pitch_deg: 0.0,
+              facade_color_hex: '#7A8C99',
+              facade_material: 'underbyggnad / garage',
+              roof_color_hex: '#6B7C88',
+              roof_material: 'bjälklag',
+              render_color_hex: '#7A8C99',
+              opacity: 0.55,
+              f_provisions_summary: `Underjordisk anläggning (${roundDecimals(baseZ, 1)}..${roundDecimals(topZ, 1)} m).`,
+            },
+          });
+        }
+      }
+      continue;
+    }
+
+    const prickUnion = unionPolygons(
+      prickEntries.filter((e) => verticalBoundsOverlap(aprops, e.props)).flatMap((e) => e.geom),
+    );
+    const matchingKorsEntries = korsEntries.filter((k) => verticalBoundsOverlap(aprops, k.props));
+    const korsUnion = unionPolygons(matchingKorsEntries.flatMap((k) => k.geom));
+    const underPolys = underEntries
+      .filter((u) => verticalBoundsOverlap(aprops, u.props))
+      .flatMap((u) => u.geom);
+    const underUnion = unionPolygons(underPolys);
+    const exclusionUnion = unionPolygons([...prickUnion, ...underUnion, ...korsUnion]);
+
     const parentArea = Math.max(multiPolygonArea2D(anvPolys), 1e-6);
     let buildableZones = differencePolygons(anvPolys, exclusionUnion);
 
     if (prickUnion.length === 0) {
       for (const sb of setbackEntries) {
+        if (!verticalBoundsOverlap(aprops, sb.props)) continue;
         if (intersectPolygons(anvPolys, sb.geom).length > 0) {
           const inset = buildableZones.flatMap((p) => bufferPolygon2D(p, -sb.distM));
           if (inset.length > 0) buildableZones = inset;
@@ -1599,6 +2599,7 @@ export function build3dEnvelope(
 
     const zoneELimits: Array<readonly [number, string]> = [];
     for (const ee of eEntries) {
+      if (!verticalBoundsOverlap(aprops, ee.props)) continue;
       const inter = intersectPolygons(anvPolys, ee.geom);
       if (multiPolygonArea2D(inter) > 1e-3) {
         const [eVal, eKind] = parseEProvisionLimit(String(ee.props.formulering ?? ''));
@@ -1608,6 +2609,7 @@ export function build3dEnvelope(
 
     const zoneHProps: FeatureProperties[] = [];
     for (const he of hEntries) {
+      if (!verticalBoundsOverlap(aprops, he.props)) continue;
       if (multiPolygonArea2D(intersectPolygons(anvPolys, he.geom)) > 1e-3) {
         zoneHProps.push(he.props);
       }
@@ -1615,6 +2617,7 @@ export function build3dEnvelope(
 
     const zoneFTexts: string[] = [];
     for (const fe of fEntries) {
+      if (!verticalBoundsOverlap(aprops, fe.props)) continue;
       if (multiPolygonArea2D(intersectPolygons(anvPolys, fe.geom)) > 1e-3) {
         const ft = String(fe.props.formulering ?? '').trim();
         if (ft) zoneFTexts.push(ft);
@@ -1636,6 +2639,7 @@ export function build3dEnvelope(
         fStyle,
         groundZ,
         defaultFloorHeightM,
+        vRange,
       );
 
       let maxByaM2: number | null = null;
@@ -1665,22 +2669,23 @@ export function build3dEnvelope(
       const fpArea = polygonArea2D(finalPoly);
       if (fpArea <= 1e-3) continue;
 
-      const [eavesZ, ridgeZ, maxHM, hBasis, pitch] = resolveZoneHeightAndRoof(
+      const [eavesZ, ridgeZ, maxHM, hBasis, pitch, baseZ] = resolveZoneHeightAndRoof(
         finalPoly,
         zoneHProps,
         fStyle,
         groundZ,
         defaultFloorHeightM,
+        vRange,
       );
 
       const isFlatCap = fStyle.roofType === 'platt' || ridgeZ <= eavesZ + 1e-4;
       let capH = 0.0;
       let facadeTopZ = eavesZ;
-      let facadeExtrusion = Math.max(0.2, eavesZ - groundZ);
+      let facadeExtrusion = Math.max(0.2, eavesZ - baseZ);
       if (isFlatCap) {
-        capH = Math.min(0.25, Math.max(0.05, (ridgeZ - groundZ) * 0.2));
+        capH = Math.min(0.25, Math.max(0.05, (ridgeZ - baseZ) * 0.2));
         facadeTopZ = ridgeZ - capH;
-        facadeExtrusion = Math.max(0.2, facadeTopZ - groundZ);
+        facadeExtrusion = Math.max(0.2, facadeTopZ - baseZ);
       }
 
       totalFootprintM2 += fpArea;
@@ -1713,7 +2718,7 @@ export function build3dEnvelope(
           ...commonMeta,
           objekt_uuid: makeUuid(),
           part_type: 'facade',
-          base_z_m: roundDecimals(groundZ, 3),
+          base_z_m: roundDecimals(baseZ, 3),
           top_z_m: roundDecimals(facadeTopZ, 3),
           extrusion_m: roundDecimals(facadeExtrusion, 3),
           render_color_hex: fStyle.facadeColorHex,
@@ -1755,8 +2760,15 @@ export function build3dEnvelope(
           },
         });
 
-        if (includeGables && fStyle.roofType === 'sadeltak') {
-          const gableWalls = buildGableEndWalls3d(finalPoly, eavesZ, ridgeZ);
+        if (
+          includeGables &&
+          (fStyle.roofType === 'sadeltak' ||
+            (finalPoly.length > 1 && fStyle.roofType === 'pulpettak'))
+        ) {
+          const gableWalls =
+            finalPoly.length > 1 && fStyle.roofType === 'pulpettak'
+              ? buildCourtyardPulpettakWalls3d(finalPoly, eavesZ, ridgeZ)
+              : buildGableEndWalls3d(finalPoly, eavesZ, ridgeZ);
           if (gableWalls.length > 0) {
             features.push({
               fid: null,
@@ -1778,7 +2790,7 @@ export function build3dEnvelope(
     }
 
     // Korsmark accessory buildings (capped at DEFAULT_KORSMARK_HEIGHT_M unless explicit h-provision)
-    for (const ke of korsEntries) {
+    for (const ke of matchingKorsEntries) {
       let kInter = intersectPolygons(ke.geom, anvPolys);
       if (prickUnion.length > 0) {
         kInter = differencePolygons(kInter, prickUnion);
@@ -1787,10 +2799,14 @@ export function build3dEnvelope(
         const kArea = polygonArea2D(kp);
         if (kArea <= 1e-3) continue;
         const groundZ = resolveGroundZ(kp, heightPoints, defaultGroundZ);
+        const kBaseZ = vRange.min ?? groundZ;
 
         let kHeight = DEFAULT_KORSMARK_HEIGHT_M;
         let kBasis = 'default';
         for (const he of hEntries) {
+          if (!verticalBoundsOverlap(aprops, he.props) || !verticalBoundsOverlap(ke.props, he.props)) {
+            continue;
+          }
           if (he.totalArea <= 1.2 * ke.totalArea) {
             const interArea = multiPolygonArea2D(intersectPolygons(he.geom, [kp]));
             if (interArea > 0.5 * kArea) {
@@ -1802,7 +2818,7 @@ export function build3dEnvelope(
                 if (basis === 'vaningar') {
                   kHeight = Math.max(1.0, val) * defaultFloorHeightM;
                 } else if (isAbs) {
-                  kHeight = Math.max(0.5, val - groundZ);
+                  kHeight = Math.max(0.5, val - kBaseZ);
                 } else {
                   kHeight = Math.max(0.5, val);
                 }
@@ -1810,6 +2826,9 @@ export function build3dEnvelope(
               break;
             }
           }
+        }
+        if (vRange.max !== null && kBaseZ + kHeight > vRange.max) {
+          kHeight = Math.max(0.2, vRange.max - kBaseZ);
         }
 
         totalFootprintM2 += kArea;
@@ -1822,8 +2841,8 @@ export function build3dEnvelope(
             source_anvandning_uuid: anvUuid,
             primar_beteckning: primarBet,
             part_type: 'korsmark_accessory',
-            base_z_m: roundDecimals(groundZ, 3),
-            top_z_m: roundDecimals(groundZ + kHeight, 3),
+            base_z_m: roundDecimals(kBaseZ, 3),
+            top_z_m: roundDecimals(kBaseZ + kHeight, 3),
             extrusion_m: roundDecimals(kHeight, 3),
             ground_z_rh2000: roundDecimals(groundZ, 3),
             max_height_m: roundDecimals(kHeight, 3),

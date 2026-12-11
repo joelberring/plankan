@@ -9,7 +9,6 @@ function registerArimoFonts(): void {
     [bytes.regular, '400', 'normal'],
     [bytes.bold, '700', 'normal'],
     [bytes.italic, '400', 'italic'],
-    [bytes.boldItalic, '700', 'italic'],
   ];
   for (const [raw, weight, style] of specs) {
     const copy = new Uint8Array(raw.byteLength);

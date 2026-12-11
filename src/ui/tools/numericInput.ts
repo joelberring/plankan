@@ -21,13 +21,14 @@ export function createNumericInputBar(
 
   const lenLbl = document.createElement('label');
   lenLbl.className = 'pv-num-lbl';
-  lenLbl.textContent = 'Längd (m):';
+  lenLbl.textContent = 'Längd:';
   lenLbl.htmlFor = 'pv-cad-len';
 
   const lenInput = document.createElement('input');
   lenInput.id = 'pv-cad-len';
   lenInput.type = 'text';
   lenInput.className = 'pv-num-input';
+  lenInput.style.width = '64px';
   lenInput.placeholder = '23,47';
   lenInput.setAttribute('data-testid', 'cad-length-input');
 
@@ -40,6 +41,7 @@ export function createNumericInputBar(
   angInput.id = 'pv-cad-ang';
   angInput.type = 'text';
   angInput.className = 'pv-num-input pv-num-input-sm';
+  angInput.style.width = '48px';
   angInput.placeholder = '0';
   angInput.setAttribute('data-testid', 'cad-angle-input');
 
@@ -61,14 +63,15 @@ export function createNumericInputBar(
 
   const cmdLbl = document.createElement('label');
   cmdLbl.className = 'pv-num-lbl';
-  cmdLbl.textContent = 'Koord / @dx;dy:';
+  cmdLbl.textContent = 'Koord:';
   cmdLbl.htmlFor = 'pv-cad-cmd';
 
   const cmdInput = document.createElement('input');
   cmdInput.id = 'pv-cad-cmd';
   cmdInput.type = 'text';
   cmdInput.className = 'pv-num-input pv-num-input-wide';
-  cmdInput.placeholder = 'N 6582400 E 142400 eller @10,5;0';
+  cmdInput.style.width = '156px';
+  cmdInput.placeholder = 'N 6582400 E 142400 / @dx;dy';
   cmdInput.setAttribute('data-testid', 'cad-command-input');
 
   const applyBtn = document.createElement('button');

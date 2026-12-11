@@ -1,7 +1,7 @@
-import { createElement, HelpCircle, X } from 'lucide';
+import { createElement, HelpCircle, Timer, X } from 'lucide';
 import { I18N_SV } from '../i18n-sv';
 
-export type HelpStepId = 1 | 2 | 3 | 4 | 5;
+export type HelpStepId = 1 | 2 | 3 | 4 | 5 | 6;
 
 interface StepHelpEntry {
   readonly title: string;
@@ -13,26 +13,36 @@ const STEP_HELP: Record<HelpStepId, StepHelpEntry> = {
   1: {
     title: 'Steg 1 — Underlag och projekt',
     summary:
-      'Börja med att öppna ett befintligt planprojekt (.gpkg) eller importera en grundkarta från CAD (.dwg / .dxf) eller GeoPackage (.gpkg).',
+      'Öppna ett befintligt planprojekt (.gpkg), skapa en ny plan, eller läs in grundkarta och extra CAD-underlag (t.ex. från A/L) i .dwg / .dxf / .gpkg.',
     bullets: [
       'Planprojekt och grundkarta hålls alltid strikt åtskilda — grundkartans lager sparas aldrig i planens .gpkg.',
+      'Med «Lägg till CAD-underlag (A/L)» kan du lägga in arkitekt- eller parkritningar utöver grundkartan och hämta enskilda linjer/ytor i Steg 3 utan att de hamnar i NGP eller på plankartan.',
       'Vid DWG- eller DXF-import väljs koordinatsystem (t.ex. SWEREF 99 18 00 eller RT 90) och tolkning sker 100 % offline i bakgrunden.',
-      'Du kan spara omvandlad grundkarta som en separat grundkarta.gpkg för snabbare öppning nästa gång.',
     ],
   },
   2: {
-    title: 'Steg 2 — Rita plan',
+    title: 'Steg 2 — Teckenförklaring',
     summary:
-      'Skapa en ny detaljplan eller rita och redigera plangräns, användningsområden, egenskapsytor, bågar, linjer och punkter med exakt CAD-precision.',
+      'Välj planens användnings-, egenskaps- och administrativa bestämmelser ur Boverkets katalog sorterad på kategorier och bygg planens teckenförklaring.',
     bullets: [
-      'Planområdet delas upp utan luckor eller överlapp via gemensamma topologiska kanter.',
-      'Använd OSNAP-panelen (F3), OTRACK-spårpunkter (F11 / T), M2P (Shift+M), Orto (F8) och Polär spårning (F10) för AutoCAD-/Illustrator-precision.',
-      'Mät sträckor och slutna areor med Mätverktyget (M), runda/fasa hörn med Avrunda/Avfasa, slå ihop grannytor och transformera objekt (även Alt-dra kopia).',
-      'Koppla aktiva planbestämmelser från Boverkets Planbestämmelsekatalog (Release 7) och redigera planegenskaper till höger.',
+      'Bläddra eller sök bland 671 aktiva bestämmelser under Användning, Egenskapsbestämmelser (t.ex. Utformning, Skydd mot störningar, Höjd) och Administrativa.',
+      'Bestämmelser med värden (t.ex. nockhöjd h₁) fylls i direkt innan de läggs till i planens teckenförklaring till höger.',
+      'Klicka sedan på «Rita på kartan →» för att rita områden direkt utifrån symbolerna i teckenförklaringen.',
     ],
   },
   3: {
-    title: 'Steg 3 — Granska',
+    title: 'Steg 3 — Rita plan',
+    summary:
+      'Rita eller hämta gränser från CAD, välj sedan en bestämmelse i teckenförklaringen till höger och klicka på de ytor där den ska gälla.',
+    bullets: [
+      'Välj först bestämmelse (t.ex. B, GATA, Prickmark, Korsmark eller h₁) och klicka på ytorna — flera egenskapsbestämmelser kan läggas på samma yta; klicka igen för att ta bort eller stansa ur.',
+      'Växla enkelt i toppbandet mellan «Klicka på ytor», «Rita ny yta» och «Rektangel» — eller använd «Hämta från CAD» för att föra över linjer/ytor direkt från synliga CAD-lager.',
+      'Använd Pipett (I) för att hämta bestämmelser direkt från ett ritat objekt, Objektfokus-ikonen i teckenförklaringen för att markera och zooma till alla objekt med vald bestämmelse, och Höjdskikt för 3D-fastigheter i RH 2000.',
+      'Dra beteckningar (B, GATA, h₁) direkt på kartan eller med verktyget «Flytta text»; använd OSNAP (F3), OTRACK (F11 / T), Orto (F8) och Polär spårning (F10) för CAD-precision.',
+    ],
+  },
+  4: {
+    title: 'Steg 4 — Granska',
     summary:
       'Kontrollera planens PBL- och NGP v4.1-krav innan export: täckning utan luckor/överlapp, 1-till-1-tabell, genomförandetid och metadata.',
     bullets: [
@@ -40,8 +50,8 @@ const STEP_HELP: Record<HelpStepId, StepHelpEntry> = {
       'Alla fel (röd ikon) bör vara 0 innan slutlig leverans i NGP v4.1.',
     ],
   },
-  4: {
-    title: 'Steg 4 — Blad (Plankarta, Illustrationsplan, Volymstudie & Solstudie)',
+  5: {
+    title: 'Steg 5 — Blad (Plankarta, Illustrationsplan, Volymstudie & Solstudie)',
     summary:
       'Förhandsgranska, stilsätt och exportera ritningsblad i skala 1:200–1:5000 samt kompletterande underlag.',
     bullets: [
@@ -51,8 +61,8 @@ const STEP_HELP: Record<HelpStepId, StepHelpEntry> = {
       'Solstudie: välj datum, klockslag (svensk tid) och befintliga byggnadshöjder eller rivning och exportera vektor-PDF.',
     ],
   },
-  5: {
-    title: 'Steg 5 — Leverera',
+  6: {
+    title: 'Steg 6 — Leverera',
     summary:
       'Samlad leveransvy för färdig detaljplan: kontrollera beredskap, spara GeoPackage-filer, ritningsblad, NGP v4.1 GeoJSON eller komplett leveranspaket (.zip).',
     bullets: [
@@ -65,6 +75,7 @@ const STEP_HELP: Record<HelpStepId, StepHelpEntry> = {
 
 const KEYBOARD_SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
   ['Q', 'Markera / välj objekt (Alt+dra kopierar)'],
+  ['I', 'Pipett — hämta användning och bestämmelser från ett ritat objekt'],
   ['W', 'Rita användningsgräns'],
   ['E', 'Rita egenskapslinje'],
   ['M', 'Mät sträcka, bäring och area (utan att ändra planen)'],
@@ -83,7 +94,22 @@ const KEYBOARD_SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
   ['Esc', 'Avbryt aktivt ritverktyg eller rensa spårpunkter'],
   ['Z / Ctrl+Z', 'Ångra senaste ändring'],
   ['Shift+Z / Ctrl+Y', 'Gör om ångrad ändring'],
+  ['Hjul', 'Zooma kring markören'],
+  ['Nyp (styrplatta)', 'Zooma kring markören'],
+  ['Två fingrar (styrplatta)', 'Panorera (efter första sidledsrörelsen)'],
+  ['Mittenknapp / Space+dra', 'Panorera'],
 ];
+
+function isMacPlatform(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const plat = navigator.platform ?? '';
+  const ua = navigator.userAgent ?? '';
+  return /mac/i.test(plat) || /macintosh|mac os x/i.test(ua);
+}
+
+function formatShortcutCombo(combo: string, isMac: boolean): string {
+  return isMac ? combo.replace(/\bCtrl\+/g, '⌘') : combo;
+}
 
 function makeIcon(iconNode: Parameters<typeof createElement>[0]): SVGElement {
   const el = createElement(iconNode);
@@ -97,6 +123,7 @@ export function renderHelpModal(
   activeStep: HelpStepId,
   onClose: () => void,
   onOpenAbout: () => void,
+  onStartTaraChallenge?: () => void,
 ): HTMLElement {
   const backdrop = document.createElement('div');
   backdrop.className = 'pv-modal-backdrop';
@@ -139,7 +166,7 @@ export function renderHelpModal(
   stepBox.className = 'pv-help-section';
 
   const stepHeading = document.createElement('h3');
-  stepHeading.className = 'pv-help-heading';
+  stepHeading.className = 'pv-panel-subheading';
   stepHeading.textContent = stepInfo.title;
 
   const stepSummary = document.createElement('p');
@@ -158,9 +185,10 @@ export function renderHelpModal(
   const keysSection = document.createElement('section');
   keysSection.className = 'pv-help-section';
   const keysHeading = document.createElement('h3');
-  keysHeading.className = 'pv-help-heading';
+  keysHeading.className = 'pv-panel-subheading';
   keysHeading.textContent = 'Snabbtangenter';
 
+  const isMac = isMacPlatform();
   const keysTable = document.createElement('table');
   keysTable.className = 'pv-table pv-help-keys-table';
   const tbody = document.createElement('tbody');
@@ -169,7 +197,7 @@ export function renderHelpModal(
     const tdKey = document.createElement('td');
     const kbd = document.createElement('kbd');
     kbd.className = 'pv-kbd';
-    kbd.textContent = keyCombo;
+    kbd.textContent = formatShortcutCombo(keyCombo, isMac);
     tdKey.appendChild(kbd);
     const tdDesc = document.createElement('td');
     tdDesc.textContent = desc;
@@ -180,10 +208,30 @@ export function renderHelpModal(
   keysSection.append(keysHeading, keysTable);
 
   const attrNote = document.createElement('p');
-  attrNote.className = 'pv-muted';
+  attrNote.className = 'pv-muted pv-help-attrib';
   attrNote.textContent = `${I18N_SV.aboutModal.catalogAttribution} · 100 % offline i webbläsaren.`;
 
-  body.append(stepBox, keysSection, attrNote);
+  if (onStartTaraChallenge) {
+    const taraBox = document.createElement('section');
+    taraBox.className = 'pv-help-section pv-help-tara-box';
+    const taraHeading = document.createElement('h3');
+    taraHeading.className = 'pv-panel-subheading';
+    taraHeading.textContent = 'Öva på tid — Taras utmaning';
+    const taraDesc = document.createElement('p');
+    taraDesc.className = 'pv-help-summary';
+    taraDesc.textContent =
+      'Rita en komplett övningsplankarta (Kv. Soluret) i 6 steg på tid — lär dig flödet och försök slå Taras rekord!';
+    const taraBtn = document.createElement('button');
+    taraBtn.type = 'button';
+    taraBtn.className = 'pv-btn pv-btn-primary';
+    taraBtn.setAttribute('data-testid', 'help-tara-challenge-btn');
+    taraBtn.append(makeIcon(Timer), document.createTextNode('Starta Taras utmaning'));
+    taraBtn.addEventListener('click', onStartTaraChallenge);
+    taraBox.append(taraHeading, taraDesc, taraBtn);
+    body.append(stepBox, keysSection, taraBox, attrNote);
+  } else {
+    body.append(stepBox, keysSection, attrNote);
+  }
 
   const footer = document.createElement('div');
   footer.className = 'pv-modal-footer';
@@ -197,6 +245,7 @@ export function renderHelpModal(
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className = 'pv-btn pv-btn-primary';
+  closeBtn.setAttribute('data-testid', 'help-modal-close');
   closeBtn.textContent = I18N_SV.aboutModal.close;
   closeBtn.addEventListener('click', onClose);
 

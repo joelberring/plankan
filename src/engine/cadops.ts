@@ -13,6 +13,7 @@ import polygonClipping, {
   type Ring as PcRing,
 } from 'polygon-clipping';
 import { bufferPolygon2D, polygonArea2D } from './envelope3d';
+import { formatera } from './tal';
 import {
   dist2D,
   ensureCCWRing,
@@ -31,7 +32,7 @@ import {
   type FaceLayerName,
   type PlanarSegment,
 } from './topology';
-import type { Coord2D, FeatureProperties } from './types';
+import type { Coord2D, EngineFeature, EngineGeometry, FeatureProperties } from './types';
 
 export const DEFAULT_CAD_ARC_SAGITTA_M = 0.005;
 
@@ -313,6 +314,248 @@ export function parallelOffsetPolyline(
   return out;
 }
 
+export type OffsetSideOrDirection = Coord2D | 'left' | 'right' | 'outward' | 'inward';
+
+function sanitizeOffsetVertices(
+  rawVertices: readonly Coord2D[],
+  minSegLenM = 1e-9,
+): Coord2D[] {
+  const clean: Coord2D[] = [];
+  for (const pt of rawVertices) {
+    if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+    const prev = clean[clean.length - 1];
+    if (!prev || dist2D(prev[0], prev[1], pt[0], pt[1]) > minSegLenM) {
+      clean.push([pt[0], pt[1]]);
+    }
+  }
+  return clean;
+}
+
+function polylineTotalLength(pts: readonly Coord2D[]): number {
+  let total = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    total += dist2D(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+  }
+  return total;
+}
+
+function polylinesMatchWithinTol(
+  a: readonly Coord2D[],
+  b: readonly Coord2D[],
+  tol: number,
+): boolean {
+  if (a.length !== b.length) return false;
+  let forward = true;
+  for (let i = 0; i < a.length; i++) {
+    if (dist2D(a[i][0], a[i][1], b[i][0], b[i][1]) > tol) {
+      forward = false;
+      break;
+    }
+  }
+  if (forward) return true;
+  for (let i = 0; i < a.length; i++) {
+    const j = b.length - 1 - i;
+    if (dist2D(a[i][0], a[i][1], b[j][0], b[j][1]) > tol) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Joins selected open segments/polylines into maximal connected open chains or closed rings,
+ * reversing segments automatically and welding corners within `tolerance` (meters).
+ */
+export function stitchPolylinesForOffset(
+  polylines: readonly (readonly Coord2D[])[],
+  tolerance = 1e-4,
+): Coord2D[][] {
+  const tol = Number.isFinite(tolerance) && tolerance >= 0 ? tolerance : 1e-4;
+  const dedupTol = Math.min(tol, 1e-7);
+
+  const uniquePolys: Coord2D[][] = [];
+  for (const raw of polylines) {
+    const clean = sanitizeOffsetVertices(raw, 1e-9);
+    if (clean.length < 2 || polylineTotalLength(clean) <= 1e-9) continue;
+    if (uniquePolys.some((existing) => polylinesMatchWithinTol(existing, clean, dedupTol))) {
+      continue;
+    }
+    uniquePolys.push(clean);
+  }
+
+  const closedRings: Coord2D[][] = [];
+  const openPool: Coord2D[][] = [];
+  for (const poly of uniquePolys) {
+    const first = poly[0];
+    const last = poly[poly.length - 1];
+    if (poly.length >= 4 && dist2D(first[0], first[1], last[0], last[1]) <= tol) {
+      const closed = poly.map(([x, y]): Coord2D => [x, y]);
+      closed[closed.length - 1] = [first[0], first[1]];
+      closedRings.push(closed);
+    } else {
+      openPool.push(poly);
+    }
+  }
+
+  const chains: Coord2D[][] = [...closedRings];
+  while (openPool.length > 0) {
+    const chain = openPool.shift()!.map(([x, y]): Coord2D => [x, y]);
+
+    while (openPool.length > 0) {
+      const head = chain[0];
+      const tail = chain[chain.length - 1];
+      if (chain.length >= 4 && dist2D(head[0], head[1], tail[0], tail[1]) <= tol) {
+        break;
+      }
+
+      let bestIdx = -1;
+      let bestDist = tol;
+      let bestEnd: 'tail' | 'head' = 'tail';
+      let bestReverse = false;
+
+      for (let i = 0; i < openPool.length; i++) {
+        const cand = openPool[i];
+        const cStart = cand[0];
+        const cEnd = cand[cand.length - 1];
+
+        const dTailStart = dist2D(tail[0], tail[1], cStart[0], cStart[1]);
+        if (dTailStart <= bestDist) {
+          bestDist = dTailStart;
+          bestIdx = i;
+          bestEnd = 'tail';
+          bestReverse = false;
+        }
+        const dTailEnd = dist2D(tail[0], tail[1], cEnd[0], cEnd[1]);
+        if (dTailEnd <= bestDist) {
+          bestDist = dTailEnd;
+          bestIdx = i;
+          bestEnd = 'tail';
+          bestReverse = true;
+        }
+        const dHeadEnd = dist2D(head[0], head[1], cEnd[0], cEnd[1]);
+        if (dHeadEnd <= bestDist) {
+          bestDist = dHeadEnd;
+          bestIdx = i;
+          bestEnd = 'head';
+          bestReverse = false;
+        }
+        const dHeadStart = dist2D(head[0], head[1], cStart[0], cStart[1]);
+        if (dHeadStart <= bestDist) {
+          bestDist = dHeadStart;
+          bestIdx = i;
+          bestEnd = 'head';
+          bestReverse = true;
+        }
+      }
+
+      if (bestIdx < 0) break;
+      const picked = openPool.splice(bestIdx, 1)[0].map(([x, y]): Coord2D => [x, y]);
+      if (bestReverse) picked.reverse();
+
+      if (bestEnd === 'tail') {
+        chain.push(...picked.slice(1));
+      } else {
+        chain.unshift(...picked.slice(0, -1));
+      }
+    }
+
+    const cleanedChain = sanitizeOffsetVertices(chain, 1e-9);
+    if (
+      cleanedChain.length >= 4 &&
+      dist2D(
+        cleanedChain[0][0],
+        cleanedChain[0][1],
+        cleanedChain[cleanedChain.length - 1][0],
+        cleanedChain[cleanedChain.length - 1][1],
+      ) <= tol
+    ) {
+      cleanedChain[cleanedChain.length - 1] = [cleanedChain[0][0], cleanedChain[0][1]];
+      chains.push(cleanedChain);
+    } else if (cleanedChain.length >= 2 && polylineTotalLength(cleanedChain) > 1e-9) {
+      chains.push(cleanedChain);
+    }
+  }
+
+  return chains;
+}
+
+function isCoord2D(v: OffsetSideOrDirection): v is Coord2D {
+  return Array.isArray(v);
+}
+
+/**
+ * Computes mitered parallel offsets for each stitched open chain or closed ring,
+ * safely skipping degenerate segments and zero-area rings.
+ */
+export function offsetEdgeChains(
+  chains: readonly (readonly Coord2D[])[],
+  distanceM: number,
+  sidePtOrDir: OffsetSideOrDirection = 'outward',
+  miterLimit = 5.0,
+): Coord2D[][] {
+  if (!Number.isFinite(distanceM) || distanceM <= 0) {
+    throw new Error(`Offset distance must be > 0, got ${distanceM}`);
+  }
+  const safeMiter = Number.isFinite(miterLimit) && miterLimit >= 1 ? miterLimit : 5.0;
+  const results: Coord2D[][] = [];
+
+  for (const rawChain of chains) {
+    const clean = sanitizeOffsetVertices(rawChain, 1e-9);
+    if (clean.length < 2 || polylineTotalLength(clean) <= 1e-9) continue;
+
+    const isClosed =
+      clean.length >= 4 &&
+      dist2D(clean[0][0], clean[0][1], clean[clean.length - 1][0], clean[clean.length - 1][1]) <=
+        1e-6;
+
+    let inputPts = clean;
+    if (isClosed) {
+      inputPts = clean.map(([x, y]): Coord2D => [x, y]);
+      inputPts[inputPts.length - 1] = [inputPts[0][0], inputPts[0][1]];
+      const open = ensureOpenRing(inputPts);
+      if (open.length < 3 || Math.abs(signedRingArea(open)) <= 1e-9) continue;
+    } else if (
+      clean.length === 3 &&
+      dist2D(clean[0][0], clean[0][1], clean[2][0], clean[2][1]) <= 1e-9
+    ) {
+      continue;
+    }
+
+    let resolvedSide: Coord2D | 'left' | 'right';
+    if (isCoord2D(sidePtOrDir)) {
+      resolvedSide = sidePtOrDir;
+    } else if (sidePtOrDir === 'left' || sidePtOrDir === 'right') {
+      resolvedSide = sidePtOrDir;
+    } else if (isClosed) {
+      resolvedSide = sidePtOrDir === 'inward' ? 'left' : 'right';
+    } else {
+      const turnArea = signedRingArea([...inputPts, inputPts[0]]);
+      if (Math.abs(turnArea) > 1e-6) {
+        const inwardSide: 'left' | 'right' = turnArea > 0 ? 'left' : 'right';
+        resolvedSide =
+          sidePtOrDir === 'inward' ? inwardSide : inwardSide === 'left' ? 'right' : 'left';
+      } else {
+        resolvedSide = sidePtOrDir === 'inward' ? 'left' : 'right';
+      }
+    }
+
+    try {
+      const offsetPts = parallelOffsetPolyline(inputPts, distanceM, resolvedSide, safeMiter);
+      const minLen = isClosed ? 4 : 2;
+      if (
+        offsetPts.length >= minLen &&
+        offsetPts.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]))
+      ) {
+        results.push(offsetPts);
+      }
+    } catch {
+      // Skip collapsed or degenerate geometry safely
+    }
+  }
+
+  return results;
+}
+
 export function splitEdgeAtPoint(
   graph: PlanarGraph,
   edgeId: string,
@@ -548,9 +791,45 @@ function multiAreaM2(mp: PcMultiPolygon): number {
   return sum;
 }
 
+function parseVerticalBound(val: unknown): number | null {
+  if (val === null || val === undefined || typeof val === 'boolean') return null;
+  if (typeof val === 'string' && val.trim() === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Mirrors `validator.ts:hasNonOverlappingVerticalBounds`:
+ * returns `true` if the two features' vertical ranges (`vertikal_avgransning_min`/`max`)
+ * overlap (or if either lacks vertical bounds), and `false` when both define
+ * disjoint vertical intervals (`hiA <= loB || hiB <= loA`).
+ */
+export function verticalRangesOverlap(
+  propsA: FeatureProperties,
+  propsB: FeatureProperties,
+): boolean {
+  const minA = parseVerticalBound(propsA.vertikal_avgransning_min);
+  const maxA = parseVerticalBound(propsA.vertikal_avgransning_max);
+  const minB = parseVerticalBound(propsB.vertikal_avgransning_min);
+  const maxB = parseVerticalBound(propsB.vertikal_avgransning_max);
+
+  const hasA = minA !== null || maxA !== null;
+  const hasB = minB !== null || maxB !== null;
+  if (!hasA || !hasB) return true;
+
+  const loA = minA ?? -Infinity;
+  const hiA = maxA ?? Infinity;
+  const loB = minB ?? -Infinity;
+  const hiB = maxB ?? Infinity;
+
+  if (loA > hiA || loB > hiB) return true;
+  return !(hiA <= loB || hiB <= loA);
+}
+
 /**
  * Adapted from O-Tid `fill-over.ts`: subtracts the new area from existing faces
- * in `targetLayer` and inserts the new face cleanly.
+ * in `targetLayer` (skipping vertically disjoint `anvandningsomrade` layers)
+ * and inserts the new face cleanly.
  */
 export function fillOverArea(
   graph: PlanarGraph,
@@ -577,6 +856,9 @@ export function fillOverArea(
 
   for (const face of Array.from(graph.faces.values())) {
     if (face.layer !== targetLayer) continue;
+    if (targetLayer === 'anvandningsomrade' && !verticalRangesOverlap(face.properties, properties)) {
+      continue;
+    }
     const existingPoly = toPcPolygon(face.outer, face.holes);
     let overlap: PcMultiPolygon;
     try {
@@ -1840,4 +2122,910 @@ export function transformGraphTarget(
 
   const newFaceId = graph.addFace(face.layer, nextOuter, nextHoles, nextProps, role);
   return { ok: true, newTarget: { kind: 'face', id: newFaceId } };
+}
+
+// ---------------------------------------------------------------------------
+// Provision stamping ("Välj bestämmelse -> Klicka på ytor") & CAD Geometry Pick
+// ---------------------------------------------------------------------------
+
+function propStrClean(props: FeatureProperties, key: string): string {
+  const v = props[key];
+  return v === null || v === undefined ? '' : String(v).trim();
+}
+
+export function provisionPropertiesSignature(
+  layer: FaceLayerName,
+  props: FeatureProperties,
+): string {
+  const kat = propStrClean(props, 'katalog_uuid');
+  const bet =
+    layer === 'anvandningsomrade'
+      ? propStrClean(props, 'primar_beteckning') || propStrClean(props, 'kombinerad_beteckning')
+      : propStrClean(props, 'beteckning');
+  const form = propStrClean(props, 'formulering');
+  return `${layer}|${kat}|${bet}|${form}`;
+}
+
+export type CellStampAction = 'add' | 'replace' | 'combine' | 'uncombine' | 'remove' | 'punch_out';
+
+export interface CellInspectionResult {
+  readonly cellAreaM2: number;
+  readonly underlyingUse: {
+    readonly faceId: string;
+    readonly beteckning: string;
+    readonly anvandningsform: string | null;
+  } | null;
+  readonly existingEgenskaper: ReadonlyArray<{
+    readonly faceId: string;
+    readonly beteckning: string;
+    readonly formulering: string;
+    readonly symbolTyp: string;
+    readonly signature: string;
+    readonly isExactMatch: boolean;
+    readonly coversCell: boolean;
+  }>;
+  readonly predictedAction: CellStampAction;
+  readonly matchingFaceId: string | null;
+  readonly formMismatchWarning: string | null;
+}
+
+function faceAreaM2(outer: readonly Coord2D[], holes: readonly (readonly Coord2D[])[]): number {
+  const outerA = Math.abs(signedRingArea(ensureClosedRing(outer)));
+  const holesA = holes.reduce((acc, h) => acc + Math.abs(signedRingArea(ensureClosedRing(h))), 0);
+  return Math.max(0, outerA - holesA);
+}
+
+function overlapAreaM2(
+  outerA: readonly Coord2D[],
+  holesA: readonly (readonly Coord2D[])[],
+  outerB: readonly Coord2D[],
+  holesB: readonly (readonly Coord2D[])[],
+): number {
+  try {
+    const inter = polygonClipping.intersection(
+      toPcPolygon(outerA, holesA),
+      toPcPolygon(outerB, holesB),
+    );
+    return multiAreaM2(inter);
+  } catch {
+    return 0;
+  }
+}
+
+export function inspectCellProvisions(
+  graph: PlanarGraph,
+  cellOuter: readonly Coord2D[],
+  cellHoles: readonly (readonly Coord2D[])[],
+  targetLayer: FaceLayerName,
+  activeProps?: FeatureProperties,
+  opts?: { readonly combineUse?: boolean },
+): CellInspectionResult {
+  const cellArea = faceAreaM2(cellOuter, cellHoles);
+  let underlyingUse: CellInspectionResult['underlyingUse'] = null;
+  let bestUseOverlap = 0;
+  let coveringUseFaceId: string | null = null;
+  const existingEgenskaper: Array<{
+    readonly faceId: string;
+    readonly beteckning: string;
+    readonly formulering: string;
+    readonly symbolTyp: string;
+    readonly signature: string;
+    readonly isExactMatch: boolean;
+    readonly coversCell: boolean;
+  }> = [];
+
+  let exactUseFaceId: string | null = null;
+  const activeSig = activeProps ? provisionPropertiesSignature(targetLayer, activeProps) : '';
+  const reqFormLower = activeProps ? propStrClean(activeProps, 'anvandningsform').toLowerCase() : '';
+
+  for (const face of graph.faces.values()) {
+    if (face.layer !== 'anvandningsomrade' && face.layer !== 'egenskapsomrade') continue;
+    if (activeProps && !verticalRangesOverlap(face.properties, activeProps)) continue;
+    const interArea = overlapAreaM2(cellOuter, cellHoles, face.outer, face.holes);
+    if (interArea <= 0.01) continue;
+    const fArea = faceAreaM2(face.outer, face.holes);
+    const ratioCell = cellArea > 1e-6 ? interArea / cellArea : 0;
+    const ratioFace = fArea > 1e-6 ? interArea / fArea : 0;
+    const isExact = ratioCell >= 0.985 && ratioFace >= 0.985;
+    const coversCell = ratioCell >= 0.985;
+
+    if (face.layer === 'anvandningsomrade') {
+      const faceForm = propStrClean(face.properties, 'anvandningsform') || null;
+      const curBestMatchesForm = Boolean(
+        reqFormLower && underlyingUse?.anvandningsform?.toLowerCase() === reqFormLower,
+      );
+      const candMatchesForm = Boolean(
+        reqFormLower && faceForm?.toLowerCase() === reqFormLower,
+      );
+      if (
+        interArea > bestUseOverlap + 1e-3 ||
+        (Math.abs(interArea - bestUseOverlap) <= 1e-3 && candMatchesForm && !curBestMatchesForm)
+      ) {
+        bestUseOverlap = interArea;
+        underlyingUse = {
+          faceId: face.id,
+          beteckning:
+            propStrClean(face.properties, 'kombinerad_beteckning') ||
+            propStrClean(face.properties, 'primar_beteckning'),
+          anvandningsform: faceForm,
+        };
+      }
+      if (coversCell && coveringUseFaceId === null) {
+        coveringUseFaceId = face.id;
+      }
+      if (isExact && exactUseFaceId === null) {
+        exactUseFaceId = face.id;
+      }
+    } else if (face.layer === 'egenskapsomrade' && coversCell) {
+      existingEgenskaper.push({
+        faceId: face.id,
+        beteckning: propStrClean(face.properties, 'beteckning'),
+        formulering: propStrClean(face.properties, 'formulering'),
+        symbolTyp: propStrClean(face.properties, 'symbol_typ'),
+        signature: provisionPropertiesSignature('egenskapsomrade', face.properties),
+        isExactMatch: isExact,
+        coversCell,
+      });
+    }
+  }
+
+  let predictedAction: CellStampAction = 'add';
+  let matchingFaceId: string | null = null;
+  let formMismatchWarning: string | null = null;
+
+  if (targetLayer === 'anvandningsomrade') {
+    const baseUseId = exactUseFaceId ?? coveringUseFaceId;
+    if (opts?.combineUse && baseUseId && activeProps) {
+      const baseFace = graph.faces.get(baseUseId);
+      if (baseFace) {
+        const newForm = propStrClean(activeProps, 'anvandningsform');
+        const existForm = propStrClean(baseFace.properties, 'anvandningsform');
+        if (newForm && existForm && newForm.toLowerCase() !== existForm.toLowerCase()) {
+          formMismatchWarning = `Kan inte kombinera ${newForm} med ${existForm} på samma yta.`;
+        }
+        const primBet = propStrClean(baseFace.properties, 'primar_beteckning');
+        const primUuid = propStrClean(baseFace.properties, 'katalog_uuid');
+        const secBet = propStrClean(baseFace.properties, 'sekundar_anvandning');
+        const secUuid = propStrClean(baseFace.properties, 'sekundar_katalog_uuid');
+        const newBet =
+          propStrClean(activeProps, 'primar_beteckning') ||
+          propStrClean(activeProps, 'kombinerad_beteckning');
+        const newUuid = propStrClean(activeProps, 'katalog_uuid');
+
+        if (secBet && newBet === secBet && (!newUuid || !secUuid || newUuid === secUuid)) {
+          predictedAction = 'uncombine';
+          matchingFaceId = baseFace.id;
+        } else if (newBet === primBet && (!newUuid || !primUuid || newUuid === primUuid)) {
+          predictedAction = 'replace';
+          matchingFaceId = baseFace.id;
+        } else {
+          predictedAction = 'combine';
+          matchingFaceId = baseFace.id;
+        }
+      }
+    } else if (exactUseFaceId) {
+      predictedAction = 'replace';
+      matchingFaceId = exactUseFaceId;
+    } else {
+      predictedAction = 'add';
+    }
+  } else if (targetLayer === 'egenskapsomrade' && activeSig) {
+    const exactMatch = existingEgenskaper.find((e) => e.signature === activeSig && e.isExactMatch);
+    if (exactMatch) {
+      predictedAction = 'remove';
+      matchingFaceId = exactMatch.faceId;
+    } else {
+      const supersetMatch = existingEgenskaper.find(
+        (e) => e.signature === activeSig && e.coversCell && !e.isExactMatch,
+      );
+      if (supersetMatch) {
+        predictedAction = 'punch_out';
+        matchingFaceId = supersetMatch.faceId;
+      }
+    }
+
+    const reqForm = activeProps ? propStrClean(activeProps, 'anvandningsform') : '';
+    if (
+      reqForm &&
+      underlyingUse?.anvandningsform &&
+      reqForm.toLowerCase() !== underlyingUse.anvandningsform.toLowerCase()
+    ) {
+      formMismatchWarning = `Obs: gäller ${reqForm}, men ytan är ${underlyingUse.anvandningsform} (${underlyingUse.beteckning || 'användning'}).`;
+    }
+  }
+
+  return {
+    cellAreaM2: cellArea,
+    underlyingUse,
+    existingEgenskaper,
+    predictedAction,
+    matchingFaceId,
+    formMismatchWarning,
+  };
+}
+
+export interface ApplyProvisionCellResult {
+  readonly ok: boolean;
+  readonly action: CellStampAction;
+  readonly faceId: string | null;
+  readonly warning: string | null;
+}
+
+/**
+ * Stamps or toggles a plan provision onto an enclosed cell:
+ * - `anvandningsomrade`: updates an identical face in-place or splits/clips overlaps cleanly (zero overlap!).
+ * - `egenskapsomrade`: stacks alongside other provisions; toggles off if identical provision already covers
+ *   the exact cell; punches out a hole if identical provision covers a larger superset face.
+ */
+export function applyProvisionToCell(
+  graph: PlanarGraph,
+  targetLayer: FaceLayerName,
+  cellOuter: readonly Coord2D[],
+  cellHoles: readonly (readonly Coord2D[])[],
+  properties: FeatureProperties,
+  opts?: { readonly toggleIfSame?: boolean; readonly minPieceAreaM2?: number; readonly combineUse?: boolean },
+): ApplyProvisionCellResult {
+  const toggleIfSame = opts?.toggleIfSame ?? true;
+  const minPiece = opts?.minPieceAreaM2 ?? 0.01;
+  const combineUse = Boolean(opts?.combineUse);
+  const inspection = inspectCellProvisions(graph, cellOuter, cellHoles, targetLayer, properties, {
+    combineUse,
+  });
+
+  if (targetLayer === 'planomrade') {
+    const existingPlans = Array.from(graph.faces.values()).filter((f) => f.layer === 'planomrade');
+    const preserved = existingPlans.length > 0 ? { ...existingPlans[0].properties, ...properties } : { ...properties };
+    for (const old of existingPlans) {
+      graph.deleteFace(old.id);
+    }
+    const fid = graph.addFace('planomrade', cellOuter, cellHoles, preserved, 'planomradesgrans');
+    return { ok: true, action: existingPlans.length > 0 ? 'replace' : 'add', faceId: fid, warning: null };
+  }
+
+  if (targetLayer === 'anvandningsomrade') {
+    if (combineUse && inspection.formMismatchWarning) {
+      return {
+        ok: false,
+        action: 'combine',
+        faceId: null,
+        warning: inspection.formMismatchWarning,
+      };
+    }
+
+    if (
+      combineUse &&
+      (inspection.predictedAction === 'combine' || inspection.predictedAction === 'uncombine') &&
+      inspection.matchingFaceId
+    ) {
+      const baseFace = graph.faces.get(inspection.matchingFaceId);
+      if (baseFace) {
+        const primBet = propStrClean(baseFace.properties, 'primar_beteckning');
+        const newBet =
+          propStrClean(properties, 'primar_beteckning') ||
+          propStrClean(properties, 'kombinerad_beteckning');
+        const newUuid = propStrClean(properties, 'katalog_uuid');
+
+        const patchProps: FeatureProperties =
+          inspection.predictedAction === 'combine'
+            ? {
+                sekundar_anvandning: newBet || null,
+                sekundar_katalog_uuid: newUuid || null,
+                kombinerad_beteckning: primBet ? `${primBet}${newBet}` : newBet,
+              }
+            : {
+                sekundar_anvandning: null,
+                sekundar_katalog_uuid: null,
+                kombinerad_beteckning: primBet || null,
+              };
+
+        const baseArea = faceAreaM2(baseFace.outer, baseFace.holes);
+        const interArea = overlapAreaM2(cellOuter, cellHoles, baseFace.outer, baseFace.holes);
+        const isExact = baseArea > 1e-6 && interArea / baseArea >= 0.985;
+
+        if (isExact) {
+          graph.updateFaceProperties(baseFace.id, patchProps);
+          return {
+            ok: true,
+            action: inspection.predictedAction,
+            faceId: baseFace.id,
+            warning: null,
+          };
+        }
+
+        const subProps: FeatureProperties = {
+          ...baseFace.properties,
+          ...patchProps,
+          objekt_uuid: createUuid(),
+        };
+        const fo = fillOverArea(graph, 'anvandningsomrade', cellOuter, cellHoles, subProps, minPiece);
+        return {
+          ok: true,
+          action: inspection.predictedAction,
+          faceId: fo.createdFaceId,
+          warning: null,
+        };
+      }
+    }
+
+    if (inspection.predictedAction === 'replace' && inspection.matchingFaceId) {
+      const existingFace = graph.faces.get(inspection.matchingFaceId);
+      if (existingFace) {
+        const nextProps: FeatureProperties = {
+          ...properties,
+          sekundar_anvandning: properties['sekundar_anvandning'] ?? null,
+          sekundar_katalog_uuid: properties['sekundar_katalog_uuid'] ?? null,
+          objekt_uuid:
+            propStrClean(existingFace.properties, 'objekt_uuid') ||
+            propStrClean(properties, 'objekt_uuid') ||
+            createUuid(),
+        };
+        graph.updateFaceProperties(existingFace.id, nextProps);
+        return { ok: true, action: 'replace', faceId: existingFace.id, warning: null };
+      }
+    }
+    const fo = fillOverArea(graph, 'anvandningsomrade', cellOuter, cellHoles, properties, minPiece);
+    return { ok: true, action: 'add', faceId: fo.createdFaceId, warning: null };
+  }
+
+  if (targetLayer === 'egenskapsomrade') {
+    if (toggleIfSame && inspection.predictedAction === 'remove' && inspection.matchingFaceId) {
+      graph.deleteFace(inspection.matchingFaceId);
+      return { ok: true, action: 'remove', faceId: null, warning: null };
+    }
+
+    if (toggleIfSame && inspection.predictedAction === 'punch_out' && inspection.matchingFaceId) {
+      const sup = graph.faces.get(inspection.matchingFaceId);
+      if (sup) {
+        let diff: PcMultiPolygon;
+        try {
+          diff = polygonClipping.difference(
+            toPcPolygon(sup.outer, sup.holes),
+            toPcPolygon(cellOuter, cellHoles),
+          );
+        } catch {
+          return {
+            ok: false,
+            action: 'punch_out',
+            faceId: sup.id,
+            warning: 'Kunde inte stansa ut delområdet ur befintlig egenskapsyta.',
+          };
+        }
+        const oldProps = { ...sup.properties };
+        graph.deleteFace(sup.id);
+        let firstNewId: string | null = null;
+        const kept = diff.filter((p) => p.length > 0 && multiAreaM2([p]) >= minPiece);
+        kept.forEach((piece, idx) => {
+          const pOuter = piece[0].map(([x, y]): Coord2D => [x, y]);
+          const pHoles = piece.slice(1).map((h) => h.map(([x, y]): Coord2D => [x, y]));
+          const pieceProps = idx === 0 ? oldProps : { ...oldProps, objekt_uuid: createUuid() };
+          const nid = graph.addFace('egenskapsomrade', pOuter, pHoles, pieceProps, 'egenskapsgrans');
+          if (idx === 0) firstNewId = nid;
+        });
+        return { ok: true, action: 'punch_out', faceId: firstNewId, warning: null };
+      }
+    }
+
+    // Prevent double-stacking of the EXACT SAME egenskapsbestämmelse on partially overlapping faces
+    const activeSig = provisionPropertiesSignature('egenskapsomrade', properties);
+    if (activeSig) {
+      const cellPoly = toPcPolygon(cellOuter, cellHoles);
+      for (const face of Array.from(graph.faces.values())) {
+        if (face.layer !== 'egenskapsomrade') continue;
+        if (!verticalRangesOverlap(face.properties, properties)) continue;
+        if (provisionPropertiesSignature('egenskapsomrade', face.properties) !== activeSig) continue;
+        const existingPoly = toPcPolygon(face.outer, face.holes);
+        let overlap: PcMultiPolygon;
+        try {
+          overlap = polygonClipping.intersection(existingPoly, cellPoly);
+        } catch {
+          continue;
+        }
+        if (multiAreaM2(overlap) <= minPiece) continue;
+        let diff: PcMultiPolygon;
+        try {
+          diff = polygonClipping.difference(existingPoly, cellPoly);
+        } catch {
+          continue;
+        }
+        const oldProps = { ...face.properties };
+        graph.deleteFace(face.id);
+        const kept = diff.filter((p) => p.length > 0 && multiAreaM2([p]) >= minPiece);
+        kept.forEach((piece, idx) => {
+          const pOuter = piece[0].map(([x, y]): Coord2D => [x, y]);
+          const pHoles = piece.slice(1).map((h) => h.map(([x, y]): Coord2D => [x, y]));
+          const pieceProps = idx === 0 ? oldProps : { ...oldProps, objekt_uuid: createUuid() };
+          graph.addFace('egenskapsomrade', pOuter, pHoles, pieceProps, 'egenskapsgrans');
+        });
+      }
+    }
+
+    const fid = graph.addFace(
+      'egenskapsomrade',
+      cellOuter,
+      cellHoles,
+      properties,
+      'egenskapsgrans',
+    );
+    return {
+      ok: true,
+      action: 'add',
+      faceId: fid,
+      warning: inspection.formMismatchWarning,
+    };
+  }
+
+  const fid = graph.addFace(
+    targetLayer,
+    cellOuter,
+    cellHoles,
+    properties,
+    ROLE_FOR_FACE[targetLayer],
+  );
+  return { ok: true, action: 'add', faceId: fid, warning: null };
+}
+
+export interface OverlappingFaceSummary {
+  readonly id: string;
+  readonly layer: FaceLayerName;
+  readonly beteckning: string;
+  readonly formulering: string;
+  readonly symbolTyp: string;
+}
+
+function summarizeFaceForStack(face: {
+  readonly id: string;
+  readonly layer: FaceLayerName;
+  readonly properties: FeatureProperties;
+}): OverlappingFaceSummary {
+  const bet =
+    face.layer === 'anvandningsomrade'
+      ? propStrClean(face.properties, 'kombinerad_beteckning') ||
+        propStrClean(face.properties, 'primar_beteckning')
+      : propStrClean(face.properties, 'beteckning');
+  return {
+    id: face.id,
+    layer: face.layer,
+    beteckning: bet,
+    formulering: propStrClean(face.properties, 'formulering'),
+    symbolTyp: propStrClean(face.properties, 'symbol_typ'),
+  };
+}
+
+/**
+ * Finds a guaranteed interior point of a face (safe for concave polygons and rings with holes).
+ */
+export function findInteriorPointInFace(
+  outer: readonly Coord2D[],
+  holes: readonly (readonly Coord2D[])[],
+): Coord2D | null {
+  const ring = ensureClosedRing(outer);
+  if (ring.length < 4) return null;
+
+  // 1. Fast check: vertex centroid
+  const n = ring.length - 1;
+  let sx = 0;
+  let sy = 0;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < n; i++) {
+    sx += ring[i][0];
+    sy += ring[i][1];
+    if (ring[i][1] < minY) minY = ring[i][1];
+    if (ring[i][1] > maxY) maxY = ring[i][1];
+  }
+  const c: Coord2D = [sx / n, sy / n];
+  if (pointInFace2D(c[0], c[1], ring, holes)) return c;
+
+  // 2. Horizontal scanlines across outer + hole rings -> pick widest interior span midpoint
+  const allRings: ReadonlyArray<readonly Coord2D[]> = [ring, ...holes.map(ensureClosedRing)];
+  const ySamples: number[] = [];
+  for (const frac of [0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875, 0.05, 0.95]) {
+    ySamples.push(minY + (maxY - minY) * frac);
+  }
+  let bestPt: Coord2D | null = null;
+  let bestSpan = -1;
+
+  for (const y of ySamples) {
+    const xs: number[] = [];
+    for (const r of allRings) {
+      for (let i = 0; i < r.length - 1; i++) {
+        const [x1, y1] = r[i];
+        const [x2, y2] = r[i + 1];
+        if ((y1 <= y && y2 > y) || (y2 <= y && y1 > y)) {
+          const t = (y - y1) / (y2 - y1);
+          xs.push(x1 + t * (x2 - x1));
+        }
+      }
+    }
+    if (xs.length < 2) continue;
+    xs.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      const span = xs[i + 1] - xs[i];
+      if (span <= bestSpan || span <= 1e-6) continue;
+      const mx = 0.5 * (xs[i] + xs[i + 1]);
+      if (pointInFace2D(mx, y, ring, holes)) {
+        bestSpan = span;
+        bestPt = [mx, y];
+      }
+    }
+  }
+  return bestPt;
+}
+
+export function getOverlappingFacesAtPoint(
+  graph: PlanarGraph,
+  pt: Coord2D,
+): readonly OverlappingFaceSummary[] {
+  const rank: Readonly<Record<FaceLayerName, number>> = {
+    egenskapsomrade: 0,
+    anvandningsomrade: 1,
+    planomrade: 2,
+    illustration_yta: 3,
+  };
+  const out: OverlappingFaceSummary[] = [];
+  for (const face of graph.faces.values()) {
+    if (!pointInFace2D(pt[0], pt[1], face.outer, face.holes)) continue;
+    out.push(summarizeFaceForStack(face));
+  }
+  return out.sort((a, b) => rank[a.layer] - rank[b.layer]);
+}
+
+/**
+ * Returns all `anvandningsomrade` and `egenskapsomrade` faces genuinely overlapping `faceId`
+ * (safe for rings with holes and concave polygons — never leaks adjacent neighbors via corner vertices).
+ */
+export function getOverlappingFacesForFace(
+  graph: PlanarGraph,
+  faceId: string,
+  minOverlapAreaM2 = 0.01,
+): readonly OverlappingFaceSummary[] {
+  const target = graph.faces.get(faceId);
+  if (!target) return [];
+  const rank: Readonly<Record<FaceLayerName, number>> = {
+    egenskapsomrade: 0,
+    anvandningsomrade: 1,
+    planomrade: 2,
+    illustration_yta: 3,
+  };
+  const out: OverlappingFaceSummary[] = [];
+  for (const face of graph.faces.values()) {
+    if (face.layer !== 'anvandningsomrade' && face.layer !== 'egenskapsomrade') continue;
+    if (face.id === target.id) {
+      out.push(summarizeFaceForStack(face));
+      continue;
+    }
+    const interArea = overlapAreaM2(target.outer, target.holes, face.outer, face.holes);
+    if (interArea > minOverlapAreaM2) {
+      out.push(summarizeFaceForStack(face));
+    }
+  }
+  return out.sort((a, b) => rank[a.layer] - rank[b.layer]);
+}
+
+export interface CadPickHit {
+  readonly kind: 'polygon' | 'polyline';
+  readonly coords: Coord2D[];
+  readonly holes: readonly Coord2D[][];
+  readonly dxfLayer: string;
+  readonly distanceM: number;
+  readonly lengthM: number;
+  readonly areaM2: number | null;
+}
+
+function polylineLengthM(pts: readonly Coord2D[]): number {
+  let sum = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    sum += dist2D(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+  }
+  return sum;
+}
+
+function extractCadFeatureRingsAndLines(
+  geom: EngineGeometry,
+): Array<{ readonly coords: Coord2D[]; readonly holes: Coord2D[][]; readonly isPolygon: boolean }> {
+  const out: Array<{ readonly coords: Coord2D[]; readonly holes: Coord2D[][]; readonly isPolygon: boolean }> = [];
+  const walk = (g: EngineGeometry): void => {
+    switch (g.type) {
+      case 'LineString':
+        if (g.coordinates.length >= 2) {
+          const pts = g.coordinates.map(([x, y]): Coord2D => [x, y]);
+          const closed =
+            pts.length >= 4 &&
+            dist2D(pts[0][0], pts[0][1], pts[pts.length - 1][0], pts[pts.length - 1][1]) <=
+              GEOM_TOL_M * 5;
+          out.push({ coords: pts, holes: [], isPolygon: closed });
+        }
+        break;
+      case 'MultiLineString':
+        for (const line of g.coordinates) {
+          if (line.length < 2) continue;
+          const pts = line.map(([x, y]): Coord2D => [x, y]);
+          const closed =
+            pts.length >= 4 &&
+            dist2D(pts[0][0], pts[0][1], pts[pts.length - 1][0], pts[pts.length - 1][1]) <=
+              GEOM_TOL_M * 5;
+          out.push({ coords: pts, holes: [], isPolygon: closed });
+        }
+        break;
+      case 'Polygon':
+        if (g.coordinates[0] && g.coordinates[0].length >= 4) {
+          const holes = g.coordinates
+            .slice(1)
+            .filter((r) => r.length >= 4)
+            .map((r) => ensureClosedRing(r.map(([x, y]): Coord2D => [x, y])));
+          out.push({
+            coords: g.coordinates[0].map(([x, y]): Coord2D => [x, y]),
+            holes,
+            isPolygon: true,
+          });
+        }
+        break;
+      case 'MultiPolygon':
+      case 'MultiPolygonZ':
+        for (const poly of g.coordinates) {
+          if (poly[0] && poly[0].length >= 4) {
+            const holes = poly
+              .slice(1)
+              .filter((r) => r.length >= 4)
+              .map((r) => ensureClosedRing(r.map(([x, y]): Coord2D => [x, y])));
+            out.push({
+              coords: poly[0].map(([x, y]): Coord2D => [x, y]),
+              holes,
+              isPolygon: true,
+            });
+          }
+        }
+        break;
+      case 'GeometryCollection':
+        for (const sub of g.geometries) walk(sub);
+        break;
+      default:
+        break;
+    }
+  };
+  walk(geom);
+  return out;
+}
+
+/**
+ * Picks the closest visible CAD/grundkarta polyline or polygon to `cursorPt`.
+ * Prioritizes edges within `pickTolM` (breaking near-ties in favor of smaller/more specific objects),
+ * falling back to the smallest enclosing closed polygon.
+ */
+export function findNearestCadFeature(
+  features: readonly EngineFeature[],
+  cursorPt: Coord2D,
+  pickTolM: number,
+): CadPickHit | null {
+  let bestEdge: CadPickHit | null = null;
+  let bestContaining: CadPickHit | null = null;
+  const TIE_EPS_M = 0.02;
+
+  for (let fi = 0; fi < features.length; fi++) {
+    const feat = features[fi];
+    if (!feat.geometry) continue;
+    const dxfLayer =
+      propStrClean(feat.properties, 'dxf_layer') ||
+      propStrClean(feat.properties, 'fastighet') ||
+      propStrClean(feat.properties, 'gatunamn') ||
+      'Grundkarta';
+    const pieces = extractCadFeatureRingsAndLines(feat.geometry);
+    for (const piece of pieces) {
+      const pts = piece.coords;
+      if (pts.length < 2) continue;
+      // Quick bbox rejection
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const [x, y] = pts[i];
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+      if (
+        cursorPt[0] < minX - pickTolM ||
+        cursorPt[0] > maxX + pickTolM ||
+        cursorPt[1] < minY - pickTolM ||
+        cursorPt[1] > maxY + pickTolM
+      ) {
+        continue;
+      }
+
+      let minD = Infinity;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const d = pointToSegmentDist(
+          cursorPt[0],
+          cursorPt[1],
+          pts[i][0],
+          pts[i][1],
+          pts[i + 1][0],
+          pts[i + 1][1],
+        ).dist;
+        if (d < minD) minD = d;
+      }
+
+      if (minD <= pickTolM) {
+        const closed = piece.isPolygon ? ensureClosedRing(pts) : pts;
+        const areaM2 = piece.isPolygon ? faceAreaM2(closed, piece.holes) : null;
+        const lenM = polylineLengthM(closed);
+        const isCloser = !bestEdge || minD < bestEdge.distanceM - TIE_EPS_M;
+        const isTieSmaller =
+          bestEdge !== null &&
+          Math.abs(minD - bestEdge.distanceM) <= TIE_EPS_M &&
+          ((areaM2 !== null && bestEdge.areaM2 !== null && areaM2 < bestEdge.areaM2) ||
+            (areaM2 === null && bestEdge.areaM2 !== null) ||
+            (areaM2 === null && bestEdge.areaM2 === null && lenM < bestEdge.lengthM));
+        if (isCloser || isTieSmaller) {
+          bestEdge = {
+            kind: piece.isPolygon && areaM2 !== null && areaM2 > 0.01 ? 'polygon' : 'polyline',
+            coords: closed,
+            holes: piece.holes,
+            dxfLayer,
+            distanceM: minD,
+            lengthM: lenM,
+            areaM2: areaM2 !== null && areaM2 > 0.01 ? areaM2 : null,
+          };
+        }
+      } else if (
+        piece.isPolygon &&
+        cursorPt[0] >= minX &&
+        cursorPt[0] <= maxX &&
+        cursorPt[1] >= minY &&
+        cursorPt[1] <= maxY
+      ) {
+        const closed = ensureClosedRing(pts);
+        if (pointInFace2D(cursorPt[0], cursorPt[1], closed, piece.holes)) {
+          const areaM2 = faceAreaM2(closed, piece.holes);
+          if (areaM2 > 0.01 && (!bestContaining || areaM2 < (bestContaining.areaM2 ?? Infinity))) {
+            bestContaining = {
+              kind: 'polygon',
+              coords: closed,
+              holes: piece.holes,
+              dxfLayer,
+              distanceM: minD,
+              lengthM: polylineLengthM(closed),
+              areaM2,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  return bestEdge ?? bestContaining;
+}
+
+export interface CadLayerExtractionResult {
+  readonly pieces: ReadonlyArray<{
+    readonly coords: Coord2D[];
+    readonly holes: Coord2D[][];
+    readonly isPolygon: boolean;
+  }>;
+  readonly totalFound: number;
+  readonly truncated: boolean;
+}
+
+export function extractPolylinesFromCadFeatures(
+  features: readonly EngineFeature[],
+  maxItems = 400,
+): CadLayerExtractionResult {
+  const out: Array<{ readonly coords: Coord2D[]; readonly holes: Coord2D[][]; readonly isPolygon: boolean }> = [];
+  let totalFound = 0;
+  for (const feat of features) {
+    if (!feat.geometry) continue;
+    const pieces = extractCadFeatureRingsAndLines(feat.geometry);
+    for (const p of pieces) {
+      if (p.coords.length < 2) continue;
+      totalFound += 1;
+      if (out.length < maxItems) {
+        out.push(p);
+      }
+    }
+  }
+  return { pieces: out, totalFound, truncated: totalFound > out.length };
+}
+
+export function extractPolylinesFromCadLayer(
+  features: readonly EngineFeature[],
+  dxfLayer: string,
+  maxItems = 400,
+): Array<{ readonly coords: Coord2D[]; readonly holes: Coord2D[][]; readonly isPolygon: boolean }> {
+  const target = dxfLayer.trim().toLowerCase();
+  const matching = features.filter(
+    (feat) => propStrClean(feat.properties, 'dxf_layer').toLowerCase() === target,
+  );
+  return [...extractPolylinesFromCadFeatures(matching, maxItems).pieces];
+}
+
+export interface PlanBoundaryFromUsesResult {
+  readonly ok: boolean;
+  readonly faceIds: readonly string[];
+  readonly totalAreaM2: number;
+  readonly message: string;
+}
+
+/**
+ * Computes the union of all `anvandningsomrade` faces in `graph` and creates/replaces
+ * `planomrade` around their outer boundary ring(s).
+ */
+export function buildPlanBoundaryFromUseAreas(
+  graph: PlanarGraph,
+  minAreaM2 = 0.01,
+): PlanBoundaryFromUsesResult {
+  const useFaces = Array.from(graph.faces.values()).filter(
+    (f) => f.layer === 'anvandningsomrade',
+  );
+  if (useFaces.length === 0) {
+    return {
+      ok: false,
+      faceIds: [],
+      totalAreaM2: 0,
+      message: 'Det finns inga användningsområden att skapa plangräns runt.',
+    };
+  }
+
+  const polys = useFaces.map((f) => toPcPolygon(f.outer, f.holes));
+  let merged: PcMultiPolygon;
+  try {
+    merged = polygonClipping.union(polys[0], ...polys.slice(1));
+  } catch {
+    return {
+      ok: false,
+      faceIds: [],
+      totalAreaM2: 0,
+      message: 'Kunde inte beräkna sammanslagen yttre plangräns.',
+    };
+  }
+
+  const validPolys = merged.filter((p) => p.length > 0 && multiAreaM2([p]) >= minAreaM2);
+  if (validPolys.length === 0) {
+    return {
+      ok: false,
+      faceIds: [],
+      totalAreaM2: 0,
+      message: 'Användningsområdena har för liten sammanlagd area.',
+    };
+  }
+
+  const existingPlans = Array.from(graph.faces.values()).filter(
+    (f) => f.layer === 'planomrade',
+  );
+  const preservedProps: FeatureProperties =
+    existingPlans.length > 0 ? { ...existingPlans[0].properties } : {};
+  for (const old of existingPlans) {
+    graph.deleteFace(old.id);
+  }
+
+  const createdIds: string[] = [];
+  let totalAreaM2 = 0;
+  validPolys.forEach((poly, idx) => {
+    const outer = ensureClosedRing(poly[0].map(([x, y]): Coord2D => [x, y]));
+    const holes = poly
+      .slice(1)
+      .map((h) => ensureClosedRing(h.map(([x, y]): Coord2D => [x, y])))
+      .filter((h) => Math.abs(signedRingArea(h)) >= minAreaM2);
+    const props: FeatureProperties =
+      idx === 0
+        ? {
+            ...preservedProps,
+            objekt_uuid: propStrClean(preservedProps, 'objekt_uuid') || createUuid(),
+          }
+        : { ...preservedProps, objekt_uuid: createUuid() };
+    const fid = graph.addFace('planomrade', outer, holes, props, 'planomradesgrans');
+    createdIds.push(fid);
+    totalAreaM2 += multiAreaM2([poly]);
+  });
+
+  return {
+    ok: true,
+    faceIds: createdIds,
+    totalAreaM2,
+    message:
+      createdIds.length === 1
+        ? `Plangräns skapad runt ritade ytor (${formatera(totalAreaM2, 1)} m²).`
+        : `Plangräns skapad runt ${createdIds.length} delområden (${formatera(totalAreaM2, 1)} m²).`,
+  };
 }

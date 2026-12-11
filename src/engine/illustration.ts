@@ -1205,7 +1205,11 @@ export function generateIllustrationsplan(
   for (const ef of egFeats) {
     const sym = String(ef.properties.symbol_typ ?? '').toLowerCase();
     const form = String(ef.properties.formulering ?? '').toLowerCase();
-    if (sym === 'prickmark' || form.includes('får inte uppföras')) {
+    if (
+      sym === 'prickmark' ||
+      form.includes('får inte uppföras') ||
+      form.includes('inte förses med byggnad')
+    ) {
       prickPolys.push(...extractPolygons2D(ef.geometry));
     }
   }

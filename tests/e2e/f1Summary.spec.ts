@@ -10,8 +10,6 @@ const DIST_HTML_PATH = path.join(ROOT_DIR, 'dist', 'plankan.html');
 const DEMO_GPKG_PATH = path.join(ROOT_DIR, 'fixtures', 'demo', 'demo_kvarter.gpkg');
 const F1_SCREENSHOT_PATH = path.join(ROOT_DIR, 'review', 'F1', 'f1_demo_summary.png');
 
-test.use({ channel: 'msedge' });
-
 test('F1 offline Edge E2E: engine summary card shows 671 provisions, Stockholm profile, valid status, 1-to-1 sync, and all 7 BFS sections', async ({
   context,
   page,
@@ -38,7 +36,7 @@ test('F1 offline Edge E2E: engine summary card shows 671 provisions, Stockholm p
 
   const [fileChooser] = await Promise.all([
     page.waitForEvent('filechooser'),
-    page.getByTestId('open-gpkg-btn').click(),
+    page.getByTestId('start-open-gpkg-btn').click(),
   ]);
   await fileChooser.setFiles(DEMO_GPKG_PATH);
 

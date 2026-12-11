@@ -19,8 +19,6 @@ interface WindowSolHooks extends Window {
   }) => Promise<Uint8Array>;
 }
 
-test.use({ channel: 'msedge' });
-
 test('F6S offline Edge E2E: Solstudie tab -> solstudie_B2.pdf & solstudie_A3.pdf (4x4 before/after) -> 150 dpi rasterization & text bounds check', async ({
   context,
   page,
@@ -50,7 +48,7 @@ test('F6S offline Edge E2E: Solstudie tab -> solstudie_B2.pdf & solstudie_A3.pdf
 
   // 1. Load demo_kvarter.gpkg + grundkarta.gpkg
   const fcPlan = page.waitForEvent('filechooser');
-  await page.locator('[data-testid="open-gpkg-btn"]').click();
+  await page.locator('[data-testid="start-open-gpkg-btn"]').click();
   await (await fcPlan).setFiles(DEMO_PLAN_GPKG);
   await expect(page.locator('[data-testid="plan-layers-table"]')).toBeVisible();
 
@@ -59,8 +57,8 @@ test('F6S offline Edge E2E: Solstudie tab -> solstudie_B2.pdf & solstudie_A3.pdf
   await (await fcGk).setFiles(DEMO_GK_GPKG);
   await expect(page.locator('[data-testid="grundkarta-layers-table"]')).toBeVisible();
 
-  // 2. Navigate to Step 4 -> Solstudie tab
-  await page.locator('[data-step="4"]').click();
+  // 2. Navigate to Step 5 (Blad) -> Solstudie tab
+  await page.locator('[data-step="5"]').click();
   await page.locator('[data-testid="step4-tab-solstudie"]').click();
 
   const solCanvas = page.locator('[data-testid="solstudie-preview-canvas"]');

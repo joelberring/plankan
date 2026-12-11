@@ -464,6 +464,7 @@ function renderSoftwareCanvasFallback(
 
   interface DrawQuad {
     pts: Array<readonly [number, number]>;
+    holes?: Array<Array<readonly [number, number]>>;
     depth: number;
     fill: string;
     alpha: number;
@@ -480,42 +481,59 @@ function renderSoftwareCanvasFallback(
     const baseZ = Number(f.properties.base_z_m ?? groundZ);
     const ext = Number(f.properties.extrusion_m ?? 0.0);
     for (const poly of extractPoly3(f.geometry)) {
-      const ring = stripClosing(poly[0] ?? []);
-      if (ring.length < 3) continue;
+      const rings = poly.map((r) => stripClosing(r)).filter((r) => r.length >= 3);
+      const ring = rings[0];
+      if (!ring) continue;
       if (ext > 0.0) {
         const topZ = baseZ + ext;
         const projTop = ring.map(([e, n]) => project(e, n, topZ));
+        const projHoles = rings.slice(1).map((hr) =>
+          hr.map(([e, n]): readonly [number, number] => {
+            const p = project(e, n, topZ);
+            return [p[0], p[1]];
+          }),
+        );
         quads.push({
           pts: projTop.map(([px, py]) => [px, py]),
+          holes: projHoles.length > 0 ? projHoles : undefined,
           depth: projTop.reduce((s, p) => s + p[2], 0) / projTop.length,
           fill: col,
           alpha,
           stroke: edgeCol,
         });
-        for (let i = 0; i < ring.length; i++) {
-          const a = ring[i];
-          const b = ring[(i + 1) % ring.length];
-          const p0 = project(a[0], a[1], baseZ);
-          const p1 = project(b[0], b[1], baseZ);
-          const p2 = project(b[0], b[1], topZ);
-          const p3 = project(a[0], a[1], topZ);
-          quads.push({
-            pts: [
-              [p0[0], p0[1]],
-              [p1[0], p1[1]],
-              [p2[0], p2[1]],
-              [p3[0], p3[1]],
-            ],
-            depth: 0.25 * (p0[2] + p1[2] + p2[2] + p3[2]),
-            fill: col,
-            alpha,
-            stroke: edgeCol,
-          });
+        for (const wallRing of rings) {
+          for (let i = 0; i < wallRing.length; i++) {
+            const a = wallRing[i];
+            const b = wallRing[(i + 1) % wallRing.length];
+            const p0 = project(a[0], a[1], baseZ);
+            const p1 = project(b[0], b[1], baseZ);
+            const p2 = project(b[0], b[1], topZ);
+            const p3 = project(a[0], a[1], topZ);
+            quads.push({
+              pts: [
+                [p0[0], p0[1]],
+                [p1[0], p1[1]],
+                [p2[0], p2[1]],
+                [p3[0], p3[1]],
+              ],
+              depth: 0.25 * (p0[2] + p1[2] + p2[2] + p3[2]),
+              fill: col,
+              alpha,
+              stroke: edgeCol,
+            });
+          }
         }
       } else {
         const proj = ring.map(([e, n, z]) => project(e, n, z));
+        const projHoles = rings.slice(1).map((hr) =>
+          hr.map(([e, n, z]): readonly [number, number] => {
+            const p = project(e, n, z);
+            return [p[0], p[1]];
+          }),
+        );
         quads.push({
           pts: proj.map(([px, py]) => [px, py]),
+          holes: projHoles.length > 0 ? projHoles : undefined,
           depth: proj.reduce((s, p) => s + p[2], 0) / proj.length,
           fill: col,
           alpha,
@@ -536,7 +554,15 @@ function renderSoftwareCanvasFallback(
     ctx.moveTo(q.pts[0][0], q.pts[0][1]);
     for (let i = 1; i < q.pts.length; i++) ctx.lineTo(q.pts[i][0], q.pts[i][1]);
     ctx.closePath();
-    ctx.fill();
+    if (q.holes) {
+      for (const hr of q.holes) {
+        if (hr.length < 3) continue;
+        ctx.moveTo(hr[0][0], hr[0][1]);
+        for (let i = 1; i < hr.length; i++) ctx.lineTo(hr[i][0], hr[i][1]);
+        ctx.closePath();
+      }
+    }
+    ctx.fill(q.holes ? 'evenodd' : 'nonzero');
     if (style.edges[0]) ctx.stroke();
     ctx.restore();
   }
@@ -708,6 +734,8 @@ export function mountVolumeScene(
   sun.position.set(-bounds.spanM * 0.9, bounds.spanM * 1.35, -bounds.spanM * 0.75);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.02;
   const sCam = sun.shadow.camera;
   const sBound = bounds.spanM * 1.1;
   sCam.left = -sBound;
@@ -955,6 +983,8 @@ export function renderVolumeSnapshot(
       const sun = new DirectionalLight(0xfffaf0, 1.05);
       sun.position.set(-bounds.spanM * 0.9, bounds.spanM * 1.35, -bounds.spanM * 0.75);
       sun.castShadow = true;
+      sun.shadow.bias = -0.0005;
+      sun.shadow.normalBias = 0.02;
       scene.add(sun);
 
       buildSceneContents(

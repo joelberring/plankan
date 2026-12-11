@@ -207,22 +207,29 @@ function lineLength(line: readonly PcPair[]): number {
   return len;
 }
 
+function finitePair(x: number, y: number): [number | null, number | null] {
+  return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : [null, null];
+}
+
 function safeXY(geom: EngineGeometry | null): [number | null, number | null] {
   if (!geom) return [null, null];
   if (geom.type === 'Point') {
-    return geom.coordinates.length >= 2 ? [geom.coordinates[0], geom.coordinates[1]] : [null, null];
+    return geom.coordinates.length >= 2
+      ? finitePair(geom.coordinates[0], geom.coordinates[1])
+      : [null, null];
   }
   const lines = extractLines(geom);
   if (lines.length > 0 && lines[0].length > 0) {
     const mid = lines[0][Math.floor(lines[0].length / 2)];
-    return [mid[0], mid[1]];
+    return finitePair(mid[0], mid[1]);
   }
   const mp = toPcPolygons(geom);
   if (mp.length > 0) {
-    return pcCentroid(mp[0]);
+    const [cx, cy] = pcCentroid(mp[0]);
+    return finitePair(cx, cy);
   }
   const pts = extractPoints(geom);
-  if (pts.length > 0) return [pts[0][0], pts[0][1]];
+  if (pts.length > 0) return finitePair(pts[0][0], pts[0][1]);
   return [null, null];
 }
 
@@ -660,7 +667,30 @@ function pcUnionList(mps: readonly PcMultiPolygon[]): PcMultiPolygon {
   const valid = mps.filter((m) => m.length > 0);
   if (valid.length === 0) return [];
   if (valid.length === 1) return valid[0];
-  return polygonClipping.union(valid[0], ...valid.slice(1));
+  try {
+    return polygonClipping.union(valid[0], ...valid.slice(1));
+  } catch {
+    return valid.flat();
+  }
+}
+
+function safePcDifference(a: PcMultiPolygon, b: PcMultiPolygon): PcMultiPolygon {
+  if (a.length === 0) return [];
+  if (b.length === 0) return a;
+  try {
+    return polygonClipping.difference(a, b);
+  } catch {
+    return [];
+  }
+}
+
+function safePcIntersection(a: PcMultiPolygon, b: PcMultiPolygon): PcMultiPolygon {
+  if (a.length === 0 || b.length === 0) return [];
+  try {
+    return polygonClipping.intersection(a, b);
+  } catch {
+    return [];
+  }
 }
 
 function sigKey(sig: ProvisionSignature): string {
@@ -742,7 +772,11 @@ export function validateDetaljplan(
         'META_MISSING_PLANOMRADE',
         "Planområde saknar obligatoriskt 'plan_uuid'.",
         'planomrade',
-        { x: px, y: py },
+        {
+          x: px,
+          y: py,
+          hint: 'Ge planområdet ett giltigt plan_uuid under Underlag eller Teckenförklaring.',
+        },
       );
     }
 
@@ -758,10 +792,16 @@ export function validateDetaljplan(
           objekt_uuid: planUuid,
           x: px,
           y: py,
-          hint: "Ange 4-siffrig kommunkod enligt SCB (t.ex. '0180').",
+          hint: "Ange 4-siffrig kommunkod enligt SCB (t.ex. '0180') direkt nedan eller i Teckenförklaring.",
         },
       );
     }
+    const reqHints: Record<'kommunnamn' | 'plannamn' | 'diarienummer' | 'huvudmannaskap', string> = {
+      kommunnamn: 'Ange kommunens namn direkt nedan eller under Teckenförklaring → Planuppgifter.',
+      plannamn: 'Ange planens namn direkt nedan eller under Teckenförklaring → Planuppgifter.',
+      diarienummer: 'Ange kommunens diarienummer direkt nedan eller under Teckenförklaring → Planuppgifter.',
+      huvudmannaskap: 'Välj Kommunalt eller Enskilt huvudmannaskap direkt nedan eller under Teckenförklaring.',
+    };
     for (const reqField of ['kommunnamn', 'plannamn', 'diarienummer', 'huvudmannaskap'] as const) {
       if (normStr(props[reqField]) === null) {
         add(
@@ -769,7 +809,7 @@ export function validateDetaljplan(
           'META_REQUIRED_FIELD',
           `Obligatoriskt metadatafält '${reqField}' saknas i planområde.`,
           'planomrade',
-          { objekt_uuid: planUuid, x: px, y: py },
+          { objekt_uuid: planUuid, x: px, y: py, hint: reqHints[reqField] },
         );
       }
     }
@@ -793,7 +833,7 @@ export function validateDetaljplan(
           objekt_uuid: planUuid,
           x: px,
           y: py,
-          hint: "Sätt 'genomforandetid_ar' till ett heltal mellan 5 och 15.",
+          hint: 'Ange genomförandetid som ett heltal mellan 5 och 15 år direkt nedan eller i Teckenförklaring.',
         },
       );
     }
@@ -814,7 +854,10 @@ export function validateDetaljplan(
             'GEOM_INVALID',
             `Objekt i '${layerName}' saknar geometri.`,
             layerName,
-            { objekt_uuid: uuidVal },
+            {
+              objekt_uuid: uuidVal,
+              hint: 'Ta bort det tomma objektet i Rita plan eller rita om geometrin.',
+            },
           );
         }
         continue;
@@ -831,7 +874,7 @@ export function validateDetaljplan(
             objekt_uuid: uuidVal,
             x: gx,
             y: gy,
-            hint: 'Reparera självkorsande ringar eller dubblettkoordinater.',
+            hint: 'Justera hörnpunkter i Rita plan eller kör «Auto-laga topologi» för att rensa självkorsande ringar och dubblettpunkter.',
           },
         );
       }
@@ -855,7 +898,7 @@ export function validateDetaljplan(
 
         const polys = toPcPolygons(geom);
         if (polys.length > 0) {
-          const diff = polygonClipping.difference(polys, planUnion);
+          const diff = safePcDifference(polys, planUnion);
           const diffArea = multiPolygonArea(diff);
           if (diffArea > 1e-6) {
             for (const dp of diff) {
@@ -899,7 +942,7 @@ export function validateDetaljplan(
               objekt_uuid: objUuid,
               x: ox,
               y: oy,
-              hint: "Klipp eller flytta geometrin så att den ryms inom 'planomrade'.",
+              hint: 'Kör «Auto-laga topologi» för att klippa mot plangränsen, eller flytta geometrin i Rita plan.',
             },
           );
         }
@@ -941,13 +984,13 @@ export function validateDetaljplan(
           {
             x: gx,
             y: gy,
-            hint: 'Täck hela planområdet med användningsområden utan luckor.',
+            hint: 'Öppna Rita plan och rita eller fyll yta med användningsbestämmelse (t.ex. B eller GATA) inom plangränsen.',
           },
         );
       }
     } else {
       const anvUnion = pcUnionList(anvPolysList);
-      const diff = polygonClipping.difference(planUnion, anvUnion);
+      const diff = safePcDifference(planUnion, anvUnion);
       const gapPolys = diff.filter((p) => polygonArea(p) > 1e-6);
       if (gapPolys.length > 0) {
         for (const gp of gapPolys) {
@@ -961,7 +1004,7 @@ export function validateDetaljplan(
             {
               x: gx,
               y: gy,
-              hint: 'Justera användningsgränserna så att ytorna möts exakt utan glapp.',
+              hint: 'Kör «Auto-laga topologi» eller justera användningsgränserna i Rita plan så att ytorna möts exakt utan glapp.',
             },
           );
         }
@@ -974,7 +1017,11 @@ export function validateDetaljplan(
             'TOPOLOGY_GAP',
             `Summa glapp mellan användningsområden överstiger 1e-6 m² (${totalDiffArea.toFixed(6)} m²).`,
             'anvandningsomrade',
-            { x: gx, y: gy },
+            {
+              x: gx,
+              y: gy,
+              hint: 'Kör «Auto-laga topologi» eller justera användningsgränserna i Rita plan så att glappet försvinner.',
+            },
           );
         }
       }
@@ -991,7 +1038,7 @@ export function validateDetaljplan(
       if (j <= i) continue;
       const recJ = anvRecords[j];
       if (recJ.mp.length === 0) continue;
-      const inter = polygonClipping.intersection(recI.mp, recJ.mp);
+      const inter = safePcIntersection(recI.mp, recJ.mp);
       const overlapArea = multiPolygonArea(inter);
       if (overlapArea > 1e-6 && !hasNonOverlappingVerticalBounds(recI.props, recJ.props)) {
         let largest = inter[0];
@@ -1015,7 +1062,7 @@ export function validateDetaljplan(
             objekt_uuid: uuidI,
             x: ox,
             y: oy,
-            hint: "Klipp överlappande ytor eller ange åtskilda 'vertikal_avgransning_min'/'max'.",
+            hint: 'Kör «Auto-laga topologi» för att klippa överlapp i 2D, eller ange åtskilda höjdskikt (Min Z / Max Z) i Rita plan.',
           },
         );
       }
@@ -1078,10 +1125,10 @@ export function validateDetaljplan(
     }
 
     const coveredAnv = new Set<number>();
-    if (bbox && mp.length > 0) {
+      if (bbox && mp.length > 0) {
       for (const cand of anvTree.search(bbox)) {
         const anvRec = anvRecords[cand.idx];
-        const inter = polygonClipping.intersection(mp, anvRec.mp);
+        const inter = safePcIntersection(mp, anvRec.mp);
         if (multiPolygonArea(inter) > 1e-4) {
           coveredAnv.add(cand.idx);
         }
@@ -1253,7 +1300,7 @@ export function validateDetaljplan(
               objekt_uuid: objUuid,
               x: gx,
               y: gy,
-              hint: 'Ersätt alla [...] och # med verkliga värden eller indexsiffror via resolveProvision().',
+              hint: 'Öppna bestämmelsen i Teckenförklaring eller Rita plan och ersätt alla [...] och # med verkliga värden eller indexsiffror.',
             },
           );
         }
@@ -1268,7 +1315,12 @@ export function validateDetaljplan(
           'PBL_FORM_MISMATCH',
           `Bestämmelsens användningsform '${propForm}' i '${layerName}' strider mot katalogens '${catForm}'.`,
           layerName,
-          { objekt_uuid: objUuid, x: gx, y: gy },
+          {
+            objekt_uuid: objUuid,
+            x: gx,
+            y: gy,
+            hint: 'Välj motsvarande bestämmelse på nytt från Boverkets katalog i Teckenförklaring så användningsformen stämmer.',
+          },
         );
       }
 
@@ -1283,7 +1335,7 @@ export function validateDetaljplan(
           const anvRec = anvRecords[cand.idx];
           const anvForm = normStr(anvRec.props.anvandningsform);
           if (!anvForm) continue;
-          const inter = polygonClipping.intersection(egMp, anvRec.mp);
+          const inter = safePcIntersection(egMp, anvRec.mp);
           const interArea = multiPolygonArea(inter);
           if (interArea > 1e-4 && anvForm.toLowerCase() !== targetForm.toLowerCase()) {
             let largest = inter[0];
@@ -1483,7 +1535,7 @@ export function validateDetaljplan(
       'planbestammelser',
       {
         objekt_uuid: kUuid || null,
-        hint: 'Kör syncPlanbestammelserTable() för att synkronisera kartlager och bestämmelselista.',
+        hint: 'Kör «Auto-laga topologi» eller uppdatera i Rita plan för att synkronisera bestämmelselistan (1-till-1).',
       },
     );
   }
@@ -1495,7 +1547,7 @@ export function validateDetaljplan(
       'planbestammelser',
       {
         objekt_uuid: kUuid || null,
-        hint: 'Kör syncPlanbestammelserTable() eller ta bort överflödig rad.',
+        hint: 'Kör «Auto-laga topologi» eller ta bort oanvänd bestämmelse i Teckenförklaring för att synkronisera bestämmelselistan (1-till-1).',
       },
     );
   }

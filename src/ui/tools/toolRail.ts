@@ -9,6 +9,7 @@ import {
   createElement,
   GitFork,
   Hexagon,
+  Import,
   Layers,
   MapPin,
   MinusCircle,
@@ -18,6 +19,7 @@ import {
   MoveHorizontal,
   PaintBucket,
   PenTool,
+  Pipette,
   PlusCircle,
   Radius,
   RectangleHorizontal,
@@ -29,8 +31,10 @@ import {
   Square,
   Trash2,
   TriangleRight,
+  Type,
 } from 'lucide';
 import { CAD_TOOL_LABELS_SV, type CadTool } from './drawController';
+import { setElementTooltip } from '../tooltip';
 
 export interface RailToolItem {
   readonly id: CadTool;
@@ -48,6 +52,13 @@ export const CAD_RAIL_TOOLS: readonly RailToolItem[] = [
     keyHint: 'Q',
     help: 'Markera yta, linje, hörn eller punkt (Ctrl+klick redigerar punkt)',
     iconNode: MousePointer2,
+  },
+  {
+    id: 'pipette',
+    label: CAD_TOOL_LABELS_SV.pipette,
+    keyHint: 'I',
+    help: 'Hämta användning och bestämmelser från ett ritat objekt',
+    iconNode: Pipette,
   },
   {
     id: 'planomradesgrans',
@@ -93,6 +104,12 @@ export const CAD_RAIL_TOOLS: readonly RailToolItem[] = [
     label: CAD_TOOL_LABELS_SV.arc_3pt,
     help: 'Rita 3-punktsbåge eller cirkel (pilhöjd <= 0,005 m med bevarad bågmetadata)',
     iconNode: Spline,
+  },
+  {
+    id: 'pick_cad',
+    label: CAD_TOOL_LABELS_SV.pick_cad,
+    help: 'Hämta linje eller yta direkt från grundkarta / CAD-underlag (t.ex. från A) till plankartan',
+    iconNode: Import,
   },
   {
     id: 'magic_fill',
@@ -183,6 +200,12 @@ export const CAD_RAIL_TOOLS: readonly RailToolItem[] = [
     iconNode: Move3d,
   },
   {
+    id: 'move_label',
+    label: CAD_TOOL_LABELS_SV.move_label,
+    help: 'Dra textetiketter (t.ex. B, GATA, h₁) till ny position — dubbelklicka för att återställa',
+    iconNode: Type,
+  },
+  {
     id: 'measure',
     label: CAD_TOOL_LABELS_SV.measure,
     keyHint: 'M',
@@ -216,7 +239,7 @@ export function renderToolRail(
     if (item.groupStart) {
       const divider = document.createElement('div');
       divider.className = 'pv-rail-divider';
-      divider.title = item.groupStart;
+      divider.setAttribute('aria-label', item.groupStart);
       list.appendChild(divider);
     }
 
@@ -226,11 +249,16 @@ export function renderToolRail(
     btn.setAttribute('aria-label', item.label);
     btn.setAttribute('aria-pressed', String(item.id === activeTool));
     btn.setAttribute('data-testid', `tool-${item.id}`);
-    btn.title = item.keyHint ? `${item.label} (${item.keyHint}) — ${item.help}` : `${item.label} — ${item.help}`;
+    setElementTooltip(btn, {
+      title: item.label,
+      kbd: item.keyHint,
+      desc: item.help,
+      side: 'right',
+    });
 
     const svg = createElement(item.iconNode);
-    svg.setAttribute('width', '17');
-    svg.setAttribute('height', '17');
+    svg.setAttribute('width', '16');
+    svg.setAttribute('height', '16');
     svg.setAttribute('aria-hidden', 'true');
     btn.appendChild(svg);
 
