@@ -1,5 +1,5 @@
 /**
- * Optional session-only OpenAI-compatible AI classifier client for BFS 2020:8
+ * Optional session-only external AI classifier client for BFS 2020:8
  * planbeskrivning sections, with deterministic offline fallback.
  *
  * Security invariants:
@@ -125,8 +125,14 @@ export async function classifySectionsWithOptionalAi(
 ): Promise<readonly PlanSection[]> {
   if (sections.length === 0) return [];
 
-  if (!aiConfig || !aiConfig.enabled || !aiConfig.endpoint.trim()) {
+  if (!aiConfig || !aiConfig.enabled) {
     return classifySectionsOffline(sections, activeProvisions);
+  }
+
+  const endpoint = aiConfig.endpoint.trim();
+  const model = aiConfig.model?.trim() ?? '';
+  if (!endpoint || !model) {
+    throw new Error('Ange modellnamn och slutpunkt innan AI-körning.');
   }
 
   const fetchImpl = opts.fetchFn ?? globalThis.fetch;
@@ -134,7 +140,6 @@ export async function classifySectionsWithOptionalAi(
     return classifySectionsOffline(sections, activeProvisions);
   }
 
-  const endpoint = aiConfig.endpoint.trim();
   const apiKey = aiConfig.apiKey ?? '';
   const timeoutMs =
     typeof aiConfig.timeoutMs === 'number' && aiConfig.timeoutMs > 0
@@ -155,7 +160,7 @@ export async function classifySectionsWithOptionalAi(
   }
 
   const body = JSON.stringify({
-    model: aiConfig.model?.trim() || 'gpt-4o-mini',
+    model,
     temperature: 0,
     response_format: { type: 'json_object' },
     messages: [

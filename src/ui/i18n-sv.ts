@@ -442,9 +442,13 @@ export const I18N_SV = {
       runOfflineTaggingBtn: 'Kör offline-autotaggning',
       runAiTaggingBtn: 'Kör valfri AI-taggning',
       aiHeading: 'Valfri AI-assistans (endast aktiv session)',
-      aiEndpointLabel: 'API-slutpunkt (OpenAI-kompatibel URL)',
+      aiEndpointLabel: 'API-slutpunkt (extern AI-tjänst, URL)',
       aiModelLabel: 'Modellnamn',
       aiApiKeyLabel: 'API-nyckel (endast session)',
+      aiExternalWarning:
+        'Varning: När du kör AI-taggning skickas texten från planbeskrivningen externt till den angivna AI-tjänsten. Kontrollera att tjänsten är godkänd av din organisation innan du fortsätter.',
+      aiConsentLabel:
+        'Jag förstår att planbeskrivningens text skickas till angiven extern AI-tjänst.',
       aiSessionNotice:
         'Säkerhetsmeddelande: API-nyckeln lagras enbart i arbetsminnet under pågående session och sparas eller loggas aldrig till disk, utkast, manifest eller exporter.',
       sectionsHeading: 'Avsnitt & 1-till-1-motivkoppling',

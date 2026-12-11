@@ -163,6 +163,7 @@ export interface Step5Callbacks {
 }
 
 const FORBIDDEN_NGP_TOKEN_RE = /(?:^|[_-])(illustration|byggratt|gk_)/i;
+const AI_DISABLED = typeof __PLANKAN_DISABLE_AI__ !== 'undefined' && __PLANKAN_DISABLE_AI__;
 
 /**
  * Defense-in-depth invariant: guarantees that `detaljplan_ngp_v4.geojson` never contains
@@ -220,7 +221,7 @@ function makeShortcutBtn(
 
 // Session-only memory state: AI key is NEVER persisted to draftStore, localStorage, sessionStorage, or exports.
 let sessionAiEndpoint = '';
-let sessionAiModel = 'gpt-4o-mini';
+let sessionAiModel = '';
 let sessionAiApiKey = '';
 
 // In-memory UI persistence across step re-renders when host has not wired planbeskrivningState yet
@@ -1239,7 +1240,7 @@ export function renderStep5Leverera(
     } catch (err: unknown) {
       if (!disposed) {
         const raw = err instanceof Error ? err.message : String(err);
-        const safe = scrubApiKeyFromMessage(raw, sessionAiApiKey);
+        const safe = AI_DISABLED ? raw : scrubApiKeyFromMessage(raw, sessionAiApiKey);
         callbacks.onFeedback({ kind: 'err', message: `Exportfel: ${safe}` });
       }
     } finally {
@@ -2039,71 +2040,175 @@ export function renderStep5Leverera(
 
   pbActions.append(createDraftBtn, uploadLabel, offlineTagBtn);
 
-  // Optional session-only AI box (collapsible <details open> so inputs are immediately accessible)
-  const aiBox = document.createElement('details');
-  aiBox.className = 'pv-pb-ai-box';
-  aiBox.open = true;
-  const aiTitle = document.createElement('summary');
-  aiTitle.style.cursor = 'pointer';
-  aiTitle.style.fontWeight = '700';
-  aiTitle.textContent = pbSv.aiHeading;
-  const aiNotice = document.createElement('p');
-  aiNotice.style.margin = '6px 0 0';
-  aiNotice.textContent = pbSv.aiSessionNotice;
+  // Optional session-only AI box (omitted entirely when __PLANKAN_DISABLE_AI__ is true)
+  let aiBox: HTMLDetailsElement | null = null;
+  let syncAiTagBtnDisabled: () => void = () => {};
 
-  const aiFields = document.createElement('div');
-  aiFields.className = 'pv-controls-inline';
+  if (!AI_DISABLED) {
+    const box = document.createElement('details');
+    box.className = 'pv-pb-ai-box';
+    box.open = true;
+    const aiTitle = document.createElement('summary');
+    aiTitle.style.cursor = 'pointer';
+    aiTitle.style.fontWeight = '700';
+    aiTitle.textContent = pbSv.aiHeading;
 
-  const epLbl = document.createElement('label');
-  epLbl.className = 'pv-field';
-  epLbl.textContent = pbSv.aiEndpointLabel;
-  const epInput = document.createElement('input');
-  epInput.type = 'url';
-  epInput.className = 'pv-input';
-  epInput.placeholder = 'https://api.openai.com/v1/chat/completions';
-  epInput.value = sessionAiEndpoint;
-  epInput.setAttribute('data-testid', 'pb-ai-endpoint');
-  epInput.addEventListener('input', () => {
-    sessionAiEndpoint = epInput.value;
-  });
-  epLbl.appendChild(epInput);
+    const aiWarning = document.createElement('div');
+    aiWarning.className = 'pv-check-warn';
+    aiWarning.setAttribute('role', 'alert');
+    aiWarning.setAttribute('data-testid', 'ai-external-warning');
+    aiWarning.style.display = 'flex';
+    aiWarning.style.alignItems = 'flex-start';
+    aiWarning.style.gap = '8px';
+    aiWarning.style.marginTop = '6px';
+    aiWarning.style.padding = '8px 10px';
+    aiWarning.style.borderRadius = 'var(--radius-control)';
+    aiWarning.style.background = 'var(--status-err-bg)';
+    aiWarning.style.color = 'var(--status-err-fg)';
+    const warnIcon = makeIcon(TriangleAlert);
+    warnIcon.style.flexShrink = '0';
+    warnIcon.style.marginTop = '1px';
+    const warnText = document.createElement('span');
+    warnText.textContent = pbSv.aiExternalWarning;
+    aiWarning.append(warnIcon, warnText);
 
-  const modelLbl = document.createElement('label');
-  modelLbl.className = 'pv-field';
-  modelLbl.textContent = pbSv.aiModelLabel;
-  const modelInput = document.createElement('input');
-  modelInput.type = 'text';
-  modelInput.className = 'pv-input';
-  modelInput.value = sessionAiModel;
-  modelInput.setAttribute('data-testid', 'pb-ai-model');
-  modelInput.addEventListener('input', () => {
-    sessionAiModel = modelInput.value;
-  });
-  modelLbl.appendChild(modelInput);
+    const aiNotice = document.createElement('p');
+    aiNotice.style.margin = '4px 0 0';
+    aiNotice.textContent = pbSv.aiSessionNotice;
 
-  const keyLbl = document.createElement('label');
-  keyLbl.className = 'pv-field';
-  keyLbl.textContent = pbSv.aiApiKeyLabel;
-  const keyInput = document.createElement('input');
-  keyInput.type = 'password';
-  keyInput.autocomplete = 'off';
-  keyInput.setAttribute('spellcheck', 'false');
-  keyInput.className = 'pv-input';
-  keyInput.value = sessionAiApiKey;
-  keyInput.setAttribute('data-testid', 'pb-ai-key');
-  keyInput.addEventListener('input', () => {
-    sessionAiApiKey = keyInput.value;
-  });
-  keyLbl.appendChild(keyInput);
+    const aiFields = document.createElement('div');
+    aiFields.className = 'pv-controls-inline';
 
-  const aiTagBtn = document.createElement('button');
-  aiTagBtn.type = 'button';
-  aiTagBtn.className = 'pv-btn pv-btn-sm';
-  aiTagBtn.setAttribute('data-testid', 'pb-ai-tag-btn');
-  aiTagBtn.append(makeIcon(Sparkles), document.createTextNode(pbSv.runAiTaggingBtn));
+    const epLbl = document.createElement('label');
+    epLbl.className = 'pv-field';
+    epLbl.textContent = pbSv.aiEndpointLabel;
+    const epInput = document.createElement('input');
+    epInput.type = 'url';
+    epInput.className = 'pv-input';
+    epInput.placeholder = 'https://din-ai-tjanst.exempel/v1/chat/completions';
+    epInput.value = sessionAiEndpoint;
+    epInput.setAttribute('data-testid', 'pb-ai-endpoint');
+    epLbl.appendChild(epInput);
 
-  aiFields.append(epLbl, modelLbl, keyLbl, aiTagBtn);
-  aiBox.append(aiTitle, aiNotice, aiFields);
+    const modelLbl = document.createElement('label');
+    modelLbl.className = 'pv-field';
+    modelLbl.textContent = pbSv.aiModelLabel;
+    const modelInput = document.createElement('input');
+    modelInput.type = 'text';
+    modelInput.className = 'pv-input';
+    modelInput.placeholder = 't.ex. modellnamn';
+    modelInput.value = sessionAiModel;
+    modelInput.setAttribute('data-testid', 'pb-ai-model');
+    modelLbl.appendChild(modelInput);
+
+    const keyLbl = document.createElement('label');
+    keyLbl.className = 'pv-field';
+    keyLbl.textContent = pbSv.aiApiKeyLabel;
+    const keyInput = document.createElement('input');
+    keyInput.type = 'password';
+    keyInput.autocomplete = 'off';
+    keyInput.setAttribute('spellcheck', 'false');
+    keyInput.className = 'pv-input';
+    keyInput.value = sessionAiApiKey;
+    keyInput.setAttribute('data-testid', 'pb-ai-key');
+    keyInput.addEventListener('input', () => {
+      sessionAiApiKey = keyInput.value;
+    });
+    keyLbl.appendChild(keyInput);
+
+    const consentLabel = document.createElement('label');
+    consentLabel.className = 'pv-attachment-item';
+    const consentCheckbox = document.createElement('input');
+    consentCheckbox.type = 'checkbox';
+    consentCheckbox.checked = false;
+    consentCheckbox.setAttribute('data-testid', 'ai-external-consent-checkbox');
+    consentLabel.append(consentCheckbox, document.createTextNode(pbSv.aiConsentLabel));
+
+    const aiTagBtn = document.createElement('button');
+    aiTagBtn.type = 'button';
+    aiTagBtn.className = 'pv-btn pv-btn-sm';
+    aiTagBtn.setAttribute('data-testid', 'pb-ai-tag-btn');
+    aiTagBtn.append(makeIcon(Sparkles), document.createTextNode(pbSv.runAiTaggingBtn));
+
+    syncAiTagBtnDisabled = (): void => {
+      const hasSections = Boolean(currentPbState && currentPbState.sections.length > 0);
+      const hasConfig = Boolean(sessionAiEndpoint.trim() && sessionAiModel.trim());
+      aiTagBtn.disabled = !hasSections || !consentCheckbox.checked || !hasConfig;
+    };
+
+    epInput.addEventListener('input', () => {
+      sessionAiEndpoint = epInput.value;
+      syncAiTagBtnDisabled();
+    });
+    modelInput.addEventListener('input', () => {
+      sessionAiModel = modelInput.value;
+      syncAiTagBtnDisabled();
+    });
+    consentCheckbox.addEventListener('change', () => {
+      syncAiTagBtnDisabled();
+    });
+
+    aiTagBtn.addEventListener('click', async () => {
+      if (!currentPbState || currentPbState.sections.length === 0) return;
+      if (!consentCheckbox.checked) {
+        callbacks.onFeedback({
+          kind: 'err',
+          message:
+            'Bekräfta samtycke att skicka planbeskrivningen till vald extern AI-tjänst innan AI-körning.',
+        });
+        return;
+      }
+      if (!sessionAiEndpoint.trim() || !sessionAiModel.trim()) {
+        callbacks.onFeedback({
+          kind: 'err',
+          message: 'Ange modellnamn och slutpunkt innan AI-körning.',
+        });
+        return;
+      }
+      aiTagBtn.disabled = true;
+      try {
+        const aiConfig: AIClassifierConfig = {
+          enabled: true,
+          endpoint: sessionAiEndpoint.trim(),
+          model: sessionAiModel.trim(),
+          apiKey: sessionAiApiKey || undefined,
+        };
+        const classified = await classifySectionsWithOptionalAi(
+          currentPbState.sections,
+          activeProvisions,
+          aiConfig,
+        );
+        const draftPb: PlanbeskrivningUiState = {
+          ...currentPbState,
+          sections: classified,
+          readinessReport: null,
+        };
+        const nextPb: PlanbeskrivningUiState = {
+          ...draftPb,
+          readinessReport: computeReadiness(draftPb),
+        };
+        updatePbState(nextPb);
+        renderPbDynamic();
+        const usedAi = classified.some((s) => s.classificationSource === 'ai_llm');
+        callbacks.onFeedback({
+          kind: 'ok',
+          message: usedAi
+            ? `AI-klassificering klar för ${classified.length} avsnitt.`
+            : `Föll tillbaka på offline-autotaggning (${classified.length} avsnitt).`,
+        });
+      } catch (err: unknown) {
+        const raw = err instanceof Error ? err.message : String(err);
+        const safe = scrubApiKeyFromMessage(raw, sessionAiApiKey);
+        callbacks.onFeedback({ kind: 'err', message: `AI-taggning misslyckades: ${safe}` });
+      } finally {
+        if (!disposed) syncAiTagBtnDisabled();
+      }
+    });
+
+    aiFields.append(epLbl, modelLbl, keyLbl, aiTagBtn);
+    box.append(aiTitle, aiWarning, aiNotice, consentLabel, aiFields);
+    aiBox = box;
+  }
 
   // Dynamic body container inside pbPanel
   const pbReadinessHost = document.createElement('div');
@@ -2115,7 +2220,7 @@ export function renderStep5Leverera(
     pbDynamic.replaceChildren();
     const pb = currentPbState;
     offlineTagBtn.disabled = !pb || pb.sections.length === 0;
-    aiTagBtn.disabled = !pb || pb.sections.length === 0;
+    syncAiTagBtnDisabled();
 
     // Always recompute cross-validation readiness against current plankarta/metadata
     const readiness = pb ? computeReadiness(pb) : null;
@@ -2745,50 +2850,9 @@ export function renderStep5Leverera(
     });
   });
 
-  aiTagBtn.addEventListener('click', async () => {
-    if (!currentPbState || currentPbState.sections.length === 0) return;
-    aiTagBtn.disabled = true;
-    try {
-      const aiConfig: AIClassifierConfig = {
-        enabled: Boolean(sessionAiEndpoint.trim()),
-        endpoint: sessionAiEndpoint.trim(),
-        model: sessionAiModel.trim() || 'gpt-4o-mini',
-        apiKey: sessionAiApiKey || undefined,
-      };
-      const classified = await classifySectionsWithOptionalAi(
-        currentPbState.sections,
-        activeProvisions,
-        aiConfig,
-      );
-      const draftPb: PlanbeskrivningUiState = {
-        ...currentPbState,
-        sections: classified,
-        readinessReport: null,
-      };
-      const nextPb: PlanbeskrivningUiState = {
-        ...draftPb,
-        readinessReport: computeReadiness(draftPb),
-      };
-      updatePbState(nextPb);
-      renderPbDynamic();
-      const usedAi = classified.some((s) => s.classificationSource === 'ai_llm');
-      callbacks.onFeedback({
-        kind: 'ok',
-        message: usedAi
-          ? `AI-klassificering klar för ${classified.length} avsnitt.`
-          : `Föll tillbaka på offline-autotaggning (${classified.length} avsnitt).`,
-      });
-    } catch (err: unknown) {
-      const raw = err instanceof Error ? err.message : String(err);
-      const safe = scrubApiKeyFromMessage(raw, sessionAiApiKey);
-      callbacks.onFeedback({ kind: 'err', message: `AI-taggning misslyckades: ${safe}` });
-    } finally {
-      if (!disposed) aiTagBtn.disabled = false;
-    }
-  });
-
   renderPbDynamic();
-  pbPanel.append(pbHeader, pbReadinessHost, pbActions, pbDynamic, aiBox);
+  pbPanel.append(pbHeader, pbReadinessHost, pbActions, pbDynamic);
+  if (aiBox) pbPanel.appendChild(aiBox);
 
   dualGrid.append(leftCard, pbPanel);
   stageEl.appendChild(dualGrid);

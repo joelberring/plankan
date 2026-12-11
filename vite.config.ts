@@ -61,7 +61,12 @@ function browserLibreDwgPlugin(): Plugin {
   };
 }
 
+const disableAi = process.env.VITE_DISABLE_AI === '1';
+
 export default defineConfig({
+  define: {
+    __PLANKAN_DISABLE_AI__: JSON.stringify(disableAi),
+  },
   plugins: [
     gzBase64Plugin(),
     browserLibreDwgPlugin(),
