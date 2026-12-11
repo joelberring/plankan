@@ -69,7 +69,7 @@ export function createUnderlagMapViewport(
     const epsg = `EPSG:${epsgStr}`;
     const opt = document.createElement('option');
     opt.value = epsg;
-    opt.textContent = `${zon.name} (${epsg})`;
+    opt.textContent = `${zon.name.replace(/^SWEREF99\b/, 'SWEREF 99')} (${epsg})`;
     if (epsg === state.crs.toUpperCase()) opt.selected = true;
     crsSelect.appendChild(opt);
   }

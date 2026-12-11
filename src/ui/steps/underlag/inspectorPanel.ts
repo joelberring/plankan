@@ -46,10 +46,6 @@ export function buildActionCard(
   crsFieldLbl.textContent = I18N_SV.step1.crsLabel;
   crsField.append(crsFieldLbl, crsSelect);
 
-  const intro = document.createElement('p');
-  intro.className = 'pv-muted pv-mt-sm';
-  intro.textContent = I18N_SV.step1.intro;
-
   const btnRow = document.createElement('div');
   btnRow.className = 'pv-btn-row pv-mt-md';
 
@@ -82,12 +78,42 @@ export function buildActionCard(
   saveBtn.append(makeIcon(Save), document.createTextNode(I18N_SV.step1.savePlanBtn));
   saveBtn.addEventListener('click', () => void fileIo.handleSavePlan());
 
+  const gkFileInput = document.createElement('input');
+  gkFileInput.id = 'pv-open-grundkarta-input';
+  gkFileInput.type = 'file';
+  gkFileInput.accept = '.gpkg,.dxf,.dwg';
+  gkFileInput.hidden = true;
+  gkFileInput.style.display = 'none';
+  gkFileInput.setAttribute('data-testid', 'open-grundkarta-input');
+  gkFileInput.addEventListener('change', () => {
+    const file = gkFileInput.files?.[0];
+    if (!file) return;
+    void (async () => {
+      try {
+        const buf = await file.arrayBuffer();
+        await fileIo.processGrundkartaBytes(new Uint8Array(buf), file.name);
+      } catch (err: unknown) {
+        if (dxfUi.progressEl) dxfUi.progressEl.hidden = true;
+        if (dxfUi.progressTextEl) dxfUi.progressTextEl.hidden = true;
+        const msg = err instanceof Error ? err.message : String(err);
+        callbacks.onFeedback({
+          kind: 'err',
+          message: `${I18N_SV.step1.loadErrorPrefix}${msg}`,
+        });
+      } finally {
+        gkFileInput.value = '';
+      }
+    })();
+  });
+
   const gkBtn = document.createElement('button');
   gkBtn.type = 'button';
   gkBtn.className = 'pv-btn';
   gkBtn.setAttribute('data-testid', 'open-grundkarta-btn');
   gkBtn.append(makeIcon(Layers), document.createTextNode(I18N_SV.step1.openGrundkartaBtn));
-  gkBtn.addEventListener('click', () => void fileIo.handleOpenGrundkarta());
+  gkBtn.addEventListener('click', () => {
+    gkFileInput.click();
+  });
 
   const addUnderlayBtn = document.createElement('button');
   addUnderlayBtn.type = 'button';
@@ -125,7 +151,7 @@ export function buildActionCard(
     const epsg = `EPSG:${epsgStr}`;
     const opt = document.createElement('option');
     opt.value = epsg;
-    opt.textContent = `${zon.name} (${epsg})`;
+    opt.textContent = `${zon.name.replace(/^SWEREF99\b/, 'SWEREF 99')} (${epsg})`;
     if (epsg === dxfUi.sourceCrs.toUpperCase()) opt.selected = true;
     dxfCrsSelect.appendChild(opt);
   }
@@ -147,40 +173,6 @@ export function buildActionCard(
   });
   dxfCrsField.append(dxfCrsLbl, dxfCrsSelect);
 
-  const dxfInputField = document.createElement('div');
-  dxfInputField.className = 'pv-field';
-  const dxfInputLbl = document.createElement('label');
-  dxfInputLbl.htmlFor = 'pv-open-dxf-input';
-  dxfInputLbl.textContent = 'Importera CAD-grundkarta (.dwg / .dxf / .gpkg)';
-
-  const dxfFileInput = document.createElement('input');
-  dxfFileInput.id = 'pv-open-dxf-input';
-  dxfFileInput.type = 'file';
-  dxfFileInput.accept = '.dwg,.dxf,.gpkg';
-  dxfFileInput.className = 'pv-input pv-file-input';
-  dxfFileInput.setAttribute('data-testid', 'open-grundkarta-dxf-input');
-  dxfFileInput.addEventListener('change', () => {
-    const file = dxfFileInput.files?.[0];
-    if (!file) return;
-    void (async () => {
-      try {
-        const buf = await file.arrayBuffer();
-        await fileIo.processGrundkartaBytes(new Uint8Array(buf), file.name);
-      } catch (err: unknown) {
-        if (dxfUi.progressEl) dxfUi.progressEl.hidden = true;
-        if (dxfUi.progressTextEl) dxfUi.progressTextEl.hidden = true;
-        const msg = err instanceof Error ? err.message : String(err);
-        callbacks.onFeedback({
-          kind: 'err',
-          message: `${I18N_SV.step1.loadErrorPrefix}${msg}`,
-        });
-      } finally {
-        dxfFileInput.value = '';
-      }
-    })();
-  });
-  dxfInputField.append(dxfInputLbl, dxfFileInput);
-
   const dxfProgressBar = document.createElement('progress');
   dxfProgressBar.className = 'pv-progress';
   dxfProgressBar.max = 100;
@@ -195,9 +187,17 @@ export function buildActionCard(
   dxfProgressText.setAttribute('data-testid', 'dxf-progress-text');
   dxfUi.progressTextEl = dxfProgressText;
 
-  dxfBox.append(dxfCrsField, dxfInputField, dxfProgressBar, dxfProgressText);
+  dxfBox.append(dxfCrsField, dxfProgressBar, dxfProgressText);
 
-  actionBody.append(crsField, intro, btnRow, dxfBox);
+  actionBody.append(crsField);
+  if (!state.planDoc) {
+    const intro = document.createElement('p');
+    intro.className = 'pv-muted pv-mt-sm';
+    intro.setAttribute('data-testid', 'step1-intro');
+    intro.textContent = I18N_SV.step1.intro;
+    actionBody.append(intro);
+  }
+  actionBody.append(btnRow, gkFileInput, dxfBox);
   return actionCard;
 }
 
@@ -337,7 +337,7 @@ export function buildMetadataCard(
       const epsg = `EPSG:${epsgStr}`;
       const opt = document.createElement('option');
       opt.value = epsg;
-      opt.textContent = `${zon.name} (${epsg})`;
+      opt.textContent = `${zon.name.replace(/^SWEREF99\b/, 'SWEREF 99')} (${epsg})`;
       if (epsg === state.crs.toUpperCase()) opt.selected = true;
       metaCrsSel.appendChild(opt);
     }

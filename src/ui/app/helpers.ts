@@ -155,7 +155,7 @@ export function createInitialAppState(): AppState {
     kommunDialog: null,
     isHelpModalOpen: false,
     isPanelCollapsed: false,
-    isUnderlagDetailCollapsed: false,
+    isUnderlagDetailCollapsed: true,
     collapsedPanelSections: new Set<string>(['step4:standardtexts']),
     planLegend: [],
     extraLayerToggles: createDefaultExtraLayerToggles(),
