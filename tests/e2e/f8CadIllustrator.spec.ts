@@ -29,8 +29,8 @@ async function worldToClient(
       const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="map-canvas"]');
       if (!canvas) throw new Error('map-canvas not found');
       const rect = canvas.getBoundingClientRect();
-      const centerE = Number(canvas.dataset.centerE ?? '142400');
-      const centerN = Number(canvas.dataset.centerN ?? '6582400');
+      const centerE = Number(canvas.dataset.centerE ?? '153800');
+      const centerN = Number(canvas.dataset.centerN ?? '6580500');
       const scale = Number(canvas.dataset.scale ?? '500');
       const mmPerM = 1000.0 / Math.max(1, scale);
       const clientX = rect.left + rect.width * 0.5 + (targetE - centerE) * mmPerM * cssPxPerMm;
@@ -105,14 +105,21 @@ test('F8 offline Edge E2E: OSNAP popover, Polar/Ortho, OTRACK, Live Cursor HUD, 
   }
 
   // 3. Draw a 6-corner Plangräns with REAL mouse clicks on the canvas and press Slutför (Enter)
+  const { cE, cN } = await page.evaluate(() => {
+    const c = document.querySelector<HTMLCanvasElement>('[data-testid="map-canvas"]');
+    return {
+      cE: Number(c?.dataset.centerE ?? '153800'),
+      cN: Number(c?.dataset.centerN ?? '6580500'),
+    };
+  });
   await page.locator('[data-testid="tool-planomradesgrans"]').click();
   await expect(page.locator('.pv-cad-status-bar')).toContainText('Plangräns:');
-  await clickWorldOnCanvas(page, 142370, 6582380);
-  await clickWorldOnCanvas(page, 142425, 6582380);
-  await clickWorldOnCanvas(page, 142435, 6582400);
-  await clickWorldOnCanvas(page, 142425, 6582420);
-  await clickWorldOnCanvas(page, 142370, 6582420);
-  await clickWorldOnCanvas(page, 142360, 6582400);
+  await clickWorldOnCanvas(page, cE - 30, cN - 20);
+  await clickWorldOnCanvas(page, cE + 25, cN - 20);
+  await clickWorldOnCanvas(page, cE + 35, cN);
+  await clickWorldOnCanvas(page, cE + 25, cN + 20);
+  await clickWorldOnCanvas(page, cE - 30, cN + 20);
+  await clickWorldOnCanvas(page, cE - 40, cN);
   await page.locator('[data-testid="cad-finish-draft-btn"]').click();
   await expect(page.locator('.pv-cad-status-bar')).toContainText('Plangräns / planområde ritad');
 
@@ -121,7 +128,7 @@ test('F8 offline Edge E2E: OSNAP popover, Polar/Ortho, OTRACK, Live Cursor HUD, 
 
   // Deselect so we verify the genuine SBK black Plangräns border (not just blue selection highlight!)
   await page.locator('[data-testid="tool-select"]').click();
-  await clickWorldOnCanvas(page, 142360, 6582382);
+  await clickWorldOnCanvas(page, cE - 40, cN - 18);
   await page.waitForTimeout(80);
 
   // Verify Plangräns did NOT disappear: switch to Step 2 Layer tab & check count=1 + real dark border pixels on canvas
@@ -162,42 +169,42 @@ test('F8 offline Edge E2E: OSNAP popover, Polar/Ortho, OTRACK, Live Cursor HUD, 
     );
   };
 
-  expect(await countDarkBorderPixels(142395, 6582380)).toBeGreaterThan(5);
+  expect(await countDarkBorderPixels(cE - 5, cN - 20)).toBeGreaterThan(5);
 
   // Toggle Plangräns layer OFF -> border disappears; toggle back ON -> border returns
   await page.locator('[data-testid="plan-layer-toggle-planomrade"]').uncheck();
   await page.waitForTimeout(80);
-  expect(await countDarkBorderPixels(142395, 6582380)).toBe(0);
+  expect(await countDarkBorderPixels(cE - 5, cN - 20)).toBe(0);
   await page.locator('[data-testid="plan-layer-toggle-planomrade"]').check();
   await page.waitForTimeout(80);
-  expect(await countDarkBorderPixels(142395, 6582380)).toBeGreaterThan(5);
+  expect(await countDarkBorderPixels(cE - 5, cN - 20)).toBeGreaterThan(5);
 
   // Draw an unbound Användningsgräns dividing line with real mouse clicks & verify it stays visible even when deselected!
   await page.locator('[data-testid="tool-anvandningsgrans"]').click();
-  await clickWorldOnCanvas(page, 142402, 6582380);
-  await clickWorldOnCanvas(page, 142402, 6582420);
+  await clickWorldOnCanvas(page, cE + 2, cN - 20);
+  await clickWorldOnCanvas(page, cE + 2, cN + 20);
   await page.locator('[data-testid="cad-finish-draft-btn"]').click();
   await expect(page.locator('[data-testid="plan-layer-count-unbound_boundaries"]')).not.toHaveText('0');
   await page.locator('[data-testid="tool-select"]').click();
-  await clickWorldOnCanvas(page, 142360, 6582382);
+  await clickWorldOnCanvas(page, cE - 40, cN - 18);
   await page.waitForTimeout(80);
-  expect(await countDarkBorderPixels(142402, 6582400)).toBeGreaterThan(3);
+  expect(await countDarkBorderPixels(cE + 2, cN)).toBeGreaterThan(3);
 
   // Switch back to Objekt & Katalog tab and fill B (west) + GATA (east)
   await page.locator('[data-testid="step2-tab-objekt"]').click();
   await page.locator('[data-testid="tool-magic_fill"]').click();
   await page.locator('[data-testid="cad-target-layer-select"]').selectOption('anvandningsomrade');
-  await clickWorldOnCanvas(page, 142385, 6582400);
+  await clickWorldOnCanvas(page, cE - 15, cN);
   await page.locator('[data-testid="preset-use-B"]').click();
-  await clickWorldOnCanvas(page, 142416, 6582400);
+  await clickWorldOnCanvas(page, cE + 16, cN);
   await page.locator('[data-testid="preset-use-GATA"]').click();
 
   // 4. Draw a 3-point arc (street corner rounding / cul-de-sac) with sagitta <= 0.005 m
   await page.locator('[data-testid="tool-arc_3pt"]').click();
   await expect(page.locator('[data-testid="cad-arc-mode-select"]')).toBeVisible();
-  await submitNumericCmd(page, 'N 6582390 E 142410');
-  await submitNumericCmd(page, 'N 6582400 E 142420');
-  await submitNumericCmd(page, 'N 6582410 E 142410');
+  await submitNumericCmd(page, `N ${cN - 10} E ${cE + 10}`);
+  await submitNumericCmd(page, `N ${cN} E ${cE + 20}`);
+  await submitNumericCmd(page, `N ${cN + 10} E ${cE + 10}`);
   await expect(page.locator('.pv-cad-status-bar')).toContainText('Båge ritad');
 
   // 5. Verify Fillet, Chamfer & Transform contextual parameter bars
@@ -221,9 +228,9 @@ test('F8 offline Edge E2E: OSNAP popover, Polar/Ortho, OTRACK, Live Cursor HUD, 
   // 7. Test Measure tool via 'M' shortcut (non-mutating length + closed area)
   await page.keyboard.press('m');
   await expect(page.locator('[data-testid="tool-measure"]')).toHaveClass(/is-active/);
-  await clickWorldOnCanvas(page, 142370, 6582380);
-  await clickWorldOnCanvas(page, 142405, 6582380);
-  await clickWorldOnCanvas(page, 142405, 6582420);
+  await clickWorldOnCanvas(page, cE - 30, cN - 20);
+  await clickWorldOnCanvas(page, cE + 5, cN - 20);
+  await clickWorldOnCanvas(page, cE + 5, cN + 20);
   await expect(page.locator('.pv-cad-status-bar')).toContainText('Sträcka:');
   await expect(page.locator('.pv-cad-status-bar')).toContainText('Sluten area:');
 
@@ -243,8 +250,8 @@ test('F8 offline Edge E2E: OSNAP popover, Polar/Ortho, OTRACK, Live Cursor HUD, 
   await page.locator('[data-testid="step2-tab-lager"]').click();
   await expect(page.locator('[data-testid="plan-layer-panel"]')).toBeVisible();
 
-  // Move pointer over canvas (right of popover, near arc quadrant 0° at (142420, 6582400)) so OSNAP symbol + Live Cursor HUD + Measure overlay + OSNAP popover are all clearly visible
-  await moveWorldOnCanvas(page, 142420, 6582400);
+  // Move pointer over canvas (right of popover, near arc quadrant 0° at (cE + 20, cN)) so OSNAP symbol + Live Cursor HUD + Measure overlay + OSNAP popover are all clearly visible
+  await moveWorldOnCanvas(page, cE + 20, cN);
   await page.waitForTimeout(120);
   const hudText = await page.evaluate(() => {
     const c = document.querySelector<HTMLCanvasElement>('[data-testid="map-canvas"]');

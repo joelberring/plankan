@@ -99,7 +99,9 @@ export interface Step1Callbacks {
   onMetadataChanged?: (patch: Partial<PlanMetadata>) => void;
   onProfileChanged?: (profileId: string) => void;
   onOpenPlanMetadataModal?: () => void;
-  onPlanLoaded: (doc: GpkgDocument, fileName: string, rawBytes: Uint8Array) => void;
+  shouldConfirmUnsavedFileChanges?: () => boolean;
+  onConfirmUnsavedBeforeOpen?: () => Promise<boolean>;
+  onPlanLoaded: (doc: GpkgDocument, fileName: string, rawBytes: Uint8Array, opts?: { readonly fromImport?: boolean }) => void;
   onPlanSaved: (fileName: string, savedBytes: Uint8Array) => void;
   onGrundkartaLoaded: (doc: GpkgDocument, fileName: string, rawBytes: Uint8Array) => void;
   onCadUnderlayAdded?: (doc: GpkgDocument, fileName: string) => void;
@@ -407,7 +409,7 @@ export function renderStep1Underlag(
       : lowerName.endsWith('.json')
         ? fileName.replace(/\.json$/i, '.gpkg')
         : `${fileName}.gpkg`;
-    callbacks.onPlanLoaded(result.doc, outName, gpkgBytes);
+    callbacks.onPlanLoaded(result.doc, outName, gpkgBytes, { fromImport: true });
 
     const unknownPart =
       result.unknownProvisionCodes.length > 0
@@ -424,6 +426,10 @@ export function renderStep1Underlag(
   };
 
   const handleOpenPlan = async (): Promise<void> => {
+    if (callbacks.shouldConfirmUnsavedFileChanges?.() && callbacks.onConfirmUnsavedBeforeOpen) {
+      const proceed = await callbacks.onConfirmUnsavedBeforeOpen();
+      if (!proceed) return;
+    }
     let isNgpFile = false;
     try {
       const opened = await openBinaryFile(
@@ -1342,7 +1348,7 @@ export function renderStep1Underlag(
 
   const newBtn = document.createElement('button');
   newBtn.type = 'button';
-  newBtn.className = 'pv-btn pv-btn-primary';
+  newBtn.className = state.planDoc ? 'pv-btn' : 'pv-btn pv-btn-primary';
   newBtn.setAttribute('data-testid', 'new-plan-btn');
   newBtn.append(makeIcon(FilePlus2), document.createTextNode(I18N_SV.step2.newPlanBtn));
   newBtn.addEventListener('click', () => callbacks.onCreateNewPlan());

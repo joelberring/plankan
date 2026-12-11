@@ -1090,6 +1090,19 @@ export function renderStep2Rita(
   const toolbar = document.createElement('div');
   toolbar.className = 'pv-map-toolbar';
 
+  const projectTools = document.createElement('div');
+  projectTools.className = 'pv-map-toolbar-group';
+
+  const newPlanBtn = document.createElement('button');
+  newPlanBtn.type = 'button';
+  newPlanBtn.className = 'pv-btn pv-btn-sm';
+  newPlanBtn.setAttribute('data-testid', 'new-plan-btn');
+  newPlanBtn.append(makeIcon(FilePlus2), document.createTextNode(I18N_SV.step2.newPlanBtn));
+  newPlanBtn.addEventListener('click', () => {
+    callbacks.onNewPlan();
+  });
+  projectTools.appendChild(newPlanBtn);
+
   const leftTools = document.createElement('div');
   leftTools.className = 'pv-map-toolbar-group';
 
@@ -1409,15 +1422,6 @@ export function renderStep2Rita(
   fitBtn.setAttribute('aria-label', I18N_SV.step1.fitToPlan);
   fitBtn.appendChild(makeIcon(Maximize2));
 
-  const newPlanBtn = document.createElement('button');
-  newPlanBtn.type = 'button';
-  newPlanBtn.className = 'pv-btn pv-btn-sm';
-  newPlanBtn.setAttribute('data-testid', 'new-plan-btn');
-  newPlanBtn.append(makeIcon(FilePlus2), document.createTextNode(I18N_SV.step2.newPlanBtn));
-  newPlanBtn.addEventListener('click', () => {
-    callbacks.onNewPlan();
-  });
-
   const savePlanBtn = document.createElement('button');
   savePlanBtn.type = 'button';
   savePlanBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
@@ -1429,8 +1433,8 @@ export function renderStep2Rita(
     void callbacks.onSavePlan();
   });
 
-  rightTools.append(zoomInBtn, zoomOutBtn, fitBtn, newPlanBtn, savePlanBtn);
-  toolbar.append(leftTools, rightTools);
+  rightTools.append(zoomInBtn, zoomOutBtn, fitBtn, savePlanBtn);
+  toolbar.append(projectTools, leftTools, rightTools);
 
   // Contextual CAD tool parameter strip (Fillet R, Chamfer D, Offset, Arc/Circle, Transform)
   const toolOptionsBar = document.createElement('div');

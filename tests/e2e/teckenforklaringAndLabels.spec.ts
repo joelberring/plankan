@@ -274,10 +274,11 @@ test('Teckenförklaring (kategorival + klick-och-rita) och manuell flytt av text
   await expect(page.getByTestId('plan-legend-panel')).toContainText('18');
   await expect(page.getByTestId('plan-legend-panel')).toContainText('1 st ritade');
 
-  // Check Autosparning popover, toggle off/on, and status-saved clock display
+  // Check Autosparning popover, toggle off/on, and status-saved / status-file-state display
   const autosaveBtn = page.getByTestId('autosave-btn');
   await expect(autosaveBtn).toContainText('Autosparning: På');
-  await expect(page.getByTestId('status-saved')).toHaveText(/Sparat \d{2}:\d{2}/);
+  await expect(page.getByTestId('status-saved')).toHaveText(/Utkast i webbläsaren \d{2}:\d{2}/);
+  await expect(page.getByTestId('status-file-state')).toHaveText('Fil: inte sparad');
   await autosaveBtn.click();
   await expect(page.getByTestId('autosave-popover')).toBeVisible();
   const toggleCb = page.getByTestId('autosave-toggle-checkbox');

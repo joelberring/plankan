@@ -414,6 +414,7 @@ test('Multi-CAD underlay (A/L), layer filtering, Hämta från CAD (pick_cad / la
 
   // Regression: CAD underlays persist in IndexedDB across browser reload + draft restore!
   await page.waitForTimeout(500);
+  page.once('dialog', (d) => void d.accept());
   await page.reload({ waitUntil: 'load' });
   await expect(page.getByTestId('restore-draft-btn')).toBeVisible();
   await page.getByTestId('restore-draft-btn').click();
@@ -508,8 +509,12 @@ test('Round 2 layout & ergonomics: 0 clipped CAD rail tools (1440x900 & 1100x800
   const bBtn = page.locator('[data-testid^="rita-legend-item-"]', { hasText: 'Bostäder' }).first();
   await bBtn.click();
   await page.getByTestId('legend-mode-rect').click();
-  const e0 = 142380;
-  const n0 = 6582380;
+  const { e0, n0 } = await page.evaluate(() => {
+    const c = document.querySelector<HTMLCanvasElement>('[data-testid="map-canvas"]');
+    const cE = Number(c?.dataset.centerE ?? '153800');
+    const cN = Number(c?.dataset.centerN ?? '6580500');
+    return { e0: cE - 20, n0: cN - 15 };
+  });
   const r1 = await worldToCanvasClient(page, e0, n0);
   const r2 = await worldToCanvasClient(page, e0 + 40, n0);
   const r3 = await worldToCanvasClient(page, e0 + 40, n0 + 30);

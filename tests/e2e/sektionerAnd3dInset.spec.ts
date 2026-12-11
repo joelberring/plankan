@@ -127,8 +127,12 @@ test('Sektioner, 3D-inset, AutoCAD-boxmarkering, Backspace+Undo, stackad egenska
   // 2. Steg 3 Rita plan: rita planområde, användning B, h₁, stackad egenskapslinje,
   //    extra gränser, illustration_linje & illustration_text
   // ---------------------------------------------------------------------------
-  const e0 = 142360;
-  const n0 = 6582375;
+  const { e0, n0 } = await page.evaluate(() => {
+    const c = document.querySelector<HTMLCanvasElement>('[data-testid="map-canvas"]');
+    const cE = Number(c?.dataset.centerE ?? '153800');
+    const cN = Number(c?.dataset.centerN ?? '6580500');
+    return { e0: cE - 40, n0: cN - 25 };
+  });
   await page.getByTestId('rita-legend-boundary-planomradesgrans').click();
   await runNumericCommands(page, [`N ${n0} E ${e0}`, '80 < 0', '50 < 90', '80 < 180', '50 < 270']);
 
