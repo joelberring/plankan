@@ -1,13 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BoverketCatalog,
   DEFAULT_KOMMUN_CRS,
   KOMMUNER,
   SWEREF99_ZONER,
+  createPlanTemplateProject,
   defaultCrsForKommun,
+  defaultOriginForCrs,
   findKommun,
   isSweref99Epsg,
+  kommunCenterSweref,
   parseEpsgCode,
+  swerefTillWgs84,
+  transformCoord,
+  wgs84TillSweref,
 } from '../../src/engine';
+import type { EngineMultiPolygon } from '../../src/engine/types';
 
 const VALID_LOCAL_ZONES = new Set([
   'EPSG:3007',
@@ -102,5 +110,120 @@ describe('Kommunernas SWEREF 99-zoner', () => {
     expect(defaultCrsForKommun(undefined)).toBe('EPSG:3006');
     expect(defaultCrsForKommun('')).toBe('EPSG:3006');
     expect(defaultCrsForKommun('9999')).toBe('EPSG:3006');
+  });
+
+  it('alla 290 kommuner har giltiga WGS 84-koordinater (lon/lat) som projiceras korrekt i SWEREF 99', () => {
+    for (const k of KOMMUNER) {
+      expect(Number.isFinite(k.lon), `${k.kod} ${k.namn} lon`).toBe(true);
+      expect(Number.isFinite(k.lat), `${k.kod} ${k.namn} lat`).toBe(true);
+      expect(k.lon, `${k.kod} ${k.namn} lon >= 10.5`).toBeGreaterThanOrEqual(10.5);
+      expect(k.lon, `${k.kod} ${k.namn} lon <= 24.5`).toBeLessThanOrEqual(24.5);
+      expect(k.lat, `${k.kod} ${k.namn} lat >= 55.2`).toBeGreaterThanOrEqual(55.2);
+      expect(k.lat, `${k.kod} ${k.namn} lat <= 69.2`).toBeLessThanOrEqual(69.2);
+
+      const center = kommunCenterSweref(k.kod);
+      expect(center, `${k.kod} ${k.namn} center`).not.toBeNull();
+      if (!center) continue;
+      const [e, n] = center;
+      expect(Number.isFinite(e)).toBe(true);
+      expect(Number.isFinite(n)).toBe(true);
+      expect(e).toBeGreaterThan(50000);
+      expect(e).toBeLessThan(260000);
+      expect(n).toBeGreaterThan(6100000);
+      expect(n).toBeLessThan(7650000);
+
+      const epsg = parseEpsgCode(k.crs);
+      const [lonBack, latBack] = swerefTillWgs84(e, n, epsg);
+      expect(Math.abs(lonBack - k.lon)).toBeLessThan(1e-5);
+      expect(Math.abs(latBack - k.lat)).toBeLessThan(1e-5);
+    }
+
+    expect(kommunCenterSweref('9999')).toBeNull();
+    expect(kommunCenterSweref('')).toBeNull();
+    const uppsalaTm = kommunCenterSweref('380', 'EPSG:3006');
+    expect(uppsalaTm).not.toBeNull();
+    if (uppsalaTm) {
+      expect(uppsalaTm[0]).toBeGreaterThan(600000);
+      expect(uppsalaTm[1]).toBeGreaterThan(6600000);
+    }
+  });
+
+  it('placerar mallar i Luleå, Malmö, Göteborg och Stockholm vid respektive kommuns verkliga koordinater', () => {
+    const catalog = BoverketCatalog.load();
+    const cities: ReadonlyArray<{
+      readonly kod: string;
+      readonly namn: string;
+      readonly crs: string;
+      readonly refWgs84: readonly [number, number];
+    }> = [
+      { kod: '2580', namn: 'Luleå', crs: 'EPSG:3017', refWgs84: [22.155, 65.584] },
+      { kod: '1280', namn: 'Malmö', crs: 'EPSG:3008', refWgs84: [13.0, 55.605] },
+      { kod: '1480', namn: 'Göteborg', crs: 'EPSG:3007', refWgs84: [11.975, 57.709] },
+      { kod: '0180', namn: 'Stockholm', crs: 'EPSG:3011', refWgs84: [18.069, 59.329] },
+    ];
+
+    const tmCenters: Array<readonly [string, readonly [number, number]]> = [];
+
+    for (const city of cities) {
+      const origin = defaultOriginForCrs(city.crs, city.kod);
+      expect(origin[0] % 10).toBe(0);
+      expect(origin[1] % 10).toBe(0);
+
+      const project = createPlanTemplateProject('bostadskvarter_gata', {
+        crs: city.crs,
+        plannamn: `Testplan ${city.namn}`,
+        kommunkod: city.kod,
+        kommun: city.namn,
+        katalog: catalog,
+      });
+
+      const planomrade = project.layers.planomrade[0];
+      expect(planomrade).toBeDefined();
+      expect(planomrade.geometry?.type).toBe('MultiPolygon');
+      const coords = (planomrade.geometry as EngineMultiPolygon).coordinates[0][0];
+      const [ox, oy] = coords[0];
+      expect(ox).toBe(origin[0]);
+      expect(oy).toBe(origin[1]);
+
+      const epsg = parseEpsgCode(city.crs);
+      const [refE, refN] = wgs84TillSweref(city.refWgs84[0], city.refWgs84[1], epsg);
+      const distM = Math.hypot(ox - refE, oy - refN);
+      expect(distM, `${city.namn} template distance from real city center`).toBeLessThan(15_000);
+
+      tmCenters.push([city.namn, transformCoord(ox, oy, city.crs, 'EPSG:3006')]);
+    }
+
+    for (let i = 0; i < tmCenters.length; i++) {
+      for (let j = i + 1; j < tmCenters.length; j++) {
+        const [nameA, ptA] = tmCenters[i];
+        const [nameB, ptB] = tmCenters[j];
+        const sepM = Math.hypot(ptA[0] - ptB[0], ptA[1] - ptB[1]);
+        expect(sepM, `${nameA} <-> ${nameB} separation`).toBeGreaterThan(200_000);
+      }
+    }
+
+    // Fallback without kommunkod uses zone central meridian at lat 59.33
+    const fallbackLuleaZone = defaultOriginForCrs('EPSG:3017');
+    const [expectedFallbackE, expectedFallbackN] = wgs84TillSweref(
+      SWEREF99_ZONER[3017].lon0Grader,
+      59.33,
+      3017,
+    );
+    expect(fallbackLuleaZone[0]).toBe(Math.round(expectedFallbackE / 10) * 10);
+    expect(fallbackLuleaZone[1]).toBe(Math.round(expectedFallbackN / 10) * 10);
+
+    // Explicit origin (e.g. from loaded grundkarta) takes precedence over kommunkod
+    const customOrigin: readonly [number, number] = [142500, 6582500];
+    const customProject = createPlanTemplateProject('tom', {
+      crs: 'EPSG:3011',
+      plannamn: 'Grundkarta-centrerad plan',
+      kommunkod: '2580',
+      kommun: 'Luleå',
+      katalog: catalog,
+      origin: customOrigin,
+    });
+    const customGeom = customProject.layers.planomrade[0].geometry as EngineMultiPolygon;
+    const customCoords = customGeom.coordinates[0][0];
+    expect(customCoords[0]).toEqual(customOrigin);
   });
 });

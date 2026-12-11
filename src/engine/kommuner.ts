@@ -1,7 +1,11 @@
 /**
- * Sveriges 290 kommuner med SCB:s kommunkod (Län och kommuner i kodnummerordning, SCB 2026).
+ * Sveriges 290 kommuner med SCB:s kommunkod (Län och kommuner i kodnummerordning, SCB 2026)
+ * samt WGS 84-koordinater (longitud, latitud) för respektive kommuns centralort.
  */
 import rawKommuner from '../assets/kommuner.json';
+import { isSweref99Epsg, parseEpsgCode, wgs84TillSweref } from './sweref';
+
+export { parseEpsgCode };
 
 export interface Kommun {
   /** Fyrsiffrig kommunkod enligt SCB, t.ex. "0380". */
@@ -12,6 +16,10 @@ export interface Kommun {
   readonly lan: string;
   /** Rekommenderad/använd lokal SWEREF 99-projektionszon, t.ex. "EPSG:3011". */
   readonly crs: string;
+  /** Centralortens longitud i WGS 84 (decimalgrader). */
+  readonly lon: number;
+  /** Centralortens latitud i WGS 84 (decimalgrader). */
+  readonly lat: number;
 }
 
 export const KOMMUNER: readonly Kommun[] = rawKommuner as Kommun[];
@@ -46,6 +54,35 @@ export function defaultProfileForKommun(kod: string | null | undefined): string 
 /** Lokal SWEREF 99-projektionszon för en kommun, eller EPSG:3006 (SWEREF 99 TM) som fallback. */
 export function defaultCrsForKommun(kod: string | null | undefined): string {
   return findKommun(kod)?.crs ?? DEFAULT_KOMMUN_CRS;
+}
+
+function resolveSweref99Epsg(targetCrs: string | undefined, fallbackCrs: string): number {
+  for (const candidate of [targetCrs, fallbackCrs]) {
+    if (!candidate) continue;
+    try {
+      const code = parseEpsgCode(candidate);
+      if (isSweref99Epsg(code)) return code;
+    } catch {
+      // Ignorera ogiltig CRS och fall tillbaka
+    }
+  }
+  return 3006;
+}
+
+/**
+ * Projicerar kommunens centralort från WGS 84 till angiven SWEREF 99-zon
+ * (eller kommunens förvalda zon om targetCrs utelämnas).
+ * Returnerar [Easting, Northing] i meter, eller null om kommunkoden saknas.
+ */
+export function kommunCenterSweref(
+  kommunkod: string,
+  targetCrs?: string,
+): readonly [number, number] | null {
+  const k = findKommun(kommunkod);
+  if (!k) return null;
+  const epsg = resolveSweref99Epsg(targetCrs, k.crs);
+  const [e, n] = wgs84TillSweref(k.lon, k.lat, epsg);
+  return [e, n];
 }
 
 /**

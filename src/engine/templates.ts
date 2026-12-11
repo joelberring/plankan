@@ -9,6 +9,7 @@
 
 import { BoverketCatalog, type ProvisionEntry } from './catalog';
 import { resolveFillColor } from './colors';
+import { kommunCenterSweref } from './kommuner';
 import { applySyncedPlanbestammelser } from './schema';
 import { isSweref99Epsg, parseEpsgCode, SWEREF99_ZONER, wgs84TillSweref } from './sweref';
 import type {
@@ -63,7 +64,16 @@ function createUuid(): string {
   return `${hex()}${hex()}-${hex()}-4${hex().slice(1)}-8${hex().slice(1)}-${hex()}${hex()}${hex()}`;
 }
 
-function defaultOriginForCrs(crs: string): readonly [number, number] {
+export function defaultOriginForCrs(
+  crs: string,
+  kommunkod?: string,
+): readonly [number, number] {
+  if (kommunkod) {
+    const center = kommunCenterSweref(kommunkod, crs);
+    if (center) {
+      return [Math.round(center[0] / 10) * 10, Math.round(center[1] / 10) * 10];
+    }
+  }
   try {
     const epsg = parseEpsgCode(crs);
     if (isSweref99Epsg(epsg)) {
@@ -264,7 +274,7 @@ export function createPlanTemplateProject(
   const crs = opts.crs.trim() || 'EPSG:3011';
   const [ox, oy]: readonly [number, number] = opts.origin
     ? ([opts.origin[0], opts.origin[1]] as Coord2D)
-    : defaultOriginForCrs(crs);
+    : defaultOriginForCrs(crs, opts.kommunkod);
 
   const rawKod = String(opts.kommunkod ?? '').trim().replace(/\D/g, '');
   const kommunkod = rawKod.length === 4 ? rawKod : rawKod ? rawKod.padStart(4, '0').slice(-4) : '0180';
