@@ -40,6 +40,7 @@ import {
   buildTerrainDemGrid,
   buildTerrainMesh3d,
   checkCutoutFitsWorkspace,
+  classifyCardboardSourceLayer,
   clipPolylineToModelFrame,
   computeEstimatedSliceCount,
   computeModelFrame,
@@ -1674,6 +1675,9 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
   let camPreset: 'sw' | 'ne' | 'top' = 'sw';
   let selectedSliceLevel: number | 'all' = 'all';
   let selectedBuildingId: string | null = null;
+  let showOutsideBuildings = false;
+  const selectedBulkBuildingIds = new Set<string>();
+  let bulkHeightDraft = '10';
   let disposed = false;
 
   let data = computeAllModelData(ctx.project, ctx.gkItems, cfg, solOverrides, workspace);
@@ -2051,12 +2055,35 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
     }
   };
 
+  const applyBulkBuildingHeight = (targetIds: readonly string[], heightM: number): void => {
+    const validIds = targetIds.filter((id) => data.summaries.some((s) => s.id === id));
+    if (validIds.length === 0 || !Number.isFinite(heightM)) return;
+    const clampedH = Math.max(1, Math.min(150, heightM));
+    const nextMap: Record<string, SurroundingBuildingOverride> = { ...cfg.buildingOverrides };
+    const nextHeights: Record<string, number> = { ...solOverrides.buildingHeightById };
+    for (const id of validIds) {
+      nextMap[id] = { ...(nextMap[id] ?? {}), heightM: clampedH };
+      nextHeights[id] = clampedH;
+    }
+    cfg = createDefaultPhysicalModelConfig({ ...cfg, buildingOverrides: nextMap });
+    ctx.onConfigChanged(cfg);
+    solOverrides = {
+      ...solOverrides,
+      buildingHeightById: nextHeights,
+    };
+    ctx.onSolOverridesChanged(solOverrides);
+    data = computeAllModelData(ctx.project, ctx.gkItems, cfg, solOverrides, workspace);
+    redrawActiveSubViewInPlace();
+    renderRightPanel();
+  };
+
   let dimsReadoutEl: HTMLElement | null = null;
   let terrainSpanEl: HTMLElement | null = null;
   let terrainWarnSlotEl: HTMLElement | null = null;
   let sliceLimitWarnSlotEl: HTMLElement | null = null;
   let sheetCountEl: HTMLElement | null = null;
   let oversizedWarnSlotEl: HTMLElement | null = null;
+  let preExportSummaryEl: HTMLElement | null = null;
 
   const updatePanelDimensionReadouts = (): void => {
     if (dimsReadoutEl) {
@@ -2150,6 +2177,89 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
         box.setAttribute('data-testid', 'pm-oversized-warning');
         box.textContent = `${data.oversizedParts.join(' · ')}. Välj en mindre skala eller en delad modell.`;
         oversizedWarnSlotEl.appendChild(box);
+      }
+    }
+
+    if (preExportSummaryEl) {
+      preExportSummaryEl.replaceChildren();
+      const tg = data.terrainGrid;
+      const inFrameActive = data.summaries.filter((s) => s.inFrame && !s.demolished);
+      const assumedCount = inFrameActive.filter(
+        (s) => s.isAssumedHeight || s.isDefaultHeight,
+      ).length;
+      const sliceSheetsCount = data.slices.length > 0 ? data.slicePagination.sheets.length : 0;
+      const pavingSheetsCount = 1;
+      const totalSheets = sliceSheetsCount + pavingSheetsCount;
+
+      const titleEl = document.createElement('div');
+      titleEl.className = 'pv-pm-preexport-title';
+      titleEl.textContent = 'Förhandskontroll före export';
+
+      const gridEl = document.createElement('div');
+      gridEl.className = 'pv-pm-preexport-list';
+      const addMetric = (k: string, v: string): void => {
+        const kEl = document.createElement('span');
+        kEl.className = 'pv-pm-preexport-key';
+        kEl.textContent = k;
+        const vEl = document.createElement('span');
+        vEl.textContent = v;
+        gridEl.append(kEl, vEl);
+      };
+
+      const sliceText =
+        cfg.terrainMode === 'smooth'
+          ? 'Slät 3D-terräng'
+          : data.sliceLimitExceeded
+            ? `0 skivor (stoppad > ${data.sliceLimitExceeded.max})`
+            : `${data.slices.length} skivor`;
+      const terrainText = tg.hasTerrainData
+        ? `${formatera(tg.minZ, 1)}–${formatera(tg.maxZ, 1)} m, spänn ${formatera(tg.spanM, 1)} m`
+        : '0,0–0,0 m, spänn 0,0 m (inga höjddata)';
+
+      addMetric('Modellmått', `${Math.round(data.frame.widthMm)} × ${Math.round(data.frame.heightMm)} mm`);
+      addMetric('Terrängskivor', sliceText);
+      addMetric('Terränghöjd', terrainText);
+      addMetric('Byggnader', `${assumedCount} av ${inFrameActive.length} hus har antagen höjd`);
+      addMetric('Laserark', `${totalSheets} ark (${sliceSheetsCount} frigolit + ${pavingSheetsCount} papp)`);
+
+      const warnings: string[] = [];
+      if (data.sliceLimitExceeded) {
+        warnings.push(
+          `Skivantalet (${data.sliceLimitExceeded.count} st) överskrider max ${data.sliceLimitExceeded.max} st.`,
+        );
+      }
+      if (data.oversizedParts.length > 0) {
+        warnings.push(`Delar överskrider arbetsyta: ${data.oversizedParts.join(', ')}.`);
+      }
+      if (tg.unreasonableSpanWarning) {
+        warnings.push(tg.unreasonableSpanWarning);
+      }
+      if (tg.rejectedOutliersCount > 0) {
+        warnings.push(
+          `${tg.rejectedOutliersCount} avvikande höjdpunkt${tg.rejectedOutliersCount === 1 ? '' : 'er'} filtrerades bort.`,
+        );
+      }
+      if (assumedCount > 0) {
+        warnings.push(`${assumedCount} av ${inFrameActive.length} hus har antagen höjd.`);
+      }
+
+      preExportSummaryEl.append(titleEl, gridEl);
+      if (warnings.length === 0) {
+        const okEl = document.createElement('div');
+        okEl.className = 'pv-pm-preexport-ok';
+        okEl.setAttribute('data-testid', 'pm-preexport-warnings');
+        okEl.textContent = 'Inga varningar';
+        preExportSummaryEl.appendChild(okEl);
+      } else {
+        const warnList = document.createElement('ul');
+        warnList.className = 'pv-pm-preexport-warn-list';
+        warnList.setAttribute('data-testid', 'pm-preexport-warnings');
+        for (const w of warnings) {
+          const li = document.createElement('li');
+          li.textContent = w;
+          warnList.appendChild(li);
+        }
+        preExportSummaryEl.appendChild(warnList);
       }
     }
   };
@@ -2377,12 +2487,19 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
     sockelGrid.appendChild(stlModeWrap);
     secSockel.appendChild(sockelGrid);
 
-    // 3. Surrounding Buildings Editor + List
+    // 3. Surrounding Buildings Editor + List (B7, B8)
+    const inFrameSummaries = data.summaries.filter((s) => s.inFrame);
+    const outsideCount = data.summaries.length - inFrameSummaries.length;
+    const visibleSummaries = showOutsideBuildings ? data.summaries : inFrameSummaries;
+
     const secBldg = document.createElement('div');
     secBldg.className = 'pv-pm-group';
     const hBldg = document.createElement('h4');
     hBldg.className = 'pv-panel-subheading';
-    hBldg.textContent = `${sv.buildingsSectionHeading} (${data.summaries.length})`;
+    hBldg.textContent =
+      outsideCount > 0 && !showOutsideBuildings
+        ? `${sv.buildingsSectionHeading} (${inFrameSummaries.length})`
+        : `${sv.buildingsSectionHeading} (${visibleSummaries.length})`;
     secBldg.appendChild(hBldg);
 
     const activeSummary =
@@ -2398,7 +2515,10 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
       const edHead = document.createElement('div');
       edHead.className = 'pv-pm-bldg-editor-head';
       const edTitle = document.createElement('strong');
-      edTitle.textContent = `Redigerar ${activeSummary.label}`;
+      edTitle.textContent =
+        activeSummary.isAssumedHeight || activeSummary.isDefaultHeight
+          ? `Redigerar ${activeSummary.label} (antagen höjd *)`
+          : `Redigerar ${activeSummary.label}`;
       const deselBtn = document.createElement('button');
       deselBtn.type = 'button';
       deselBtn.className = 'pv-btn pv-btn-sm';
@@ -2545,16 +2665,141 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
       secBldg.appendChild(hint);
     }
 
+    if (outsideCount > 0) {
+      const outsideBar = document.createElement('div');
+      outsideBar.className = 'pv-pm-outside-bar';
+
+      const outsideNote = document.createElement('span');
+      outsideNote.className = 'pv-pm-outside-note';
+      outsideNote.setAttribute('data-testid', 'pm-outside-buildings-count');
+      outsideNote.textContent = `${outsideCount} utanför utsnittet`;
+
+      const showOutLbl = document.createElement('label');
+      showOutLbl.className = 'pv-sol-check-row';
+      const showOutCb = document.createElement('input');
+      showOutCb.type = 'checkbox';
+      showOutCb.checked = showOutsideBuildings;
+      showOutCb.setAttribute('data-testid', 'pm-show-outside-buildings');
+      showOutCb.addEventListener('change', () => {
+        showOutsideBuildings = showOutCb.checked;
+        renderRightPanel();
+      });
+      showOutLbl.append(showOutCb, document.createTextNode('Visa även utanför utsnitt'));
+
+      outsideBar.append(outsideNote, showOutLbl);
+      secBldg.appendChild(outsideBar);
+    }
+
     if (data.summaries.length === 0) {
       const empty = document.createElement('p');
       empty.className = 'pv-hint';
       empty.textContent = sv.noSurroundingBuildings;
       secBldg.appendChild(empty);
+    } else if (visibleSummaries.length === 0) {
+      const emptyInFrame = document.createElement('p');
+      emptyInFrame.className = 'pv-hint';
+      emptyInFrame.textContent = 'Inga omgivande byggnader inom modellutsnittet.';
+      secBldg.appendChild(emptyInFrame);
     } else {
+      const bulkBar = document.createElement('div');
+      bulkBar.className = 'pv-pm-bulk-bar';
+
+      const bulkActions = document.createElement('div');
+      bulkActions.className = 'pv-pm-bulk-actions';
+
+      const btnSelAssumed = document.createElement('button');
+      btnSelAssumed.type = 'button';
+      btnSelAssumed.className = 'pv-btn pv-btn-sm';
+      btnSelAssumed.setAttribute('data-testid', 'pm-bulk-select-assumed-btn');
+      btnSelAssumed.textContent = 'Markera antagna';
+
+      const btnSelAll = document.createElement('button');
+      btnSelAll.type = 'button';
+      btnSelAll.className = 'pv-btn pv-btn-sm';
+      btnSelAll.setAttribute('data-testid', 'pm-bulk-select-all-btn');
+      btnSelAll.textContent = 'Alla';
+
+      const btnSelClear = document.createElement('button');
+      btnSelClear.type = 'button';
+      btnSelClear.className = 'pv-btn pv-btn-sm';
+      btnSelClear.setAttribute('data-testid', 'pm-bulk-clear-btn');
+      btnSelClear.textContent = 'Avmarkera';
+
+      bulkActions.append(btnSelAssumed, btnSelAll, btnSelClear);
+
+      const bulkHeightLabel = document.createElement('span');
+      bulkHeightLabel.className = 'pv-pm-bulk-label';
+      bulkHeightLabel.textContent = 'Sätt höjd för alla markerade (m)';
+
+      const bulkHeightRow = document.createElement('div');
+      bulkHeightRow.className = 'pv-pm-bulk-height-row';
+
+      const bulkInp = document.createElement('input');
+      bulkInp.type = 'number';
+      bulkInp.className = 'pv-input';
+      bulkInp.min = '1';
+      bulkInp.max = '150';
+      bulkInp.step = '0.5';
+      bulkInp.value = bulkHeightDraft;
+      bulkInp.setAttribute('aria-label', 'Sätt höjd för alla markerade');
+      bulkInp.setAttribute('data-testid', 'pm-bulk-height-input');
+      bulkInp.addEventListener('input', () => {
+        bulkHeightDraft = bulkInp.value;
+      });
+
+      const bulkApplyBtn = document.createElement('button');
+      bulkApplyBtn.type = 'button';
+      bulkApplyBtn.className = 'pv-btn pv-btn-sm pv-btn-primary';
+      bulkApplyBtn.setAttribute('data-testid', 'pm-bulk-height-apply-btn');
+
+      const syncBulkApplyState = (): void => {
+        const selectedVisible = visibleSummaries.filter((s) =>
+          selectedBulkBuildingIds.has(s.id),
+        );
+        bulkApplyBtn.disabled = selectedVisible.length === 0;
+        bulkApplyBtn.textContent =
+          selectedVisible.length > 0
+            ? `Sätt höjd (${selectedVisible.length})`
+            : 'Sätt höjd';
+      };
+
+      bulkApplyBtn.addEventListener('click', () => {
+        const parsed = Number(bulkInp.value);
+        if (!Number.isFinite(parsed)) return;
+        const targetIds = visibleSummaries
+          .filter((s) => selectedBulkBuildingIds.has(s.id))
+          .map((s) => s.id);
+        bulkHeightDraft = String(parsed);
+        applyBulkBuildingHeight(targetIds, parsed);
+      });
+
+      bulkHeightRow.append(bulkInp, bulkApplyBtn);
+      bulkBar.append(bulkActions, bulkHeightLabel, bulkHeightRow);
+      secBldg.appendChild(bulkBar);
+
       const bldgList = document.createElement('div');
       bldgList.className = 'pv-sol-buildings-list';
       bldgList.setAttribute('data-testid', 'pm-bldg-list');
-      for (const s of data.summaries.slice(0, 60)) {
+
+      const rowCheckboxes = new Map<string, HTMLInputElement>();
+      for (const s of visibleSummaries.slice(0, 60)) {
+        const rowWrap = document.createElement('div');
+        rowWrap.className = 'pv-pm-bldg-row';
+
+        const selCb = document.createElement('input');
+        selCb.type = 'checkbox';
+        selCb.className = 'pv-pm-bldg-check';
+        selCb.checked = selectedBulkBuildingIds.has(s.id);
+        selCb.setAttribute('aria-label', `Markera ${s.label}`);
+        selCb.setAttribute('data-testid', 'pm-bldg-select');
+        selCb.dataset.buildingId = s.id;
+        selCb.addEventListener('change', () => {
+          if (selCb.checked) selectedBulkBuildingIds.add(s.id);
+          else selectedBulkBuildingIds.delete(s.id);
+          syncBulkApplyState();
+        });
+        rowCheckboxes.set(s.id, selCb);
+
         const row = document.createElement('button');
         row.type = 'button';
         row.className =
@@ -2562,26 +2807,73 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
         row.setAttribute('data-testid', `pm-bldg-item-${s.id}`);
 
         const left = document.createElement('span');
+        left.className = 'pv-pm-bldg-item-label';
         const roofTxt =
           s.roofForm === 'platt' ? 'Platt' : `${s.roofForm} ${Math.round(s.roofPitchDeg)}°`;
         left.textContent = `${s.label} · ${formatera(s.heightM, 1)} m · ${roofTxt}`;
 
+        const metaWrap = document.createElement('span');
+        metaWrap.className = 'pv-pm-bldg-meta';
+        if (s.isAssumedHeight || s.isDefaultHeight) {
+          const assumedBadge = document.createElement('span');
+          assumedBadge.className = 'pv-pm-assumed-badge';
+          assumedBadge.setAttribute('data-testid', 'pm-assumed-height-badge');
+          assumedBadge.textContent = 'Antagen höjd *';
+          metaWrap.appendChild(assumedBadge);
+        }
+
         const right = document.createElement('span');
         right.className = 'pv-pm-bldg-tag';
         right.textContent = s.demolished ? 'Rivs' : s.inFrame ? 'I ram' : 'Utanför';
+        metaWrap.appendChild(right);
 
-        row.append(left, right);
+        row.append(left, metaWrap);
         row.addEventListener('click', () => {
           selectedBuildingId = s.id;
           scene3dCtl?.setSelectedBuilding(s.id);
           renderRightPanel();
         });
-        bldgList.appendChild(row);
+        rowWrap.append(selCb, row);
+        bldgList.appendChild(rowWrap);
       }
-      if (data.summaries.length > 60) {
+
+      btnSelAssumed.addEventListener('click', () => {
+        selectedBulkBuildingIds.clear();
+        for (const s of visibleSummaries) {
+          if (s.isAssumedHeight || s.isDefaultHeight) {
+            selectedBulkBuildingIds.add(s.id);
+          }
+        }
+        for (const [id, cb] of rowCheckboxes.entries()) {
+          cb.checked = selectedBulkBuildingIds.has(id);
+        }
+        syncBulkApplyState();
+      });
+
+      btnSelAll.addEventListener('click', () => {
+        for (const s of visibleSummaries) {
+          selectedBulkBuildingIds.add(s.id);
+        }
+        for (const [id, cb] of rowCheckboxes.entries()) {
+          cb.checked = selectedBulkBuildingIds.has(id);
+        }
+        syncBulkApplyState();
+      });
+
+      btnSelClear.addEventListener('click', () => {
+        selectedBulkBuildingIds.clear();
+        for (const cb of rowCheckboxes.values()) {
+          cb.checked = false;
+        }
+        syncBulkApplyState();
+      });
+
+      syncBulkApplyState();
+
+      if (visibleSummaries.length > 60) {
         const more = document.createElement('p');
         more.className = 'pv-hint';
-        more.textContent = `Visar de 60 första av ${data.summaries.length} omgivande byggnader.`;
+        more.textContent = `Visar de 60 första av ${visibleSummaries.length} omgivande byggnader.`;
         bldgList.appendChild(more);
       }
       secBldg.appendChild(bldgList);
@@ -2648,10 +2940,11 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
         ignore: 'Övrigt',
       };
       for (const info of data.cutout.sourceLayers) {
+        const defaultEnabled = classifyCardboardSourceLayer(info.layerName) !== 'ignore';
         const checked =
           cfg.engraveLayers[info.layerName] !== undefined
             ? Boolean(cfg.engraveLayers[info.layerName])
-            : info.defaultCategory !== 'ignore';
+            : defaultEnabled;
         const row = document.createElement('label');
         row.className = 'pv-pm-layer-row';
         const cb = document.createElement('input');
@@ -2679,13 +2972,20 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
       secPaving.appendChild(layerList);
     }
 
-    // 5. Exports
+    // 5. Exports (B10 pre-export verification + action buttons)
     const secExport = document.createElement('div');
     secExport.className = 'pv-pm-group';
     const hExport = document.createElement('h4');
     hExport.className = 'pv-panel-subheading';
     hExport.textContent = sv.exportSectionHeading;
     secExport.appendChild(hExport);
+
+    const preExportEl = document.createElement('div');
+    preExportEl.className = 'pv-pm-preexport';
+    preExportEl.setAttribute('data-testid', 'pm-preexport-summary');
+    preExportSummaryEl = preExportEl;
+    secExport.appendChild(preExportEl);
+    updatePanelDimensionReadouts();
 
     const zipBtn = document.createElement('button');
     zipBtn.type = 'button';
@@ -2909,6 +3209,7 @@ export function renderPhysicalModelView(ctx: PhysicalModelViewContext): Physical
       sliceLimitWarnSlotEl = null;
       sheetCountEl = null;
       oversizedWarnSlotEl = null;
+      preExportSummaryEl = null;
     },
   };
 }
