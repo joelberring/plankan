@@ -548,7 +548,13 @@ describe('Blad Studio Audit (Step 5: all 6 tabs)', () => {
     expect(toolbarZipBtn).toBeTruthy();
 
     // Verify CSS rules exist for full-width STL row, toolbar wrapping, and banner clearance
-    const css = readFileSync(resolve(process.cwd(), 'src/ui/styles.css'), 'utf-8');
+    const stylesEntry = readFileSync(resolve(process.cwd(), 'src/ui/styles.css'), 'utf-8');
+    const css = [
+      stylesEntry,
+      ...Array.from(stylesEntry.matchAll(/@import\s+['"]\.\/([^'"]+)['"]\s*;/g), (m) =>
+        readFileSync(resolve(process.cwd(), 'src/ui', m[1]), 'utf-8'),
+      ),
+    ].join('\n');
     expect(css).toContain('.pv-pm-field-full');
     expect(css).toContain('.pv-pm-export-grid .pv-btn.pv-pm-export-full');
     expect(css).toContain('.pv-ill-toolbar .pv-map-toolbar-group');

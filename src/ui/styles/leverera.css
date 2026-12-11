@@ -1,0 +1,209 @@
+/* ---------- View 6: Steg 6 Leverera ---------- */
+.pv-step5-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 1120px;
+  margin: calc(var(--pv-top-offset) + 8px) auto 64px;
+  padding: 0 24px;
+  overflow-y: auto;
+}
+
+.pv-step5-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 22px;
+  overflow-y: auto;
+}
+
+.pv-pill,
+.pv-readiness-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pv-pill-ok,
+.pv-readiness-badge.is-ok {
+  background: var(--status-ok-bg);
+  color: var(--status-ok-fg);
+  border: 1px solid var(--status-ok-border);
+}
+
+.pv-pill-err,
+.pv-readiness-badge.is-err {
+  background: var(--status-err-bg);
+  color: var(--status-err-fg);
+  border: 1px solid var(--status-err-border);
+}
+
+.pv-step5-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 6px;
+}
+
+.pv-step5-check-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  padding: 9px 12px;
+  background: var(--bg-surface-solid);
+  border: var(--border-subtle);
+  border-radius: var(--radius-control);
+}
+
+.pv-check-ok {
+  color: var(--status-ok-fg);
+  font-weight: 600;
+}
+
+.pv-check-warn {
+  color: var(--status-err-fg);
+  font-weight: 600;
+}
+
+.pv-step5-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.pv-step5-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pv-step5-actions .pv-btn {
+  height: 38px;
+  justify-content: flex-start;
+  padding: 0 12px;
+  gap: 8px;
+}
+
+.pv-export-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pv-attachment-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.pv-attachment-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: var(--bg-surface-solid);
+  border: var(--border-subtle);
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.pv-attachment-item:hover {
+  background: var(--bg-muted);
+}
+
+.pv-attachment-item input[type='checkbox'] {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.pv-pb-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  background: var(--glass-bg-strong);
+  border: var(--glass-border);
+  border-radius: var(--radius-card);
+}
+
+.pv-pb-section-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.pv-pb-section-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--bg-surface-solid);
+  border: var(--border-subtle);
+  border-left: 3px solid var(--accent-sage-border);
+  border-radius: var(--radius-control);
+}
+
+.pv-pb-section-row.is-motiv {
+  border-left-color: var(--accent-slate);
+}
+
+.pv-pb-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bg-muted);
+  color: var(--text-primary);
+}
+
+.pv-pb-badge.is-ready {
+  background: var(--status-ok-bg);
+  color: var(--status-ok-fg);
+}
+
+.pv-pb-badge.is-incomplete {
+  background: var(--status-err-bg);
+  color: var(--status-err-fg);
+}
+
+.pv-pb-badge.is-tema {
+  background: var(--accent-slate);
+  color: var(--text-inverse);
+}
+
+.pv-pb-ai-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--bg-muted);
+  color: var(--text-primary);
+  border: var(--border-subtle);
+  border-radius: var(--radius-control);
+  font-size: 12px;
+}
+
+.pv-pb-ai-box .pv-muted {
+  color: var(--text-secondary);
+}
+
+.pv-pb-ai-box .pv-input {
+  height: 34px;
+}

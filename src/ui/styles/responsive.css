@@ -1,0 +1,209 @@
+/* ---------- Utility Classes ---------- */
+.pv-mt-sm {
+  margin-top: 8px;
+}
+
+.pv-mt-md {
+  margin-top: 14px;
+}
+
+.pv-mb-sm {
+  margin-bottom: 8px;
+}
+
+.pv-mb-md {
+  margin-bottom: 12px;
+}
+
+.pv-justify-between {
+  justify-content: space-between;
+}
+
+.pv-check-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pv-col-num-narrow {
+  width: 36px;
+}
+
+/* ---------- Responsive Breakpoints (<= 1200px incl. 1100x800, < 900px) ---------- */
+@media (max-width: 1200px) {
+  :root {
+    --pv-panel-w: 304px;
+  }
+
+  .pv-header {
+    gap: 8px;
+  }
+
+  .pv-brand-capsule {
+    max-width: 190px;
+    padding: 0 11px;
+  }
+
+  .pv-steps {
+    padding: 3px 4px;
+  }
+
+  .pv-step-btn {
+    padding: 0 9px;
+    font-size: 12px;
+  }
+
+  .pv-header-actions {
+    padding: 3px 5px;
+    gap: 3px;
+  }
+
+  .pv-header-actions .pv-btn {
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+
+  .pv-cad-card > .pv-map-toolbar {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    max-height: none;
+    padding: 4px 6px;
+    gap: 3px;
+  }
+
+  .pv-cad-card > .pv-map-toolbar .pv-btn {
+    padding: 0 4px;
+    font-size: 11px;
+  }
+
+  .pv-cad-card > .pv-map-toolbar .pv-select {
+    max-width: 96px;
+    font-size: 11px;
+  }
+
+  .pv-cad-bottom-stack {
+    max-width: calc(100vw - var(--pv-rail-w) - var(--pv-panel-w) - 56px);
+  }
+
+  .pv-cad-bottom-stack .pv-cad-status-bar,
+  .pv-cad-bottom-stack .pv-cad-numeric-bar {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  .pv-tara-ghost {
+    max-width: 180px;
+  }
+
+  .pv-zlayer-presets {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 899px) {
+  .pv-shell {
+    --pv-top-offset: 118px;
+  }
+
+  .pv-shell.has-tara-hud,
+  .pv-shell.has-draft-banner {
+    --pv-top-offset: 168px;
+  }
+
+  .pv-shell.has-tara-hud.has-draft-banner {
+    --pv-top-offset: 214px;
+  }
+
+  .pv-tara-bar,
+  .pv-draft-banner {
+    top: 114px;
+  }
+
+  .pv-shell.has-tara-hud .pv-draft-banner {
+    top: 164px;
+  }
+
+  .pv-shell.is-start-view .pv-draft-banner,
+  .pv-shell.is-start-view .pv-tara-bar {
+    top: 16px;
+  }
+
+  .pv-header {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .pv-steps {
+    order: 3;
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .pv-dual-grid,
+  .pv-workspace[data-step='6'] .pv-dual-grid {
+    grid-template-columns: 1fr;
+    height: auto;
+    max-height: 100%;
+    padding: calc(var(--pv-top-offset) + 8px) 16px 64px;
+    overflow-y: auto;
+  }
+
+  .pv-panel {
+    max-width: calc(100vw - 32px);
+  }
+
+  .pv-zoom-pill {
+    top: var(--pv-top-offset);
+    bottom: auto;
+    right: calc(var(--pv-panel-w) + 28px);
+  }
+
+  .pv-shell.is-panel-collapsed .pv-zoom-pill,
+  .pv-workspace.is-panel-collapsed .pv-zoom-pill {
+    right: 16px;
+  }
+
+  .pv-detail-drawer,
+  .pv-underlag-drawer {
+    width: calc(100vw - var(--pv-panel-w) - 44px);
+    max-width: calc(100vw - var(--pv-panel-w) - 44px);
+    max-height: 220px;
+  }
+
+  .pv-shell.is-panel-collapsed .pv-detail-drawer,
+  .pv-shell.is-panel-collapsed .pv-underlag-drawer,
+  .pv-workspace.is-panel-collapsed .pv-detail-drawer,
+  .pv-workspace.is-panel-collapsed .pv-underlag-drawer {
+    width: calc(100vw - 32px);
+    max-width: calc(100vw - 32px);
+  }
+
+  .pv-granska-card {
+    top: var(--pv-top-offset);
+    left: 16px;
+    right: 16px;
+    width: auto;
+    max-height: calc((100vh - var(--pv-top-offset) - 68px) * 0.56);
+  }
+
+  .pv-panel:has(.pv-granska-summary) {
+    top: auto;
+    bottom: 56px;
+    left: 16px;
+    right: 16px;
+    width: auto;
+    max-width: none;
+    max-height: calc((100vh - var(--pv-top-offset) - 68px) * 0.42);
+  }
+
+  .pv-panel:has(.pv-granska-summary) .pv-granska-summary {
+    position: static;
+    width: 100%;
+    max-height: none;
+  }
+
+  .pv-template-grid,
+  .pv-start-secondary {
+    grid-template-columns: 1fr;
+  }
+}

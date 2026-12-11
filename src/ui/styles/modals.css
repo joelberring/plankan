@@ -1,0 +1,424 @@
+/* ---------- Modals (Kommunval, Hjälp, Om Plankan, Tara) ---------- */
+.pv-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.28);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 100;
+}
+
+.pv-modal {
+  width: 100%;
+  max-width: 560px;
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: var(--glass-border);
+  box-shadow: var(--sheet-shadow);
+  border-radius: var(--radius-card);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pv-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 24px 14px;
+  background: rgba(255, 255, 255, 0.6);
+  border-bottom: var(--border-subtle);
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.pv-modal-header .pv-modal-title {
+  margin: 0;
+  font-size: 20px;
+  color: var(--text-primary);
+}
+
+.pv-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 24px 10px;
+  font-size: 13px;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.pv-modal-body > p:first-child {
+  margin-top: 0;
+}
+
+.pv-modal-intro {
+  margin-bottom: 4px;
+  line-height: 1.5;
+}
+
+.pv-modal-body label {
+  display: block;
+  margin: 8px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.pv-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 24px 18px;
+  border-top: var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.pv-modal-footer > .pv-btn {
+  height: 38px;
+  padding: 0 18px;
+}
+
+.pv-modal .pv-select,
+.pv-modal .pv-input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+}
+
+/* Planmallar in Kommun Dialog */
+.pv-template-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.pv-template-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 12px;
+  border: var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--bg-surface-solid);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pv-template-card:hover {
+  background: var(--bg-muted);
+}
+
+.pv-template-card.is-selected {
+  background: var(--accent-sage-bg);
+  color: var(--accent-sage-fg);
+  border-color: var(--accent-sage-border);
+}
+
+.pv-template-card-title {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.pv-template-card-desc {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.pv-template-card.is-selected .pv-template-card-desc {
+  color: var(--accent-sage-fg);
+}
+
+/* Help Modal */
+.pv-help-modal {
+  max-width: 640px;
+}
+
+.pv-help-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pv-help-section + .pv-help-section {
+  margin-top: 16px;
+}
+
+.pv-help-section .pv-panel-subheading {
+  margin: 0 0 8px;
+}
+
+.pv-help-summary {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.pv-help-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.pv-help-keys-table td:first-child {
+  width: 156px;
+  white-space: nowrap;
+}
+
+.pv-help-attrib {
+  margin-top: 14px;
+}
+
+.pv-kbd {
+  display: inline-block;
+  padding: 2px 7px;
+  border: var(--border-subtle);
+  border-radius: 5px;
+  background: var(--bg-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-primary);
+}
+
+.pv-help-tara-box {
+  background: var(--accent-sage-bg);
+  padding: 12px 14px;
+  border: 1px solid var(--accent-sage-border);
+  border-radius: var(--radius-control);
+}
+
+/* About Modal */
+.pv-about-body {
+  gap: 12px;
+}
+
+.pv-about-desc {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.pv-about-kv {
+  grid-template-columns: 96px minmax(0, 1fr);
+}
+
+.pv-about-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pv-link-text {
+  color: var(--accent-sage-fg);
+  font-weight: 600;
+}
+
+/* Tara Modals */
+.pv-tara-modal {
+  max-width: 660px;
+}
+
+.pv-tara-lead {
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.pv-tara-steps-box {
+  background: var(--bg-muted);
+  border: var(--border-subtle);
+  border-radius: var(--radius-control);
+  padding: 12px 14px;
+}
+
+.pv-tara-intro-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.pv-tara-intro-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.pv-tara-intro-step-tag {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-sage-bg);
+  color: var(--accent-sage-fg);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pv-tara-record-banner {
+  background: var(--status-warn-bg);
+  color: var(--status-warn-fg);
+  border: 1px solid var(--status-warn-border);
+  border-radius: var(--radius-control);
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pv-tara-score-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.pv-tara-score-card {
+  background: var(--bg-surface-solid);
+  border: var(--border-subtle);
+  border-radius: var(--radius-control);
+  padding: 12px 14px;
+}
+
+.pv-tara-score-card.is-tara {
+  background: var(--accent-sage-bg);
+  border-color: var(--accent-sage-border);
+}
+
+.pv-tara-score-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.pv-tara-score-value {
+  margin: 4px 0 2px;
+  font-family: var(--font-mono);
+  font-size: 26px;
+  font-weight: 400;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pv-tara-score-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.pv-tara-tribute {
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--bg-muted);
+  border-left: 3px solid var(--accent-sage-border);
+  border-radius: var(--radius-control);
+  font-family: var(--font-serif);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.pv-tara-leaderboard-section {
+  background: var(--bg-muted);
+  border: var(--border-subtle);
+  border-radius: var(--radius-control);
+  padding: 12px 14px;
+}
+
+.pv-tara-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+
+.pv-tara-name-row .pv-input {
+  flex: 1 1 auto;
+}
+
+.pv-tara-leaderboard-table {
+  width: 100%;
+}
+
+.pv-tara-row-tara td {
+  background: var(--accent-sage-bg);
+  font-weight: 700;
+  color: var(--accent-sage-fg);
+}
+
+.pv-tara-row-latest td {
+  background: var(--bg-surface-solid);
+  font-weight: 600;
+}
+
+/* ---------- Hover Tooltip ---------- */
+.pv-tooltip {
+  position: fixed;
+  z-index: 160;
+  max-width: 300px;
+  padding: 7px 11px;
+  background: var(--accent-slate);
+  color: var(--text-inverse);
+  border-radius: var(--radius-control);
+  box-shadow: var(--sheet-shadow);
+  pointer-events: none;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.pv-tooltip[hidden] {
+  display: none;
+}
+
+.pv-tooltip-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text-inverse);
+}
+
+.pv-tooltip-kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #DCE6DF;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.pv-tooltip-desc {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.84);
+}
