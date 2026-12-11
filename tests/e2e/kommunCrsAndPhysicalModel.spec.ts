@@ -343,7 +343,7 @@ async function buildPhysicalModelGpkgFixtures(
       CREATE TABLE gk_befintliga_byggnader (fid INTEGER PRIMARY KEY AUTOINCREMENT, geom BLOB, byggnad_id TEXT, dxf_layer TEXT, entity_type TEXT);
       CREATE TABLE gk_fastighetsgranser (fid INTEGER PRIMARY KEY AUTOINCREMENT, geom BLOB, fastighet TEXT, dxf_layer TEXT, entity_type TEXT);
       CREATE TABLE gk_hojdkurvor (fid INTEGER PRIMARY KEY AUTOINCREMENT, geom BLOB, hojd REAL, dxf_layer TEXT, entity_type TEXT);
-      CREATE TABLE gk_ovrigt (fid INTEGER PRIMARY KEY AUTOINCREMENT, geom BLOB, dxf_layer TEXT, entity_type TEXT);
+      CREATE TABLE gk_ovrigt (fid INTEGER PRIMARY KEY AUTOINCREMENT, geom BLOB, dxf_layer TEXT, entity_type TEXT, text TEXT);
     `);
     for (const [tbl, gtype] of [
       ['gk_befintliga_byggnader', 'MULTIPOLYGON'],
@@ -466,6 +466,16 @@ async function buildPhysicalModelGpkgFixtures(
     gkDb.run(
       `INSERT INTO gk_ovrigt (fid, geom, dxf_layer, entity_type) VALUES (?, ?, ?, ?)`,
       [ovFid++, encodeGpkgGeom(detailLines, 3006), 'Gångstråk', 'LWPOLYLINE'],
+    );
+    gkDb.run(
+      `INSERT INTO gk_ovrigt (fid, geom, dxf_layer, entity_type, text) VALUES (?, ?, ?, ?, ?)`,
+      [
+        ovFid++,
+        encodeGpkgGeom({ type: 'Point', coordinates: [BASE_E + 25, BASE_N + 25] }, 3006),
+        'Fastighetsnummer',
+        'TEXT',
+        '145',
+      ],
     );
 
     fs.writeFileSync(gkOutPath, gkDb.export());
@@ -628,6 +638,43 @@ test('Spår A (kommun-CRS) & Spår B (Fysisk modell 3D, Frigolitskivor 1 m, Papp
   await expect(footer).toBeVisible();
   await expect(footer).toContainText('FYSISK MODELL — EJ JURIDISKT BINDANDE');
   await expect(footer).toContainText('Källa: Boverket, Planbestämmelsekatalogen');
+
+  // Verify B1 terrain span (gk_ovrigt free-text '145' must NOT pollute terrain heights)
+  const terrainSpanEl = page.getByTestId('pm-terrain-span');
+  await expect(terrainSpanEl).toBeVisible();
+  const spanText = await terrainSpanEl.innerText();
+  expect(spanText).toContain('Min–max höjd:');
+  expect(spanText).toContain('spänn');
+  expect(spanText).not.toContain('145');
+  await expect(page.getByTestId('pm-terrain-warning')).toHaveCount(0);
+
+  // Verify B3 workspace preset selector, oversized warning, custom dims, and persistence
+  const wsSelect = page.getByTestId('pm-workspace-preset');
+  await expect(wsSelect).toHaveValue('900x600');
+  await expect(page.getByTestId('pm-sheet-count')).toContainText('frigolitark');
+  await expect(page.getByTestId('pm-oversized-warning')).toHaveCount(0);
+
+  await wsSelect.selectOption('600x300');
+  await expect(page.getByTestId('pm-oversized-warning')).toBeVisible();
+  await expect(page.getByTestId('pm-oversized-warning')).toContainText('mindre skala');
+  await expect(page.getByTestId('pm-oversized-warning')).toContainText('delad modell');
+
+  await wsSelect.selectOption('custom');
+  await expect(page.getByTestId('pm-workspace-width-input')).toBeVisible();
+  await expect(page.getByTestId('pm-workspace-height-input')).toBeVisible();
+  await page.getByTestId('pm-workspace-width-input').fill('1000');
+  await page.getByTestId('pm-workspace-width-input').dispatchEvent('change');
+  await page.getByTestId('pm-workspace-height-input').fill('700');
+  await page.getByTestId('pm-workspace-height-input').dispatchEvent('change');
+  await expect(page.getByTestId('pm-oversized-warning')).toHaveCount(0);
+  await expect(page.getByTestId('pm-sheet-count')).toContainText('1000 × 700 mm');
+
+  await wsSelect.selectOption('900x600');
+  await expect(page.getByTestId('pm-workspace-preset')).toHaveValue('900x600');
+  // Persist workspace selection across Step 4 tab switch
+  await page.getByTestId('step4-tab-plankarta').click();
+  await page.getByTestId('step4-tab-fysisk_modell').click();
+  await expect(page.getByTestId('pm-workspace-preset')).toHaveValue('900x600');
 
   // Verify default scale 1:500 and that model frame > plan extent
   await expect(page.getByTestId('pm-scale-select')).toHaveValue('500');
@@ -795,11 +842,13 @@ test('Spår A (kommun-CRS) & Spår B (Fysisk modell 3D, Frigolitskivor 1 m, Papp
     'hus_forslag.stl',
     'hus_omgivning.stl',
     'hus_alla.obj',
-    'mark_frigolit_1m.dxf',
-    'mark_frigolit_1m.svg',
+    'mark_frigolit_1m_ark_01.dxf',
+    'mark_frigolit_1m_ark_01.svg',
+    'mark_frigolit_1m_ark_02.dxf',
+    'mark_frigolit_1m_ark_02.svg',
     'mark_3d_terrang.stl',
-    'vag_hordgjort_papp.dxf',
-    'vag_hordgjort_papp.svg',
+    'vag_hordgjort_papp_ark_01.dxf',
+    'vag_hordgjort_papp_ark_01.svg',
     'vag_hordgjort_papp_1_1.pdf',
     'hus_monteringskarta.pdf',
     '00_modellinfo.txt',
@@ -823,6 +872,161 @@ test('Spår A (kommun-CRS) & Spår B (Fysisk modell 3D, Frigolitskivor 1 m, Papp
 
   expect(blockedRequests).toEqual([]);
   expect(pageErrors).toEqual([]);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Fysisk modell B1–B2: textbrusfiltrering, outlier- & brantterrängvarning samt 40-skivstak', async ({
+  context,
+  page,
+}) => {
+  test.setTimeout(90_000);
+  expect(fs.existsSync(DIST_HTML_PATH), 'dist/plankan.html must exist').toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plankan-e2e-b12-'));
+  try {
+    const planGpkgPath = path.join(tmpDir, 'steep_plan.gpkg');
+    const gkGpkgPath = path.join(tmpDir, 'steep_gk.gpkg');
+    await buildPhysicalModelGpkgFixtures(planGpkgPath, gkGpkgPath);
+
+    // Replace grundkarta contours with steep 10..58 m slope, an outlier point (+190 m),
+    // and noisy free-text ('299') on gk_ovrigt.
+    const wasmBinary = fs.readFileSync(SQL_WASM_PATH);
+    const SQL = await initSqlJs({ wasmBinary: new Uint8Array(wasmBinary).buffer });
+    const gkDb = new SQL.Database(fs.readFileSync(gkGpkgPath));
+    try {
+      gkDb.run('DELETE FROM gk_hojdkurvor');
+      const steepLevels = [
+        [-60, 10],
+        [-20, 23],
+        [20, 36],
+        [60, 49],
+        [100, 62],
+      ] as const;
+      steepLevels.forEach(([dx, z], i) => {
+        const line: WkbMultiLineString = {
+          type: 'MultiLineString',
+          coordinates: [
+            [
+              [BASE_E + dx, BASE_N - 150, z],
+              [BASE_E + dx, BASE_N + 150, z],
+            ],
+          ],
+        };
+        gkDb.run(
+          `INSERT INTO gk_hojdkurvor (fid, geom, hojd, dxf_layer, entity_type) VALUES (?, ?, ?, ?, ?)`,
+          [i + 1, encodeGpkgGeom(line, 3006, true), z, 'Höjdkurva_1m', 'LWPOLYLINE'],
+        );
+      });
+
+      // Add explicit height table with an isolated +190 m outlier point
+      gkDb.run(
+        `CREATE TABLE gk_hojd (fid INTEGER PRIMARY KEY AUTOINCREMENT, geom BLOB, hojd REAL, dxf_layer TEXT, entity_type TEXT);`,
+      );
+      gkDb.run(
+        `INSERT INTO gpkg_contents (table_name, data_type, identifier, description, min_x, min_y, max_x, max_y, srs_id)
+         VALUES ('gk_hojd', 'features', 'gk_hojd', '', ?, ?, ?, ?, 3006)`,
+        [BASE_E - 120, BASE_N - 120, BASE_E + 180, BASE_N + 200],
+      );
+      gkDb.run(
+        `INSERT INTO gpkg_geometry_columns (table_name, column_name, geometry_type_name, srs_id, z, m)
+         VALUES ('gk_hojd', 'geom', 'POINT', 3006, 1, 0)`,
+      );
+      gkDb.run(
+        `INSERT INTO gk_hojd (fid, geom, hojd, dxf_layer, entity_type) VALUES (?, ?, ?, ?, ?)`,
+        [
+          1,
+          encodeGpkgGeom({ type: 'Point', coordinates: [BASE_E + 10, BASE_N + 10, 190] }, 3006, true),
+          190,
+          'Markhojd',
+          'POINT',
+        ],
+      );
+
+      // Add high free-text number on gk_ovrigt that must NEVER become an elevation point
+      gkDb.run(
+        `INSERT INTO gk_ovrigt (fid, geom, dxf_layer, entity_type, text) VALUES (?, ?, ?, ?, ?)`,
+        [
+          99,
+          encodeGpkgGeom({ type: 'Point', coordinates: [BASE_E + 20, BASE_N + 20] }, 3006),
+          'Fastighetsnummer',
+          'TEXT',
+          '299',
+        ],
+      );
+
+      fs.writeFileSync(gkGpkgPath, gkDb.export());
+    } finally {
+      gkDb.close();
+    }
+
+    await context.route('**', (route) => {
+      const u = route.request().url();
+      if (u.startsWith('file:') || u.startsWith('data:') || u.startsWith('blob:')) {
+        return route.continue();
+      }
+      return route.abort();
+    });
+
+    await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
+    await settleFrames(page);
+
+    const fcPlan = page.waitForEvent('filechooser');
+    await page.getByTestId('start-open-gpkg-btn').click();
+    await (await fcPlan).setFiles(planGpkgPath);
+    await expect(page.getByTestId('plan-layers-table')).toBeVisible({ timeout: 15_000 });
+
+    const fcGk = page.waitForEvent('filechooser');
+    await page.getByTestId('open-grundkarta-btn').click();
+    await (await fcGk).setFiles(gkGpkgPath);
+    await expect(page.getByTestId('grundkarta-layers-table')).toBeVisible({ timeout: 15_000 });
+
+    await page.locator('[data-step="5"]').click();
+    await page.getByTestId('step4-tab-fysisk_modell').click();
+
+    // B1: Terrain span excludes '299' text noise and '+190' outlier, and warns about steep span + rejected outlier
+    const terrainSpan = page.getByTestId('pm-terrain-span');
+    await expect(terrainSpan).toBeVisible();
+    await expect(terrainSpan).not.toContainText('299');
+    await expect(terrainSpan).not.toContainText('190');
+    const terrainWarn = page.getByTestId('pm-terrain-warning');
+    await expect(terrainWarn).toBeVisible();
+    await expect(terrainWarn).toContainText('Ovanligt stort höjdspann');
+    await expect(terrainWarn).toContainText('filtrerades bort');
+
+    // B2: Slice limit (> 40) halts automatic slicing and shows suggested step + smooth terrain action
+    const sliceWarn = page.getByTestId('pm-slice-limit-warning');
+    await expect(sliceWarn).toBeVisible();
+    await expect(sliceWarn).toContainText('40');
+    await expect(sliceWarn).toContainText('ekvidistans');
+    await expect(sliceWarn).toContainText('utsnitt');
+
+    await page.getByTestId('pm-subview-slices').click();
+    const sliceCountHalted = await page
+      .getByTestId('pm-slices-canvas')
+      .evaluate((el) => Number((el as HTMLCanvasElement).dataset.sliceCount ?? '-1'));
+    expect(sliceCountHalted).toBe(0);
+
+    // Apply suggested step -> clears slice limit warning and generates <= 40 slices
+    await page.getByTestId('pm-apply-suggested-step-btn').click();
+    await expect(page.getByTestId('pm-slice-limit-warning')).toHaveCount(0);
+    const sliceCountAfterStep = await page
+      .getByTestId('pm-slices-canvas')
+      .evaluate((el) => Number((el as HTMLCanvasElement).dataset.sliceCount ?? '0'));
+    expect(sliceCountAfterStep).toBeGreaterThan(0);
+    expect(sliceCountAfterStep).toBeLessThanOrEqual(40);
+
+    // Trigger limit again via 1 m contour step and switch to Slät 3D-terräng
+    const stepInp = page.getByTestId('pm-contour-step-input');
+    await stepInp.fill('1');
+    await stepInp.dispatchEvent('change');
+    await expect(page.getByTestId('pm-slice-limit-warning')).toBeVisible();
+
+    await page.getByTestId('pm-switch-smooth-terrain-btn').click();
+    await expect(page.getByTestId('pm-slice-limit-warning')).toHaveCount(0);
+    await expect(page.getByTestId('pm-terrain-smooth')).toHaveClass(/is-active/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

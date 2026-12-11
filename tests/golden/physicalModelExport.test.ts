@@ -13,15 +13,20 @@ import {
   buildTerrainDemGrid,
   buildTerrainMesh3d,
   extractTerrainSlices,
+  sampleTerrainZ,
 } from '../../src/engine/terrainSlices';
 import type { EngineFeature, PlanLayersMap, PlanMetadata, Polygon2D, Ring2D } from '../../src/engine/types';
 import {
   exportAssemblyKeyPdf,
   exportPavingCardboardDxf,
+  exportPavingCardboardPaginatedDxf,
+  exportPavingCardboardPaginatedSvg,
   exportPavingCardboardPdf,
   exportPavingCardboardSvg,
   exportPhysicalModelZip,
   exportTerrainSlicesDxf,
+  exportTerrainSlicesPaginatedDxf,
+  exportTerrainSlicesPaginatedSvg,
   exportTerrainSlicesSvg,
 } from '../../src/io/modelPackageExport';
 import {
@@ -29,6 +34,8 @@ import {
   exportPhysicalBuildingsToObj,
   exportTerrainMeshToBinaryStl,
   inspectBinaryStl,
+  validateBinaryStlWatertight,
+  validateMeshWatertight,
 } from '../../src/three/stlExport';
 
 function makeRectRing(x0: number, y0: number, x1: number, y1: number): Ring2D {
@@ -340,7 +347,7 @@ describe('physicalModelExport (Spår B del 2)', () => {
     expect(propTerrainStats.maxMm[2]).toBeCloseTo(maxPropRidgeMm, 2);
     expect(propTerrainStats.minMm[2]).toBeGreaterThan(10); // elevated terrain RH2000
 
-    // 3. Watertight 3D terrain mesh STL (stepped & smooth)
+    // 3. Watertight 3D terrain mesh STL (stepped & smooth) + buildings STL watertightness
     const steppedMesh = buildTerrainMesh3d(grid, cfgTerrain, 'stepped');
     const smoothMesh = buildTerrainMesh3d(grid, cfgTerrain, 'smooth');
     const steppedStl = exportTerrainMeshToBinaryStl(steppedMesh, cfgTerrain);
@@ -350,6 +357,22 @@ describe('physicalModelExport (Spår B del 2)', () => {
     expect(steppedStats.maxMm[0] - steppedStats.minMm[0]).toBeCloseTo(frame.widthMm, 1);
     expect(smoothStats.maxMm[0] - smoothStats.minMm[0]).toBeCloseTo(frame.widthMm, 1);
     expect(smoothStats.minMm[2]).toBeCloseTo(smoothMesh.baseZ * frame.mmPerM, 2);
+
+    for (const [label, stlBytes] of [
+      ['stepped terrain', steppedStl],
+      ['smooth terrain', smoothStl],
+      ['proposal buildings', propFlatStl],
+      ['proposal buildings terrain_coords', propTerrainStl],
+      ['surrounding buildings', surrFlatStl],
+    ] as const) {
+      const wt = validateBinaryStlWatertight(stlBytes);
+      expect(wt.openEdges, `${label} openEdges`).toBe(0);
+      expect(wt.nonManifoldEdges, `${label} nonManifoldEdges`).toBe(0);
+      expect(wt.degenerateTriangles, `${label} degenerateTriangles`).toBe(0);
+      expect(wt.isWatertight, `${label} isWatertight`).toBe(true);
+    }
+    expect(validateMeshWatertight(steppedMesh).isWatertight).toBe(true);
+    expect(validateMeshWatertight(smoothMesh).isWatertight).toBe(true);
 
     // 4. OBJ + MTL export
     const objRes = exportPhysicalBuildingsToObj(buildings, cfgFlat);
@@ -444,7 +467,7 @@ describe('physicalModelExport (Spår B del 2)', () => {
     const loadedMulti = await PDFDocument.load(multiPagePdf);
     expect(loadedMulti.getPageCount()).toBe(2);
 
-    // 7. Complete ZIP package
+    // 7. Complete ZIP package (with per-sheet ark_01..ark_NN DXF/SVG naming)
     const zipBytes = await exportPhysicalModelZip({
       buildings,
       terrainSlices: slices,
@@ -453,6 +476,7 @@ describe('physicalModelExport (Spår B del 2)', () => {
       frame,
       cfg,
       meta,
+      workspace: '900x600',
     });
     const unzipped = unzipSync(zipBytes);
     const expectedFiles = [
@@ -460,11 +484,11 @@ describe('physicalModelExport (Spår B del 2)', () => {
       'hus_omgivning.stl',
       'hus_alla.obj',
       'hus_alla.mtl',
-      'mark_frigolit_1m.dxf',
-      'mark_frigolit_1m.svg',
+      'mark_frigolit_1m_ark_01.dxf',
+      'mark_frigolit_1m_ark_01.svg',
       'mark_3d_terrang.stl',
-      'vag_hordgjort_papp.dxf',
-      'vag_hordgjort_papp.svg',
+      'vag_hordgjort_papp_ark_01.dxf',
+      'vag_hordgjort_papp_ark_01.svg',
       'vag_hordgjort_papp_1_1.pdf',
       'hus_monteringskarta.pdf',
       '00_modellinfo.txt',
@@ -477,9 +501,26 @@ describe('physicalModelExport (Spår B del 2)', () => {
     assertValidBinaryStl(unzipped['hus_forslag.stl'], { expectPositiveSignedVolume: true });
     assertValidBinaryStl(unzipped['hus_omgivning.stl'], { expectPositiveSignedVolume: true });
     assertValidBinaryStl(unzipped['mark_3d_terrang.stl'], { expectPositiveSignedVolume: true });
+    expect(validateBinaryStlWatertight(unzipped['hus_forslag.stl']).isWatertight).toBe(true);
+    expect(validateBinaryStlWatertight(unzipped['hus_omgivning.stl']).isWatertight).toBe(true);
+    expect(validateBinaryStlWatertight(unzipped['mark_3d_terrang.stl']).isWatertight).toBe(true);
     expect(strFromU8(unzipped['vag_hordgjort_papp_1_1.pdf'].slice(0, 5))).toBe('%PDF-');
     expect(strFromU8(unzipped['hus_monteringskarta.pdf'].slice(0, 5))).toBe('%PDF-');
     expect(strFromU8(unzipped['00_modellinfo.txt'])).toContain(CATALOG_ATTRIBUTION);
+
+    // 8. Paginated workspace export & oversized warning verification
+    const slicesPagDxf = exportTerrainSlicesPaginatedDxf(slices, frame, { workspace: '900x600' });
+    const slicesPagSvg = exportTerrainSlicesPaginatedSvg(slices, frame, { workspace: '900x600' });
+    expect(slicesPagDxf.sheets.length).toBeGreaterThanOrEqual(2);
+    expect(slicesPagSvg.sheets.length).toBe(slicesPagDxf.sheets.length);
+    expect(slicesPagDxf.sheets[0].filename).toBe('mark_frigolit_1m_ark_01.dxf');
+    expect(slicesPagDxf.sheets[1].filename).toBe('mark_frigolit_1m_ark_02.dxf');
+
+    const smallPaving = exportPavingCardboardPaginatedDxf(cutout, frame, { workspace: '600x300' });
+    const smallPavingSvg = exportPavingCardboardPaginatedSvg(cutout, frame, { workspace: '600x300' });
+    expect(smallPaving.oversizedParts.length).toBeGreaterThan(0);
+    expect(smallPaving.warning).toContain('delad modell');
+    expect(smallPavingSvg.sheets[0].filename).toBe('vag_hordgjort_papp_ark_01.svg');
   });
 
   it('handles courtyard buildings with inner holes and empty-input edge cases cleanly', async () => {
@@ -557,6 +598,41 @@ describe('physicalModelExport (Spår B del 2)', () => {
 
     const courtyardStl = exportPhysicalBuildingsToBinaryStl(buildings, cfg, 'proposal');
     assertValidBinaryStl(courtyardStl, { expectPositiveSignedVolume: true });
+    const courtyardWt = validateBinaryStlWatertight(courtyardStl);
+    expect(courtyardWt.openEdges).toBe(0);
+    expect(courtyardWt.nonManifoldEdges).toBe(0);
+    expect(courtyardWt.isWatertight).toBe(true);
+
+    // Checkerboard saddle terrain STL watertightness after Float32 STL export
+    const saddleGrid = {
+      ...grid,
+      cols: 5,
+      rows: 5,
+      cellSizeXM: frame.widthM / 4,
+      cellSizeYM: frame.heightM / 4,
+      heights: Float64Array.from(
+        [
+          10, 12, 10, 12, 10,
+          12, 10, 12, 10, 12,
+          10, 12, 10, 12, 10,
+          12, 10, 12, 10, 12,
+          10, 12, 10, 12, 10,
+        ],
+      ),
+      minZ: 10,
+      maxZ: 12,
+    };
+    const saddleSteppedMesh = buildTerrainMesh3d(
+      { ...saddleGrid, sampleZ: (x, y) => sampleTerrainZ(saddleGrid, x, y) },
+      cfg,
+      'stepped',
+    );
+    const saddleStl = exportTerrainMeshToBinaryStl(saddleSteppedMesh, cfg);
+    assertValidBinaryStl(saddleStl, { expectPositiveSignedVolume: true });
+    const saddleStlWt = validateBinaryStlWatertight(saddleStl);
+    expect(saddleStlWt.openEdges).toBe(0);
+    expect(saddleStlWt.nonManifoldEdges).toBe(0);
+    expect(saddleStlWt.isWatertight).toBe(true);
 
     // Empty-input edge cases
     const emptyStl = exportPhysicalBuildingsToBinaryStl([], cfg, 'all');

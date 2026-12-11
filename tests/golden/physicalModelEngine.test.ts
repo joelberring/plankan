@@ -10,10 +10,16 @@ import {
   worldToModelLocal2D,
 } from '../../src/engine/physicalModel';
 import {
+  MAX_RECOMMENDED_SLICES,
+  MODEL_WORKSPACE_PRESETS,
   buildTerrainDemGrid,
   buildTerrainMesh3d,
+  computeEstimatedSliceCount,
   extractTerrainSlices,
+  extractTerrainSlicesWithStatus,
+  paginateTerrainSlicesToSheets,
   sampleTerrainZ,
+  validateTerrainMeshWatertight,
 } from '../../src/engine/terrainSlices';
 import {
   buildPavingCardboardCutout,
@@ -233,6 +239,10 @@ describe('physicalModelEngine (Spår B del 1)', () => {
       for (let i = 0; i < mesh.normalsM.length; i++) {
         expect(Number.isFinite(mesh.normalsM[i])).toBe(true);
       }
+      const wt = validateTerrainMeshWatertight(mesh);
+      expect(wt.openEdges).toBe(0);
+      expect(wt.nonManifoldEdges).toBe(0);
+      expect(wt.isWatertight).toBe(true);
     }
 
     // Explicit < 12 mm2 tiny island filtering test on a synthetic DEM bump at 1:500
@@ -518,5 +528,169 @@ describe('physicalModelEngine (Spår B del 1)', () => {
       cfg,
     );
     expect(clCutout.cutPolygonsMm.length).toBe(1);
+  });
+
+  it('filters gk_ovrigt/unclassified text noise, clips to frame+margin, rejects outliers, enforces 40-slice limit, paginates workspace sheets, and produces watertight stepped saddle meshes (B1-B4)', () => {
+    const planRect: Polygon2D = [makeRectRing(E0 - 40, N0 - 40, E0 + 40, N0 + 40)];
+    const planLayers = makeEmptyPlanLayers(planRect);
+    const cfg = createDefaultPhysicalModelConfig({
+      scaleDenominator: 500,
+      contourStepM: 1,
+      marginM: 60,
+      sockelDepthM: 2,
+    });
+    const frame = computeModelFrame(planLayers, cfg);
+
+    // Normal contours from 10 to 14 m
+    const gkContours: EngineFeature[] = [-100, -50, 0, 50, 100].map((dx, i) => ({
+      fid: i + 1,
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [E0 + dx, N0 - 150, 10 + i],
+          [E0 + dx, N0 + 150, 10 + i],
+        ],
+      },
+      properties: { dxf_layer: 'Hojdkurva - glhB' },
+    }));
+    // Add an out-of-frame distant contour (> frame/2 + marginM = 124 m) with crazy elevation 250 m
+    gkContours.push({
+      fid: 99,
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [E0 + 180, N0 - 150, 250],
+          [E0 + 180, N0 + 150, 250],
+        ],
+      },
+      properties: { dxf_layer: 'Hojdkurva - glhB' },
+    });
+
+    const gkPoints: EngineFeature[] = [
+      // Free text on gk_ovrigt / unclassified layers MUST NOT become spot heights!
+      {
+        fid: 201,
+        geometry: { type: 'Point', coordinates: [E0 + 10, N0 + 10] },
+        properties: { table_name: 'gk_ovrigt', dxf_layer: 'Fastighetsnummer', entity_type: 'TEXT', text: '145' },
+      },
+      {
+        fid: 202,
+        geometry: { type: 'Point', coordinates: [E0 - 10, N0 - 10] },
+        properties: { dxf_layer: 'Oklassificerat', label: '88', beteckning: '88' },
+      },
+      // Isolated +65 m outlier point on explicit height layer -> rejected by MAD + neighbor median filter
+      {
+        fid: 203,
+        geometry: { type: 'Point', coordinates: [E0 + 5, N0 + 5, 65] },
+        properties: { table_name: 'gk_hojd', dxf_layer: 'Markhojd' },
+      },
+      // Isolated -50 m outlier point on explicit height layer -> rejected
+      {
+        fid: 204,
+        geometry: { type: 'Point', coordinates: [E0 - 5, N0 - 5, -50] },
+        properties: { table_name: 'gk_hojd', dxf_layer: 'Markhojd' },
+      },
+    ];
+
+    const grid = buildTerrainDemGrid(planLayers, gkContours, gkPoints, frame, 4);
+    expect(grid.minZ).toBeGreaterThanOrEqual(9.5);
+    expect(grid.maxZ).toBeLessThanOrEqual(14.5);
+    expect(grid.spanM).toBeCloseTo(grid.maxZ - grid.minZ, 6);
+    expect(grid.rejectedOutliersCount).toBeGreaterThanOrEqual(2);
+    expect(grid.unreasonableSpanWarning).toBeNull();
+
+    // B1: Steep terrain > 40 m over 300 m triggers unreasonableSpanWarning
+    const steepContours: EngineFeature[] = [
+      {
+        fid: 1,
+        geometry: { type: 'LineString', coordinates: [[E0 - 100, N0 - 100, 10], [E0 - 100, N0 + 100, 10]] },
+        properties: { dxf_layer: 'Hojdkurva - glhB' },
+      },
+      {
+        fid: 2,
+        geometry: { type: 'LineString', coordinates: [[E0 - 50, N0 - 100, 22], [E0 - 50, N0 + 100, 22]] },
+        properties: { dxf_layer: 'Hojdkurva - glhB' },
+      },
+      {
+        fid: 3,
+        geometry: { type: 'LineString', coordinates: [[E0, N0 - 100, 34], [E0, N0 + 100, 34]] },
+        properties: { dxf_layer: 'Hojdkurva - glhB' },
+      },
+      {
+        fid: 4,
+        geometry: { type: 'LineString', coordinates: [[E0 + 50, N0 - 100, 46], [E0 + 50, N0 + 100, 46]] },
+        properties: { dxf_layer: 'Hojdkurva - glhB' },
+      },
+      {
+        fid: 5,
+        geometry: { type: 'LineString', coordinates: [[E0 + 100, N0 - 100, 58], [E0 + 100, N0 + 100, 58]] },
+        properties: { dxf_layer: 'Hojdkurva - glhB' },
+      },
+    ];
+    const steepGrid = buildTerrainDemGrid(planLayers, steepContours, [], frame, 4);
+    expect(steepGrid.spanM).toBeGreaterThan(40);
+    expect(steepGrid.unreasonableSpanWarning).not.toBeNull();
+    expect(steepGrid.diagnostics.gradientPer300M).toBeGreaterThan(40);
+
+    // B2: MAX_RECOMMENDED_SLICES = 40 halts automatic slicing and suggests stepM <= 40 slices
+    expect(MAX_RECOMMENDED_SLICES).toBe(40);
+    expect(computeEstimatedSliceCount(10, 58, 1)).toBeGreaterThan(40);
+    const sliceRes = extractTerrainSlicesWithStatus(steepGrid, cfg);
+    expect(sliceRes.slices).toEqual([]);
+    expect(sliceRes.sliceLimitExceeded).not.toBeNull();
+    expect(sliceRes.sliceLimitExceeded!.max).toBe(40);
+    expect(sliceRes.sliceLimitExceeded!.count).toBeGreaterThan(40);
+    expect(
+      computeEstimatedSliceCount(
+        steepGrid.minZ,
+        steepGrid.maxZ,
+        sliceRes.sliceLimitExceeded!.suggestedStepM,
+      ),
+    ).toBeLessThanOrEqual(40);
+
+    // B3: Workspace presets & sheet pagination + oversized part detection
+    expect(MODEL_WORKSPACE_PRESETS['600x300']).toEqual({
+      id: '600x300',
+      label: '600 × 300 mm',
+      widthMm: 600,
+      heightMm: 300,
+    });
+    const normalSlices = extractTerrainSlices(grid, cfg);
+    const paginated900 = paginateTerrainSlicesToSheets(normalSlices, frame, '900x600');
+    expect(paginated900.oversizedParts).toEqual([]);
+    expect(paginated900.sheets.length).toBeGreaterThanOrEqual(2);
+    const paginatedSmall = paginateTerrainSlicesToSheets(normalSlices, frame, '600x300');
+    expect(paginatedSmall.oversizedParts.length).toBeGreaterThan(0);
+    expect(paginatedSmall.warning).toContain('delad modell');
+
+    // B4: Checkerboard saddle terrain mesh in stepped mode is strictly 2-manifold & watertight
+    const saddleGrid = {
+      ...grid,
+      cols: 5,
+      rows: 5,
+      cellSizeXM: frame.widthM / 4,
+      cellSizeYM: frame.heightM / 4,
+      heights: Float64Array.from(
+        [
+          10, 12, 10, 12, 10,
+          12, 10, 12, 10, 12,
+          10, 12, 10, 12, 10,
+          12, 10, 12, 10, 12,
+          10, 12, 10, 12, 10,
+        ],
+      ),
+      minZ: 10,
+      maxZ: 12,
+    };
+    const saddleStepped = buildTerrainMesh3d(
+      { ...saddleGrid, sampleZ: (x, y) => sampleTerrainZ(saddleGrid, x, y) },
+      cfg,
+      'stepped',
+    );
+    const saddleWt = validateTerrainMeshWatertight(saddleStepped);
+    expect(saddleWt.triangleCount).toBeGreaterThan(20);
+    expect(saddleWt.openEdges).toBe(0);
+    expect(saddleWt.nonManifoldEdges).toBe(0);
+    expect(saddleWt.isWatertight).toBe(true);
   });
 });
