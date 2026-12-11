@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
@@ -34,7 +35,9 @@ test('F5 offline Edge E2E: import test_stockholm.dxf via Blob Web Worker -> laye
 
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  const failedRequests: string[] = [];
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plankan-e2e-'));
+  try {
+    const failedRequests: string[] = [];
   const pageErrors: string[] = [];
 
   await context.route('**', (route) => {
@@ -54,11 +57,13 @@ test('F5 offline Edge E2E: import test_stockholm.dxf via Blob Web Worker -> laye
   await page.evaluate(() => document.fonts.ready);
 
   // 1. Import fixtures/demo/test_stockholm.dxf from Startvy via Blob Web Worker
+  const fixtureDxfCopy = path.join(tmpDir, 'test_stockholm.dxf');
+  fs.copyFileSync(FIXTURE_DXF_PATH, fixtureDxfCopy);
   const [gkChooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.locator('[data-testid="start-open-grundkarta-btn"]').click(),
   ]);
-  await gkChooser.setFiles(FIXTURE_DXF_PATH);
+  await gkChooser.setFiles(fixtureDxfCopy);
   await expect(page.locator('[data-testid="open-grundkarta-dxf-input"]')).toBeVisible();
 
   // Verify grouped Grundkarta layers table & layerPanel render
@@ -188,7 +193,7 @@ test('F5 offline Edge E2E: import test_stockholm.dxf via Blob Web Worker -> laye
   expect(cachedRecord?.layerKeys).toContain('gk_vagmittlinjer');
 
   // 4. Import a synthetic 20 MB DXF via the inline Blob Web Worker while measuring rAF responsiveness
-  const dxf20MbPath = testInfo.outputPath('synthetic_20mb.dxf');
+  const dxf20MbPath = path.join(tmpDir, 'synthetic_20mb.dxf');
   const dxf20MbText = buildSyntheticDxf(20 * 1024 * 1024);
   fs.writeFileSync(dxf20MbPath, dxf20MbText, 'utf8');
   expect(fs.statSync(dxf20MbPath).size).toBeGreaterThanOrEqual(20 * 1024 * 1024);
@@ -277,4 +282,7 @@ test('F5 offline Edge E2E: import test_stockholm.dxf via Blob Web Worker -> laye
 
   expect(failedRequests).toEqual([]);
   expect(pageErrors).toEqual([]);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

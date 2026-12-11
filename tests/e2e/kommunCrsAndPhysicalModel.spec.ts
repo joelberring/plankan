@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -529,15 +530,17 @@ function assertValidBinaryStl(bytes: Uint8Array, label: string): number {
 test('Spår A (kommun-CRS) & Spår B (Fysisk modell 3D, Frigolitskivor 1 m, Papp & Fräs, STL/DXF/SVG/PDF/ZIP)', async ({
   context,
   page,
-}, testInfo) => {
+}) => {
   test.setTimeout(120_000);
   expect(fs.existsSync(DIST_HTML_PATH), 'dist/plankan.html must exist').toBe(true);
 
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  const planGpkgPath = testInfo.outputPath('pm_plan.gpkg');
-  const gkGpkgPath = testInfo.outputPath('pm_grundkarta.gpkg');
-  await buildPhysicalModelGpkgFixtures(planGpkgPath, gkGpkgPath);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plankan-e2e-'));
+  try {
+    const planGpkgPath = path.join(tmpDir, 'pm_plan.gpkg');
+    const gkGpkgPath = path.join(tmpDir, 'pm_grundkarta.gpkg');
+    await buildPhysicalModelGpkgFixtures(planGpkgPath, gkGpkgPath);
 
   const blockedRequests: string[] = [];
   const pageErrors: string[] = [];
@@ -820,4 +823,7 @@ test('Spår A (kommun-CRS) & Spår B (Fysisk modell 3D, Frigolitskivor 1 m, Papp
 
   expect(blockedRequests).toEqual([]);
   expect(pageErrors).toEqual([]);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

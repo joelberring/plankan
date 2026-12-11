@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
@@ -395,11 +396,14 @@ test.describe('Block 1-7 (Fas 1-4) Full End-to-End Workflow', () => {
       await page.getByTestId('pb-offline-tag-btn').click();
       await expect(page.getByTestId('pb-readiness-status')).toContainText('NGP_READY');
 
-      // Enter dummy API key & offline endpoint -> verify deterministic fallback and zero key leakage
+      // Enter dummy API key & offline endpoint -> verify consent gating, deterministic fallback and zero key leakage
       const DUMMY_API_KEY = 'sk-dummy-secret-block17-never-leak-987654';
       await page.getByTestId('pb-ai-endpoint').fill('http://127.0.0.1:9/offline');
-      await page.getByTestId('pb-ai-model').fill('gpt-4o-mini');
+      await page.getByTestId('pb-ai-model').fill('test-model');
       await page.getByTestId('pb-ai-key').fill(DUMMY_API_KEY);
+      await expect(page.getByTestId('pb-ai-tag-btn')).toBeDisabled();
+      await page.getByTestId('ai-external-consent-checkbox').check();
+      await expect(page.getByTestId('pb-ai-tag-btn')).toBeEnabled();
       await page.getByTestId('pb-ai-tag-btn').click();
       await expect(page.getByTestId('step5-feedback')).toContainText('offline-autotaggning');
       await expect(page.getByTestId('pb-readiness-status')).toContainText('NGP_READY');
@@ -622,19 +626,24 @@ test.describe('Block 1-7 (Fas 1-4) Full End-to-End Workflow', () => {
         page.waitForEvent('download'),
         page.getByTestId('export-ngp-btn').click(),
       ]);
-      const savedNgpPath = testInfo.outputPath('reimport_detaljplan_ngp_v4.geojson');
-      await ngpDl.saveAs(savedNgpPath);
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plankan-e2e-'));
+      try {
+        const savedNgpPath = path.join(tmpDir, 'reimport_detaljplan_ngp_v4.geojson');
+        await ngpDl.saveAs(savedNgpPath);
 
-      // ---------------------------------------------------------------------
-      // 7. Re-import detaljplan_ngp_v4.geojson in Step 1 (open-ngp-btn)
-      // ---------------------------------------------------------------------
-      await page.locator('nav[aria-label="Arbetssteg"] button[data-step="1"]').click();
-      await expect(page.getByTestId('open-ngp-btn')).toBeVisible();
-      const [ngpChooser] = await Promise.all([
-        page.waitForEvent('filechooser'),
-        page.getByTestId('open-ngp-btn').click(),
-      ]);
-      await ngpChooser.setFiles(savedNgpPath);
+        // ---------------------------------------------------------------------
+        // 7. Re-import detaljplan_ngp_v4.geojson in Step 1 (open-ngp-btn)
+        // ---------------------------------------------------------------------
+        await page.locator('nav[aria-label="Arbetssteg"] button[data-step="1"]').click();
+        await expect(page.getByTestId('open-ngp-btn')).toBeVisible();
+        const [ngpChooser] = await Promise.all([
+          page.waitForEvent('filechooser'),
+          page.getByTestId('open-ngp-btn').click(),
+        ]);
+        await ngpChooser.setFiles(savedNgpPath);
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
 
       await expect(page.getByTestId('plan-layers-table')).toBeVisible();
       await expect(page.getByTestId('provisions-sections-table')).toBeVisible();

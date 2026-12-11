@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
@@ -168,45 +169,50 @@ test('F4 offline Edge E2E: new plan -> draw plangräns -> Fyll yta B & GATA -> h
   const downloadPromise = page.waitForEvent('download');
   await page.locator('[data-testid="save-gpkg-btn"]').click();
   const download = await downloadPromise;
-  const savedGpkgPath = testInfo.outputPath('f4_roundtrip_plan.gpkg');
-  await download.saveAs(savedGpkgPath);
-  expect(fs.statSync(savedGpkgPath).size).toBeGreaterThan(1024);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plankan-e2e-'));
+  try {
+    const savedGpkgPath = path.join(tmpDir, 'f4_roundtrip_plan.gpkg');
+    await download.saveAs(savedGpkgPath);
+    expect(fs.statSync(savedGpkgPath).size).toBeGreaterThan(1024);
 
-  // 10. Validate saved .gpkg via QGIS Python (read_features + validate_detaljplan)
-  if (isQgisPythonAvailable()) {
-    const pyCheck = pyInspectGpkg(savedGpkgPath);
-    expect(pyCheck.validation.error_count, JSON.stringify(pyCheck.validation.issues)).toBe(0);
-    expect(pyCheck.validation.is_valid).toBe(true);
-    expect(pyCheck.layerCounts.planomrade).toBe(1);
-    expect(pyCheck.layerCounts.anvandningsomrade).toBe(2);
-    expect(pyCheck.layerCounts.egenskapsomrade).toBe(1);
-    expect(pyCheck.layerCounts.administrativ_bestammelse).toBe(1);
-    expect(pyCheck.layerCounts.planbestammelser).toBe(4);
+    // 10. Validate saved .gpkg via QGIS Python (read_features + validate_detaljplan)
+    if (isQgisPythonAvailable()) {
+      const pyCheck = pyInspectGpkg(savedGpkgPath);
+      expect(pyCheck.validation.error_count, JSON.stringify(pyCheck.validation.issues)).toBe(0);
+      expect(pyCheck.validation.is_valid).toBe(true);
+      expect(pyCheck.layerCounts.planomrade).toBe(1);
+      expect(pyCheck.layerCounts.anvandningsomrade).toBe(2);
+      expect(pyCheck.layerCounts.egenskapsomrade).toBe(1);
+      expect(pyCheck.layerCounts.administrativ_bestammelse).toBe(1);
+      expect(pyCheck.layerCounts.planbestammelser).toBe(4);
 
-    // Verify metadata, B, GATA, h₁, and admin provisions survived into Python GeoPackage
-    expect(String(pyCheck.layers.planomrade[0].properties.plannamn)).toBe('Kv. F4-Test');
-    expect(String(pyCheck.layers.planomrade[0].properties.kommunkod)).toBe('0380');
-    expect(String(pyCheck.layers.planomrade[0].properties.kommunnamn)).toBe('Uppsala');
-    expect(String(pyCheck.layers.planomrade[0].properties.diarienummer)).toBe('Dnr 2026-00001');
-    const uses = pyCheck.layers.anvandningsomrade.map((f) => String(f.properties.primar_beteckning));
-    expect(uses.sort()).toEqual(['B', 'GATA']);
-    expect(String(pyCheck.layers.egenskapsomrade[0].properties.beteckning)).toBe('h₁');
-    expect(String(pyCheck.layers.egenskapsomrade[0].properties.formulering)).toContain('16,5');
-    expect(
-      Number(pyCheck.layers.administrativ_bestammelse[0].properties.galler_hela_planomradet),
-    ).toBe(1);
-  } else {
-    testInfo.annotations.push({ type: 'skip-qgis', description: 'QGIS Python saknas' });
+      // Verify metadata, B, GATA, h₁, and admin provisions survived into Python GeoPackage
+      expect(String(pyCheck.layers.planomrade[0].properties.plannamn)).toBe('Kv. F4-Test');
+      expect(String(pyCheck.layers.planomrade[0].properties.kommunkod)).toBe('0380');
+      expect(String(pyCheck.layers.planomrade[0].properties.kommunnamn)).toBe('Uppsala');
+      expect(String(pyCheck.layers.planomrade[0].properties.diarienummer)).toBe('Dnr 2026-00001');
+      const uses = pyCheck.layers.anvandningsomrade.map((f) => String(f.properties.primar_beteckning));
+      expect(uses.sort()).toEqual(['B', 'GATA']);
+      expect(String(pyCheck.layers.egenskapsomrade[0].properties.beteckning)).toBe('h₁');
+      expect(String(pyCheck.layers.egenskapsomrade[0].properties.formulering)).toContain('16,5');
+      expect(
+        Number(pyCheck.layers.administrativ_bestammelse[0].properties.galler_hela_planomradet),
+      ).toBe(1);
+    } else {
+      testInfo.annotations.push({ type: 'skip-qgis', description: 'QGIS Python saknas' });
+    }
+
+    // 11. Reload dist/plankan.html offline, reopen the saved .gpkg via Startvy, and assert everything remains intact
+    await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
+    await page.evaluate(() => document.fonts.ready);
+
+    const fileChooserPromise = page.waitForEvent('filechooser');
+    await page.locator('[data-testid="start-open-gpkg-btn"]').click();
+    const fileChooser = await fileChooserPromise;
+    await fileChooser.setFiles(savedGpkgPath);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-
-  // 11. Reload dist/plankan.html offline, reopen the saved .gpkg via Startvy, and assert everything remains intact
-  await page.goto(pathToFileURL(DIST_HTML_PATH).href, { waitUntil: 'load' });
-  await page.evaluate(() => document.fonts.ready);
-
-  const fileChooserPromise = page.waitForEvent('filechooser');
-  await page.locator('[data-testid="start-open-gpkg-btn"]').click();
-  const fileChooser = await fileChooserPromise;
-  await fileChooser.setFiles(savedGpkgPath);
 
   const planTable = page.locator('[data-testid="plan-layers-table"]');
   await expect(planTable).toBeVisible();

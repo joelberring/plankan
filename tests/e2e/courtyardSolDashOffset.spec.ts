@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -531,15 +532,17 @@ async function countCanvasNonWhite(page: Page, selector: string): Promise<number
 test('Courtyard block EPSG:3006 + DWG grundkarta: Solstudie, Plankarta dash parity, 3D courtyard roofs, Multi-line Offset, Granska META_* UX, & Markera corner grip drag', async ({
   context,
   page,
-}, testInfo) => {
+}) => {
   test.setTimeout(120_000);
   expect(fs.existsSync(DIST_HTML_PATH), 'dist/plankan.html must exist').toBe(true);
 
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  const planGpkgPath = testInfo.outputPath('courtyard_epsg3006.gpkg');
-  const gkGpkgPath = testInfo.outputPath('courtyard_dwg_gk.gpkg');
-  await buildCourtyardGpkgFixtures(planGpkgPath, gkGpkgPath);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plankan-e2e-'));
+  try {
+    const planGpkgPath = path.join(tmpDir, 'courtyard_epsg3006.gpkg');
+    const gkGpkgPath = path.join(tmpDir, 'courtyard_dwg_gk.gpkg');
+    await buildCourtyardGpkgFixtures(planGpkgPath, gkGpkgPath);
 
   const blockedRequests: string[] = [];
   const pageErrors: string[] = [];
@@ -771,4 +774,7 @@ test('Courtyard block EPSG:3006 + DWG grundkarta: Solstudie, Plankarta dash pari
 
   expect(blockedRequests).toEqual([]);
   expect(pageErrors).toEqual([]);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
