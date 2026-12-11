@@ -212,7 +212,7 @@ export function submitNumericInput(
   const { state, graph } = ctx;
   if (rawInput.trim().toLowerCase() === 'm2p') {
     startM2p(ctx);
-    return { ok: true, message: 'M2P aktiverat: klicka två referenspunkter.' };
+    return { ok: true, message: 'Mittpunkt (2 pkt) aktiverat: klicka två referenspunkter.' };
   }
   const anchor =
     state.draftPoints.length > 0 ? state.draftPoints[state.draftPoints.length - 1] : null;

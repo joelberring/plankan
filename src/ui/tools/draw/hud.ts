@@ -37,7 +37,7 @@ export function buildLiveHud(
 
   let snapLabel: string | null = null;
   if (state.m2pActive) {
-    snapLabel = state.m2pFirstPoint ? 'M2P (punkt 2)' : 'M2P (punkt 1)';
+    snapLabel = state.m2pFirstPoint ? 'Mittpunkt (punkt 2)' : 'Mittpunkt (punkt 1)';
   } else if (snap) {
     snapLabel = snap.labelSv;
   } else if (otrack) {
