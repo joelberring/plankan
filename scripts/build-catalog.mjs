@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gzipSync } from 'fflate';
+import { gunzipSync, gzipSync } from 'fflate';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
@@ -82,18 +82,42 @@ const slimCatalog = {
   inactiveIds,
 };
 
+function isGzipContentUnchanged(destPath, raw, gz) {
+  if (!existsSync(destPath)) {
+    return false;
+  }
+  const existingGz = readFileSync(destPath);
+  if (Buffer.compare(existingGz, gz) === 0) {
+    return true;
+  }
+  try {
+    const decompressed = gunzipSync(existingGz);
+    return Buffer.compare(decompressed, raw) === 0;
+  } catch {
+    return false;
+  }
+}
+
 const jsonStr = JSON.stringify(slimCatalog);
-const gzBytes = gzipSync(new TextEncoder().encode(jsonStr), { level: 9 });
-mkdirSync(dirname(catalogDest), { recursive: true });
-writeFileSync(catalogDest, gzBytes);
+const rawBytes = new TextEncoder().encode(jsonStr);
+const gzBytes = gzipSync(rawBytes, { level: 9, mtime: 0 });
+const catalogSkipped = isGzipContentUnchanged(catalogDest, rawBytes, gzBytes);
+if (!catalogSkipped) {
+  mkdirSync(dirname(catalogDest), { recursive: true });
+  writeFileSync(catalogDest, gzBytes);
+}
 
 const profilesJson = JSON.parse(readFileSync(profilesSrc, 'utf8'));
-mkdirSync(dirname(profilesDest), { recursive: true });
-writeFileSync(profilesDest, JSON.stringify(profilesJson, null, 2) + '\n', 'utf8');
+const profilesStr = JSON.stringify(profilesJson, null, 2) + '\n';
+const profilesSkipped = existsSync(profilesDest) && readFileSync(profilesDest, 'utf8') === profilesStr;
+if (!profilesSkipped) {
+  mkdirSync(dirname(profilesDest), { recursive: true });
+  writeFileSync(profilesDest, profilesStr, 'utf8');
+}
 
 process.stdout.write(
-  `catalog.slim.json.gz: ${activeEntries.length} active + ${Object.keys(inactiveIds).length} inactive (${jsonStr.length} B -> ${gzBytes.length} B)\n`,
+  `catalog.slim.json.gz: ${activeEntries.length} active + ${Object.keys(inactiveIds).length} inactive (${jsonStr.length} B -> ${gzBytes.length} B)${catalogSkipped ? ' (unchanged, skipped)' : ''}\n`,
 );
 process.stdout.write(
-  `profiles.json: ${Object.keys(profilesJson).length} profiles\n`,
+  `profiles.json: ${Object.keys(profilesJson).length} profiles${profilesSkipped ? ' (unchanged, skipped)' : ''}\n`,
 );
